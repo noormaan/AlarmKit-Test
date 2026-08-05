@@ -7,3 +7,5 @@ build/
 *.log
 .DS_Store
 .commandcode/
+# Vendor library archive (local reference only; real libs are in the Arduino sketchbook)
+Libraries/
