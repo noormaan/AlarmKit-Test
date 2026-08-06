@@ -12,12 +12,22 @@ Applies to: Watchful V1 minimal sleep/wake behavior.
 
 ## Wake behavior
 
-- **Wake by touch:** tapping/swiping the touch panel wakes the display (touch stays enabled in light sleep).
-- **Wake by RTC timer for haptics:** the RTC alarm fires at the scheduled minute to wake the CPU so haptics can fire on time (interval engine / C3), even while the watch is otherwise resting.
+- **Wake by touch:** tapping/swiping the touch panel wakes the display (touch stays enabled in light sleep). A touch while no vibration is happening just wakes the display.
+- **Wake by timer for haptics (VERIFIED):** the watch sleeps in light sleep with an **ESP32 timer wake** (e.g., every 30s). On each wake, the CPU checks the RTC: if a haptic cue is due, it fires the pattern; otherwise it re-sleeps. This is the reliable, validated mechanism for haptics-on-time while asleep. (The RTC alarm-interrupt wake was tested and did NOT reliably wake the CPU — wake cause 0/undefined — so timer wake is used instead.)
+
+## Auto-sleep (GLOBAL, replaces earlier auto-dim idea)
+
+- **After 10 seconds with no touch, the watch enters light sleep** (display off, CPU halted). Any touch wakes it to 100% brightness and restarts the 10-second timer.
+- **Suspended during edit mode** (C7): editing keeps the watch awake until the user taps out to save.
+- Sleep entry uses the validated **release-delay pattern** (wait for finger release + delay before sleeping, to avoid instant-wake).
+- While asleep, the **timer-wake loop** (above) keeps the interval engine alive: wake periodically, check RTC, fire haptics if due, re-sleep.
+- This is the primary power-saving behavior in V1. A separate 20% auto-dim state is NOT used — the watch goes fully to sleep instead.
 
 ## DEVICE-VERIFIED findings (hardware validation round, 2026-08-05)
 
 - **Light sleep works.** Timer-wake experiment: touch → dark → auto-wake after 3s (chip light-sleeps correctly).
+- **Timer wake works PERFECTLY (verified 2026-08-06).** Light sleep + 30s timer wake loop: screen sleeps (dark), wakes by itself on the timer, clock advanced correctly, repeated cycles stable. **This is the validated wake mechanism for haptics-while-asleep.**
+- **RTC alarm interrupt wake does NOT work reliably.** Test with `setAlarmByMinutes` + GPIO 17 (RTC_INT) as ext1 wake gave **wake cause 0 (undefined)** — the RTC alarm did not reliably drive the CPU awake from light sleep. Do NOT use RTC-alarm wake; use timer wake.
 - **Touch wake works with a release-delay.** Touch → wait for finger release + ~2s → `lightSleep(WAKEUP_SRC_TOUCH_PANEL)` → screen stays dark until touched again → touch wakes it.
 - **CRITICAL: touch wake needs a release-delay before sleeping.** If sleep is entered while the touch GPIO (TP_INT) is still asserted low (finger still down, or immediately after touch), the device instant-wakes (screen blinks: dark then immediately back). Always wait for finger release + delay before entering light sleep.
 - **Power button does NOT generate events on this unit.** No `PMU_EVENT_KEY_CLICKED` was received via interrupt callback or PMU polling. Do not rely on the power button for V1 interaction — use touch instead (haptic-stop, sleep/wake).
@@ -26,10 +36,10 @@ Applies to: Watchful V1 minimal sleep/wake behavior.
 ## Power notes
 
 - The RTC backup domain must remain enabled (do NOT disable RTC backup battery charge during sleep) — this preserves time across reboots (C7).
+- **Auto-sleep (GLOBAL, defined in C1):** after 10s no touch → light sleep; touch wakes to 100%. Suspended during edit mode (C7).
 - Reference power figures (LilyGO docs, not measured): light sleep ~2.38 mA with touch+power+boot wake; deep sleep ~460–530 µA (touch dead). Watchful's actual consumption to be measured on-device.
 
 ## Dev-time verification (remaining)
 
-- Actual light-sleep current draw.
-- RTC-timer wake for haptics reliability (interval engine must wake for scheduled haptics).
-- Display wake/redraw after sleep (already observed working in validation).
+- Actual light-sleep current draw (measure on-device).
+- The full **wake → check RTC → fire haptics → re-sleep** loop with real mode patterns (GNRL/DHYN).

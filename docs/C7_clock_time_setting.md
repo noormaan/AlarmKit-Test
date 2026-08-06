@@ -26,6 +26,7 @@ Applies to: Watchful V1 time source and time-setting interaction.
 ## Behavior during edit mode
 
 - While editing the clock/date/day, the **interval/haptic engine pauses** (no cues fire during edit mode) so editing is not interrupted.
+- **Auto-sleep is suspended during edit mode.** The watch stays awake while editing (triple-tap → edit → tap out to save) so a 10s pause doesn't interrupt or discard the edit. Auto-sleep resumes after edit mode exits.
 - Edited time is written back to the RTC so it persists across reboot.
 
 ## API reference (verified from official examples)
@@ -33,4 +34,4 @@ Applies to: Watchful V1 time source and time-setting interaction.
 - `instance.rtc.getDateTime(&tm)` — read current time.
 - `instance.rtc.setDateTime(y, m, d, h, min, s)` — set time.
 - `instance.rtc.hwClockWrite()` / `hwClockRead()` — sync with system clock.
-- RTC alarm (`setAlarmByMinutes(0)` + `enableAlarm()`) can provide minute-tick wake for the interval engine.
+- RTC alarm (`setAlarmByMinutes(0)` + `enableAlarm()`) — noted but NOT used for wake (verified unreliable in light sleep); the interval engine uses ESP32 timer wake instead (see C3/C8).

@@ -54,3 +54,29 @@ fits the product design.
 - **Sleep entry:** always use the release-delay pattern.
 - **Haptic stop (GNRL mode):** touch, not power button.
 - Everything else proceeds per the locked specs (C1–C3, C5–C8, D).
+
+## Post-validation additions (decided after the hardware round)
+
+These were added to the specs after the validation round; they do NOT change
+any validated hardware behavior, but they extend the plan:
+
+- **STOP mode** (C3): third mode, icon `X`, suppresses all haptics, auto-returns
+  to GNRL after exactly 60:00 from activation, resets to GNRL on reboot.
+- **Boot logo** (C1): `WATCHFUL` centered on black, UI Font, 3 seconds, then Home.
+- **Auto-sleep** (C1/C8): replaced the earlier auto-dim idea — after 10s no touch
+  the watch enters light sleep (not a 20% dim state); touch wakes to 100%.
+  Suspended during edit mode (C7).
+- **Timer-wake loop for haptics** (C3/C8, VERIFIED 2026-08-06): while asleep, the
+  watch uses light sleep + ESP32 timer wake (every 30s); on each wake it checks the
+  RTC and fires haptics if a cue is due, then re-sleeps. Verified working perfectly.
+  (The RTC alarm-interrupt wake was tested and did NOT work — wake cause 0/undefined —
+  so timer wake is the chosen mechanism.)
+- **Black background = unlit pixels** (C1/C2, global): power-saving principle for
+  all screens, not just the boot logo.
+
+### Remaining hardware verification
+
+- **Full wake → check RTC → fire haptics → re-sleep loop** with real mode patterns
+  (GNRL/DHYN) — the timer-wake mechanism is verified; wiring it to actual haptics
+  and mode schedules is done in the final implementation.
+- Actual light-sleep current draw (no measurement yet).

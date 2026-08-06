@@ -10,20 +10,20 @@ Applies to: Watchful V1 hard-coded modes.
 
 ## The modes
 
-| | Mode 1 — GNRL | Mode 2 — DHYN |
-|---|---|---|
-| **Full name** | General | Dhyaan |
-| **Selector name** | `GNRL` (4 chars) | `DHYN` (4 chars) |
-| **Icon** | `#` (UI Font Additional Symbol) | `*` (UI Font Additional Symbol) |
-| **Purpose** | Daily-life anchor — non-intrusive awareness cue while busy | Active meditation — bring focus back when it drifts |
-| **Haptic pattern** | Long, stoppable | Short, self-ending |
-| **Interval** | 5-min ticks + 15-min emphasis | Every 1 minute |
+| | Mode 1 — GNRL | Mode 2 — DHYN | Mode 3 — STOP |
+|---|---|---|---|
+| **Full name** | General | Dhyaan | Stop |
+| **Selector name** | `GNRL` (4 chars) | `DHYN` (4 chars) | `STOP` (4 chars) |
+| **Icon** | `#` (UI Font Additional Symbol) | `*` (UI Font Additional Symbol) | `X` (UI Font letter) |
+| **Purpose** | Daily-life anchor — non-intrusive awareness cue while busy | Active meditation — bring focus back when it drifts | Pause all haptics for uninterrupted attention |
+| **Haptic pattern** | Long, stoppable | Short, self-ending | None (all haptics suppressed) |
+| **Interval** | 5-min ticks + 15-min emphasis | Every 1 minute | N/A (auto-returns to GNRL after 1 hour) |
 
 ## GNRL — behavior
 
-- **Purpose:** simple anchor during daily activities; shouldn't distract or intrude. Once aware, user taps power button once and continues.
-- **Every 5 minutes:** vibrate **1 s ON / 1 s OFF**, repeating for **1 minute total** (30 on/off cycles), **unless** the user presses the power button once → stops immediately.
-- **Every 15 minutes** (at **:00, :15, :30, :45**): vibrate **2 s ON / 2 s OFF**, repeating for **1 minute total** (15 cycles), unless stopped by power button.
+- **Purpose:** simple anchor during daily activities; shouldn't distract or intrude. Once aware, user touches the screen once and continues.
+- **Every 5 minutes:** vibrate **1 s ON / 1 s OFF**, repeating for **1 minute total** (30 on/off cycles), **unless** the user touches the screen once → stops immediately.
+- **Every 15 minutes** (at **:00, :15, :30, :45**): vibrate **2 s ON / 2 s OFF**, repeating for **1 minute total** (15 cycles), unless stopped by a touch.
 - **The two patterns never overlap.** At the quarter-hour marks (:00/:15/:30/:45), the **2 s/2 s pattern fires instead of** the 1 s/1 s pattern — it is an *upgrade*, not an additional vibration.
 - **Snapping:** the 5-min ticks fire only at **:05, :10, :20, :25, :35, :40, :50, :55**. Per hour: **8** normal 1 s/1 s ticks + **4** quarter-hour 2 s/2 s ticks.
 - Timing is tied to the watch's clock (requires RTC / time source, C7).
@@ -33,15 +33,34 @@ Applies to: Watchful V1 hard-coded modes.
 - **Purpose:** for active sitting meditation — user stays still; every-minute feedback pulls drifting focus back to the present.
 - **Every 1 minute** (at each minute boundary): vibrate **1 s ON / 1 s OFF, three times**, then **ends immediately on the 3rd vibration** (total **5 s**, no trailing pause). Self-ending — no power-button stop needed.
 
+## STOP — behavior
+
+- **Purpose:** pause all haptics for a while, for times when uninterrupted attention is needed. No vibration fires while STOP is active.
+- **Automatic time limit: exactly 60 minutes.** STOP auto-returns to **GNRL** after **exactly 60:00 from the moment STOP is activated** (strict countdown from activation, not aligned to an hour boundary). The active-mode timer starts when STOP is selected.
+- **Reboot behavior:** a reboot **resets the active mode to GNRL immediately** — STOP does NOT survive a reboot (and its 1-hour countdown does not persist). This is the deliberate, simple persistence behavior for V1.
+- **Mode indicator:** while STOP is active, the Home mode indicator shows the `X` glyph.
+- **Interaction with haptics:** while STOP is active, no haptic pattern from any mode fires. Selecting GNRL or DHYN (or STOP auto-returning to GNRL) resumes normal haptics immediately.
+
+## Haptics while asleep (timer wake loop — VERIFIED)
+
+- **The watch can be asleep and still fire haptics on schedule.** The interval engine sleeps in light sleep with an **ESP32 timer wake** (e.g., every 30s). On each wake, the CPU checks the RTC: if a cue is due, it fires the pattern; otherwise it re-sleeps. (Verified 2026-08-06: light sleep + 30s timer-wake loop works perfectly. RTC alarm-interrupt wake was tested and did NOT work reliably — wake cause 0.)
+- **Flow (both modes):** watch asleep → timer wakes CPU → CPU checks RTC → if cue due, runs the mode's haptic pattern → CPU re-sleeps with the timer again.
+- **GNRL:** CPU stays awake for the **full pattern duration** (up to 1 minute of 1s/1s or 2s/2s) because the CPU must drive the DRV2605 over I2C the whole time — and a **touch can stop the pattern** while the CPU is awake.
+- **DHYN:** CPU wakes only for the **~5s pattern** (3 pulses), then re-sleeps. Naturally more power-efficient (less awake time).
+- **Touch during sleep with no vibration happening:** just wakes the display (does NOT stop a vibration — there is none). Touch only stops a vibration while the CPU is awake and a pattern is running.
+
 ## Mode switching / interruption rule
 
 - **Switching modes immediately stops any in-progress haptic pattern.** Changing the active mode cuts off the current pattern at once.
+- **STOP auto-return:** after 1 hour, STOP returns to GNRL automatically (no user action needed). GNRL's next scheduled tick then applies from that point.
 
 ## Product rationale (recorded intent)
 
-- **GNRL** — user busy in daily life; 5-min cadence anchors awareness without intruding; the power-button stop gives the user control once they've acknowledged the cue.
+- **GNRL** — user busy in daily life; 5-min cadence anchors awareness without intruding; the touch stop gives the user control once they've acknowledged the cue.
 - **DHYN** — user sitting still in meditation; every-minute feedback is short and automatic, requiring no interaction.
+- **STOP** — user needs uninterrupted attention for a bounded period (e.g., a meeting, deep work, rest). A 1-hour cap ensures haptics aren't disabled indefinitely; reset-to-GNRL on reboot keeps persistence minimal.
 
 ## Design-system references
 
 - `#` and `*`: UI Font "Additional Symbols" set (5×5, 20×20 px).
+- `X`: UI Font letter (5×5, 20×20 px).

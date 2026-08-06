@@ -10,8 +10,17 @@ Applies to: Home screen of Watchful V1.
 - Content area: 200 × 200 px = 50 × 50 Boxes.
 - Box: 4 × 4 physical px; standard design-system Box = centered 2×2 Lit Cell inside the 4×4 box.
 - Background: black. Lit elements: white (full brightness), unless stated.
+- **Power-saving principle (GLOBAL): black background = unlit LCD pixels.** All Watchful screens render lit white cells on black; the black areas are physically unlit pixels, which is the power-saving behavior. No screen uses a lit/white background.
+- **Auto-sleep (GLOBAL, power saving):** after **10 seconds** with no touch, the watch enters **light sleep** (display off, CPU halted). Any touch wakes it to **100% brightness** and restarts the 10-second timer. Sleep entry uses the validated release-delay pattern (wait for finger release + delay before sleeping, to avoid instant-wake). While asleep, haptics fire via the **timer-wake loop** (see C3/C8); a touch with no vibration happening just wakes the display.
+- **Auto-sleep is suspended during edit mode** (C7): while the user is editing time/date/day, the watch stays awake until they tap out to save. Auto-sleep resumes after.
 - Rendering: binary ON/OFF; hard cell-to-cell state transfer; event-driven redraw.
 - Typography: uppercase only. UI Font glyph = 20×20 px (5×5 Boxes), variable-width punctuation. Clock Font digit = 40×40 px (10×10 Boxes); Clock Font colon = 8×40 px (2×10 Boxes).
+
+## Boot sequence
+
+- On power-on, before the Home screen, show the **Watchful boot logo**: the word `WATCHFUL` written in **UI Font** (20×20 px glyphs, 4 px spacing), **centered** on the screen, on the **default black background**.
+- `WATCHFUL` is 8 glyphs → width 188 px, so it centers horizontally (x ≈ 26–214) and vertically (y ≈ 110–130) in the 240×240 space.
+- After the logo is shown, proceed to the Home screen. **Boot logo duration: 3 seconds** (then Home).
 
 ## Layout (top to bottom, all x positions relative to content origin at x=20)
 
