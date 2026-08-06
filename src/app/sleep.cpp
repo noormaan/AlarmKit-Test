@@ -1,0 +1,72 @@
+/**
+ * Watchful Sleep — implementation.
+ */
+
+#include "sleep.h"
+
+#include <LilyGoLib.h>
+#include <esp_sleep.h>
+
+// Touch interrupt pin (TP_INT = GPIO 16) for touch wake — verified in
+// pins_arduino.h (lilygo_twatch_s3).
+#define TP_INT_PIN 16
+
+void SleepController::note_touch()
+{
+    lastTouchMs_ = millis();
+    // A touch while the display is off (e.g., timer-wake period) should
+    // bring the display back to 100%.
+    if (!sleeping_ && !displayOn_) {
+        instance.powerControl(POWER_DISPLAY_BACKLIGHT, true);
+        displayOn_ = true;
+    }
+}
+
+bool SleepController::update(bool hapticRunning)
+{
+    if (sleeping_) return false;
+
+    // Don't sleep while editing, while a haptic runs, or before idle elapses.
+    if (editActive_ || hapticRunning) {
+        lastTouchMs_ = millis();   // keep idle timer fresh during activity
+        return false;
+    }
+    if (millis() - lastTouchMs_ < SLEEP_IDLE_MS) {
+        return false;
+    }
+
+    // --- Enter light sleep (validated pattern: timer + touch wake) ---
+    sleeping_ = true;
+    wokeByTouch_ = false;
+
+    // Darken the display.
+    instance.powerControl(POWER_DISPLAY_BACKLIGHT, false);
+    displayOn_ = false;
+
+    // Release-delay: ensure the touch line is high before sleeping (avoids
+    // instant-wake from TP_INT). 50ms is enough after a finger is up.
+    delay(50);
+
+    // Wake sources: timer (periodic cue check) + touch (user wake).
+    esp_sleep_enable_timer_wakeup(SLEEP_TIMER_US);
+    esp_sleep_enable_ext1_wakeup_io((1ULL << TP_INT_PIN), ESP_EXT1_WAKEUP_ANY_LOW);
+    esp_light_sleep_start();
+
+    // --- Woke up ---
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    sleeping_ = false;
+
+    if (cause == ESP_SLEEP_WAKEUP_EXT1) {
+        // Touch woke us: display ON, stay awake.
+        wokeByTouch_ = true;
+        instance.powerControl(POWER_DISPLAY_BACKLIGHT, true);
+        displayOn_ = true;
+        lastTouchMs_ = millis();
+        return true;
+    }
+
+    // Timer woke us: keep the display OFF. The caller checks RTC cues and
+    // will re-sleep (update() called again). Don't reset lastTouchMs_ — we
+    // want to re-sleep quickly; the caller may note_touch() if a cue fired.
+    return false;
+}

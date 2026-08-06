@@ -1,0 +1,52 @@
+/**
+ * Watchful Haptics — DRV2605 pattern driver (C3).
+ *
+ * Runs the mode haptic patterns as a NON-BLOCKING state machine, polled each
+ * loop. Full motor strength (a strong DRV2605 ROM effect) for all patterns.
+ *
+ * Patterns (C3):
+ *   GNRL 5-min  : 1s ON / 1s OFF, repeat for 60s (30 cycles)
+ *   GNRL 15-min : 2s ON / 2s OFF, repeat for 60s (15 cycles)
+ *   DHYN        : 1s ON / 1s OFF, 3 times = 5s (ends on 3rd vibration)
+ *
+ * The driver can be stopped immediately (touch, mode switch).
+ *
+ * Verified API: instance.drv.setWaveform(0,e); setWaveform(1,0); run();
+ * stop via instance.drv.stop() (writes GO=0).
+ */
+
+#ifndef WATCHFUL_HAPTICS_H
+#define WATCHFUL_HAPTICS_H
+
+#include <stdint.h>
+#include "interval.h"   // CueType
+
+// Full-strength DRV2605 ROM effect used for all patterns (effect 88 =
+// "Alert 100%" at full amplitude — clearly noticeable).
+#define HAPTIC_EFFECT 88
+
+class Haptics {
+public:
+    // Start a cue pattern (non-blocking). Stops any running pattern first.
+    void start(CueType cue);
+
+    // Immediately stop any running pattern (touch stop / mode switch).
+    void stop();
+
+    // Returns true if a pattern is currently running.
+    bool active() const { return active_; }
+
+    // Poll each loop; advances the pattern timing (non-blocking).
+    void update();
+
+private:
+    void fire(bool on);
+
+    bool active_ = false;
+    CueType cue_ = CUE_NONE;
+    uint32_t phaseStartMs_ = 0;   // when the current ON/OFF phase started
+    int cycle_ = 0;               // completed ON/OFF cycles
+    bool onPhase_ = false;        // currently vibrating?
+};
+
+#endif // WATCHFUL_HAPTICS_H

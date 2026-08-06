@@ -1,0 +1,58 @@
+/**
+ * Watchful Sleep — auto-sleep + timer/touch-wake power loop (C8).
+ *
+ * Validated behavior (hardware, 2026-08-06):
+ *   - Light sleep + ESP32 timer wake works perfectly (30s loop).
+ *   - Touch wake works with a release-delay (TP_INT instant-wake otherwise).
+ *   - RTC alarm wake does NOT work — timer wake only.
+ *   - Darken/wake display via powerControl(POWER_DISPLAY_BACKLIGHT, false/true).
+ *
+ * Rules (C8):
+ *   - After 10s with no touch, enter light sleep.
+ *   - Do NOT sleep while a haptic pattern is running (CPU must drive DRV2605).
+ *   - Suspended during edit mode (C7) — caller sets edit_active.
+ *   - Timer wake every 30s: display stays OFF; the main loop checks RTC cues
+ *     and re-sleeps (haptics-while-asleep).
+ *   - Touch wake: display comes ON at 100%.
+ */
+
+#ifndef WATCHFUL_SLEEP_H
+#define WATCHFUL_SLEEP_H
+
+#include <stdint.h>
+
+// Idle time before auto-sleep (C8).
+#define SLEEP_IDLE_MS   10000UL
+// Timer-wake period while asleep (validated; the interval engine checks cues
+// on each wake).
+#define SLEEP_TIMER_US  (30ULL * 1000000ULL)
+
+class SleepController {
+public:
+    // Called on every touch (restarts the idle timer).
+    void note_touch();
+
+    // Set/clear the edit-mode flag (C7: auto-sleep suspended during edit).
+    void set_edit_active(bool active) { editActive_ = active; }
+
+    // True while the watch is in light sleep.
+    bool sleeping() const { return sleeping_; }
+
+    // True if the last wake was by touch (display should come on).
+    bool woke_by_touch() const { return wokeByTouch_; }
+
+    // Called each loop while AWAKE. If idle elapsed (and no haptic runs, and
+    // not editing), enters light sleep (blocks until wake). Returns:
+    //   true  = woke by TOUCH (display on, stay awake)
+    //   false = woke by TIMER (display off; caller checks cues, re-sleeps)
+    bool update(bool hapticRunning);
+
+private:
+    uint32_t lastTouchMs_ = 0;
+    bool editActive_ = false;
+    bool sleeping_ = false;
+    bool wokeByTouch_ = false;
+    bool displayOn_ = true;   // display backlight state
+};
+
+#endif // WATCHFUL_SLEEP_H
