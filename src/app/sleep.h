@@ -26,6 +26,10 @@
 // Timer-wake period while asleep (validated; the interval engine checks cues
 // on each wake).
 #define SLEEP_TIMER_US  (30ULL * 1000000ULL)
+// Release-delay before entering light sleep (C8/validation: wait for finger
+// up + settle, else the low TP_INT line causes instant-wake).
+#define RELEASE_DELAY_MS  2000UL
+#define RELEASE_SETTLE_MS 50UL
 
 class SleepController {
 public:

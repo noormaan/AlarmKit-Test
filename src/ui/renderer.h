@@ -9,7 +9,9 @@
  *   - All drawing for a frame is BATCHED into ONE canvas layer pass:
  *     begin_frame() -> draw_box()... xN -> end_frame() -> flush().
  *   - Each box is a single 4x4 (OFF) or 2x2 (ON) rect draw.
- *   - The canvas buffer lives in PSRAM (LVGL allocator = ps_malloc).
+ *   - The canvas buffer is a STATIC DRAM array (LV_DRAW_BUF_DEFINE_STATIC).
+ *     The hw_validation test used this exact pattern and the display works;
+ *     lv_draw_buf_create()->ps_malloc(PSRAM) hung on this unit.
  *
  * Grid: content area 200x200 px = 50x50 Boxes at a 20px screen offset.
  */
@@ -24,6 +26,10 @@
 #define RENDERER_W 240
 #define RENDERER_H 240
 
+// Static canvas buffer (DRAM, 115200 bytes). Matches the working
+// hw_validation pattern (LV_DRAW_BUF_DEFINE_STATIC) instead of ps_malloc.
+LV_DRAW_BUF_DEFINE_STATIC(renderer_buf, RENDERER_W, RENDERER_H, LV_COLOR_FORMAT_RGB565);
+
 // Content area: 20px padding all sides -> 200x200 = 50x50 Boxes.
 #define RENDERER_PAD 20
 #define RENDERER_BOXES_X 50
@@ -36,6 +42,9 @@ class Renderer {
 public:
     // Initialize the canvas (call after beginLvglHelper).
     void init();
+
+    // True if the canvas was created successfully.
+    bool ok() const { return canvas_ != nullptr; }
 
     // Begin a drawing frame (opens one canvas layer). Draw calls must be
     // between begin_frame() and end_frame().
@@ -78,7 +87,6 @@ public:
 
 private:
     lv_obj_t *canvas_ = nullptr;
-    lv_draw_buf_t *draw_buf_ = nullptr;
     lv_layer_t layer_;
     bool in_frame_ = false;
 };

@@ -83,18 +83,20 @@ void Haptics::update()
     uint32_t phaseMs = onPhase_ ? onMs : offMs;
     if (now - phaseStartMs_ >= phaseMs) {
         if (onPhase_) {
-            // ON phase complete.
+            // ON phase complete: silence the motor.
             fire(false);
+            onPhase_ = false;
+            phaseStartMs_ = now;
+
             if (cue_ == CUE_DHYN) {
-                // DHYN ends ON the 3rd vibration (5s, no trailing pause).
+                // DHYN: 3 vibrations, each 1s ON / 1s OFF, ending ON the 3rd
+                // vibration (5s total, no trailing pause).
                 cycle_++;
                 if (cycle_ >= maxCycles) {
                     stop();
                     return;
                 }
             }
-            onPhase_ = false;
-            phaseStartMs_ = now;
         } else {
             // OFF phase complete -> next vibration.
             cycle_++;   // a full ON+OFF cycle done

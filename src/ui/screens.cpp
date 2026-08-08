@@ -227,10 +227,18 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
         }
         // Clear width for 100%+ (5 glyphs = 29 boxes) to erase old '+'.
         redraw_text_region(r, battStr, 0, BATTERY_TEXT_Y, 29);
+        // Place '+' one box (4px) after the '%' glyph — draw_text()'s return
+        // includes a trailing spacing box, so compute the position from the
+        // glyph widths directly (C1: 100%+ -> boxes 0..28, + starts box 22).
         int adv = 0;
         for (const char *c = battStr; *c; c++) {
             const Glyph *g = ui_glyph(*c);
-            adv += g ? g->width + 1 : 6;
+            if (g) {
+                adv += g->width;
+                if (*(c + 1)) adv += 1;   // gap before the next glyph
+            } else {
+                adv += 6;
+            }
         }
         if (d.charging) {
             r.draw_glyph(&GLYPH_PLUS, adv, BATTERY_TEXT_Y);
@@ -251,19 +259,24 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
         changed = true;
     }
 
-    // Battery rows: redraw when pct changes (use batt_changed, since
-    // s.last_battery was already updated above).
+    // Battery rows: redraw only the boundary cells that changed (the drain
+    // moves right-to-left, top-row-first; only the cells at the boundary
+    // between white (remaining) and gray (consumed) change when pct does).
     if (batt_changed) {
         int pct = d.battery_pct;
         if (pct < 0) pct = 0;
         if (pct > 100) pct = 100;
-        for (int row = 0; row < 2; row++) {
-            for (int col = 0; col < 50; col++) {
-                int fromRight = 49 - col;
-                int idx = fromRight * 2 + row;
-                bool consumed = (idx < 100 - pct);
-                r.draw_box(col, BATTERY_ROWS_Y + row, true, consumed);
-            }
+        int lastPct = s.last_battery;
+        if (lastPct < 0) lastPct = 0;
+        if (lastPct > 100) lastPct = 100;
+        int lo = pct < lastPct ? pct : lastPct;
+        int hi = pct > lastPct ? pct : lastPct;
+        // Cells with index in [lo, hi) changed; cell idx = (49-col)*2 + row.
+        for (int idx = lo; idx < hi; idx++) {
+            int col = 49 - (idx / 2);
+            int row = idx % 2;
+            bool consumed = (idx < 100 - pct);
+            r.draw_box(col, BATTERY_ROWS_Y + row, true, consumed);
         }
     }
 

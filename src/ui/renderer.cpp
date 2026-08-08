@@ -5,13 +5,17 @@
 
 #include "renderer.h"
 
+#include <Arduino.h>
+
 void Renderer::init()
 {
-    // 240x240 RGB565 buffer via LVGL allocator (PSRAM-backed).
-    draw_buf_ = lv_draw_buf_create(RENDERER_W, RENDERER_H, LV_COLOR_FORMAT_RGB565,
-                                   LV_DRAW_BUF_STRIDE_ALIGN);
+    // Static DRAM canvas buffer — the exact pattern proven working in
+    // test_build/hw_validation (LV_DRAW_BUF_DEFINE_STATIC + INIT_STATIC).
+    // lv_draw_buf_create()->ps_malloc(PSRAM) hung on this unit, so we avoid
+    // the heap/PSRAM allocation entirely.
+    LV_DRAW_BUF_INIT_STATIC(renderer_buf);
     canvas_ = lv_canvas_create(lv_screen_active());
-    lv_canvas_set_draw_buf(canvas_, draw_buf_);
+    lv_canvas_set_draw_buf(canvas_, &renderer_buf);
     lv_obj_set_size(canvas_, RENDERER_W, RENDERER_H);
     lv_obj_set_pos(canvas_, 0, 0);
 
@@ -20,13 +24,14 @@ void Renderer::init()
 
 void Renderer::begin_frame()
 {
-    if (in_frame_) return;
+    if (!ok() || in_frame_) return;
     lv_canvas_init_layer(canvas_, &layer_);
     in_frame_ = true;
 }
 
 void Renderer::draw_box(int bx, int by, bool lit, bool gray)
 {
+    if (!ok()) return;
     if (bx < 0 || bx >= RENDERER_BOXES_X || by < 0 || by >= RENDERER_BOXES_Y) {
         return; // out of content area
     }
@@ -58,13 +63,14 @@ void Renderer::draw_box(int bx, int by, bool lit, bool gray)
 
 void Renderer::end_frame()
 {
-    if (!in_frame_) return;
+    if (!ok() || !in_frame_) return;
     lv_canvas_finish_layer(canvas_, &layer_);
     in_frame_ = false;
 }
 
 void Renderer::clear()
 {
+    if (!ok()) return;
     if (in_frame_) {
         end_frame();
     }
@@ -73,6 +79,7 @@ void Renderer::clear()
 
 void Renderer::clear_region(int bx, int by, int w, int h)
 {
+    if (!ok()) return;
     if (w <= 0 || h <= 0) return;
     if (!in_frame_) {
         begin_frame();
@@ -91,7 +98,7 @@ void Renderer::clear_region(int bx, int by, int w, int h)
 
 void Renderer::draw_glyph(const Glyph *g, int bx, int by, bool gray)
 {
-    if (!g) return;
+    if (!ok() || !g) return;
     for (int row = 0; row < 5; row++) {
         uint8_t bits = g->rows[row];
         for (int col = 0; col < g->width; col++) {
@@ -122,7 +129,7 @@ int Renderer::draw_text(const char *text, int bx, int by, bool gray)
 
 void Renderer::draw_clock_glyph(const ClockGlyph *g, int bx, int by)
 {
-    if (!g) return;
+    if (!ok() || !g) return;
     for (int row = 0; row < 10; row++) {
         uint16_t bits = g->rows[row];
         for (int col = 0; col < g->width; col++) {
@@ -152,9 +159,10 @@ int Renderer::draw_clock_text(const char *text, int bx, int by)
 
 void Renderer::flush()
 {
+    if (!ok()) return;
     if (in_frame_) {
         end_frame();
     }
+    // Invalidate only; the main loop's lv_timer_handler() pushes the frame.
     lv_obj_invalidate(canvas_);
-    lv_timer_handler();
 }

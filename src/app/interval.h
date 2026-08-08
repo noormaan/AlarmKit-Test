@@ -46,9 +46,15 @@ public:
     CueType update(const struct tm &t, bool *stopExpired);
 
 private:
+    // Total minutes in a day (for STOP's elapsed-time calculation).
+    static int day_minutes(const struct tm &t)
+    {
+        return t.tm_hour * 60 + t.tm_min;
+    }
+
     int mode_ = 0;            // active mode (WatchMode)
     int lastMinute_ = -1;     // last seen minute (for boundary detection)
-    int stopMinutes_ = 0;     // minutes elapsed in STOP
+    int stopStartMinutes_ = 0; // minute-of-day when STOP was activated
     bool stopTimerRunning_ = false;
 };
 

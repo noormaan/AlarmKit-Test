@@ -8,16 +8,18 @@
 
 void IntervalEngine::begin(const struct tm &t)
 {
-    lastMinute_ = t.tm_min;
+    // Arm the engine. lastMinute_ = previous minute so a cue at the exact
+    // boot minute (e.g. boot at :05 with GNRL active) fires immediately.
+    lastMinute_ = (t.tm_min + 59) % 60;
     stopTimerRunning_ = false;
-    stopMinutes_ = 0;
 }
 
 void IntervalEngine::set_mode(int mode)
 {
     mode_ = mode;
     if (mode == MODE_STOP) {
-        stopMinutes_ = 0;
+        // STOP's 60:00 countdown starts at the moment STOP is activated.
+        stopStartMinutes_ = -1;   // set on first update() with current time
         stopTimerRunning_ = true;
     } else {
         stopTimerRunning_ = false;
@@ -46,17 +48,21 @@ CueType IntervalEngine::update(const struct tm &t, bool *stopExpired)
 {
     if (stopExpired) *stopExpired = false;
 
-    // STOP: count the countdown, no cues.
+    // STOP: count the countdown by ELAPSED time (minute-of-day), so gaps
+    // across light sleep / timer wakes don't under-count. No cues fire.
     if (mode_ == MODE_STOP) {
-        if (stopTimerRunning_ && t.tm_min != lastMinute_) {
-            // A minute boundary crossed while STOP is active.
-            stopMinutes_++;
-            if (stopMinutes_ >= STOP_DURATION_S / 60) {
-                // 60:00 elapsed -> return to GNRL.
-                if (stopExpired) *stopExpired = true;
-                stopTimerRunning_ = false;
-                lastMinute_ = t.tm_min;
-                return CUE_NONE;
+        if (stopTimerRunning_) {
+            int nowMinutes = day_minutes(t);
+            if (stopStartMinutes_ < 0) {
+                stopStartMinutes_ = nowMinutes;
+            } else {
+                int elapsed = nowMinutes - stopStartMinutes_;
+                if (elapsed < 0) elapsed += 24 * 60;   // crossed midnight
+                if (elapsed >= STOP_DURATION_S / 60) {
+                    // 60:00 elapsed -> return to GNRL.
+                    if (stopExpired) *stopExpired = true;
+                    stopTimerRunning_ = false;
+                }
             }
         }
         lastMinute_ = t.tm_min;

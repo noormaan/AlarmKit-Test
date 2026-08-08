@@ -43,9 +43,19 @@ bool SleepController::update(bool hapticRunning)
     instance.powerControl(POWER_DISPLAY_BACKLIGHT, false);
     displayOn_ = false;
 
-    // Release-delay: ensure the touch line is high before sleeping (avoids
-    // instant-wake from TP_INT). 50ms is enough after a finger is up.
-    delay(50);
+    // Release-delay (C8/validation): wait until the finger is actually up and
+    // the touch line is high before sleeping, else TP_INT being low causes
+    // instant-wake (screen blink). The validated pattern is release + ~2s.
+    int16_t x = -1, y = -1;
+    uint32_t releaseWaitStart = millis();
+    while (millis() - releaseWaitStart < RELEASE_DELAY_MS) {
+        if (instance.getPoint(&x, &y, 1) == 0) {
+            // Finger up: delay a little more so the line settles, then sleep.
+            delay(RELEASE_SETTLE_MS);
+            break;
+        }
+        delay(20);
+    }
 
     // Wake sources: timer (periodic cue check) + touch (user wake).
     esp_sleep_enable_timer_wakeup(SLEEP_TIMER_US);

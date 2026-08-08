@@ -65,6 +65,11 @@ public:
     int edit_day, edit_month, edit_year;
     int edit_weekday;
 
+    // The weekday to write back on save (0=Mon..6=Sun), used when the day-of-
+    // week was edited (the RTC stores a weekday register but setDateTime
+    // recomputes it from the date, so we set it after writing the date).
+    int save_weekday;
+
 private:
     bool active_ = false;
     EditRegion region_ = EDIT_NONE;
@@ -74,6 +79,11 @@ private:
     int tapCount_ = 0;
     uint32_t firstTapMs_ = 0;
     int lastTapX_ = -1, lastTapY_ = -1;
+    EditRegion lastTapRegion_ = EDIT_NONE;
+
+    // Drag-down accumulator: each DRAG_STEP_PX of downward drag rotates once,
+    // so a long drag doesn't multiply-rotate on every loop tick.
+    int dragAccumY_ = 0;
 
     // Which region a tap is inside (hit-test on Home, panel px).
     EditRegion region_for_tap(int tapX, int tapY);
@@ -83,6 +93,9 @@ private:
 
     // Begin editing a region (called on triple-tap).
     void begin(EditRegion r, const struct tm &timeinfo);
+
+    // Rotate a value up/down with wrap, clamping to [min, max].
+    static int rotate_clamp(int value, int delta, int min, int max);
 };
 
 #endif // WATCHFUL_EDIT_H

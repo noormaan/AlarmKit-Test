@@ -34,6 +34,9 @@ static EditController edit;
 // ~5s is plenty and avoids I2C churn each loop.
 #define BATTERY_READ_MS 5000UL
 
+// RTC read throttle: the interval engine only needs minute resolution.
+#define RTC_READ_MS 250UL
+
 // Fill HomeData time fields from an RTC time struct (already read).
 static void fill_home_time(HomeData &home, const struct tm &timeinfo)
 {
@@ -58,20 +61,34 @@ static void read_battery(HomeData &home)
 void setup()
 {
     Serial.begin(115200);
+    delay(200);
+    Serial.println("Watchful boot: starting");
 
     // Initialize the watch (PMU, display, touch, RTC, haptics, ...).
+    // NOTE: instance.begin() spins forever if PSRAM is not found — serial
+    // above lets us see that state ("ERROR:PSRAM NOT FOUND!").
     instance.begin();
+    Serial.printf("PSRAM: %u bytes\n", ESP.getPsramSize());
 
     // Initialize LVGL and bind it to the display.
     beginLvglHelper(instance);
 
-    // Full brightness.
-    instance.setBrightness(DEVICE_MAX_BRIGHTNESS_LEVEL);
+    // Brightness: locked at 10% (26/255) — device-verified on 2026-08-07.
+    // Even at 10% the white text has good contrast, and backlight current
+    // scales with duty cycle, so this is a real power win over 100%.
+    instance.setBrightness(26);
+    Serial.println("Brightness: 10% (locked)");
 
     // Watchful Box renderer on a 240x240 RGB565 canvas.
     renderer.init();
+    if (!renderer.ok()) {
+        Serial.println("ERROR: renderer failed to init (black screen likely)");
+        while (1) { lv_timer_handler(); delay(10); }   // stay alive, diagnosable
+    }
+    Serial.println("Renderer OK");
     renderer.clear();
     renderer.flush();
+    lv_timer_handler();   // flush() no longer pumps LVGL; push the cleared frame
 
     // --- Boot logo: "WATCHFUL" centered, UI Font, 3 seconds ---
     int logoX = (50 - 47) / 2;
@@ -87,6 +104,7 @@ void setup()
         lv_timer_handler();
         delay(2);
     }
+    Serial.println("Boot logo done");
 
     // Load persisted active mode (STOP resets to GNRL on boot, per C3).
     modeState.init();
@@ -110,12 +128,18 @@ void setup()
     update_home(renderer, home, homeState);
     renderer.end_frame();
     renderer.flush();
+    lv_timer_handler();   // push the first Home frame
+    Serial.println("Home drawn");
 }
 
 void loop()
 {
+    instance.loop();   // dispatch device events (PMU/sensor/RTC IRQs)
+
     static uint32_t lastBatteryRead = 0;
+    static uint32_t lastRtcRead = 0;
     static Screen screen = SCREEN_HOME;
+    static Screen lastScreen = SCREEN_HOME;
     static Input input;
     static bool screenChanged = true;  // force initial draw of current screen
 
@@ -186,11 +210,18 @@ void loop()
     // Refresh `editing` after tap handling (may have just entered/exited).
     editing = edit.editing();
 
+    // --- Read the RTC (throttled) ---
+    struct tm now;
+    bool rtcFresh = false;
+    if (millis() - lastRtcRead >= RTC_READ_MS) {
+        lastRtcRead = millis();
+        instance.rtc.getDateTime(&now);
+        rtcFresh = true;
+    }
+
     // --- Interval engine: check for haptic cues at minute boundaries ---
     // (C7: the interval/haptic engine pauses while editing.)
-    struct tm now;
-    instance.rtc.getDateTime(&now);
-    if (!editing) {
+    if (!editing && rtcFresh) {
         bool stopExpired = false;
         CueType cue = intervalEngine.update(now, &stopExpired);
         if (stopExpired) {
@@ -211,6 +242,13 @@ void loop()
     haptics.update();
 
     // --- Render the current screen ---
+    // A screen change forces a full redraw of the target screen so no stale
+    // canvas from the previous screen is left on the display.
+    if (screen != lastScreen) {
+        screenChanged = true;
+        lastScreen = screen;
+    }
+
     renderer.begin_frame();
 
     if (screen == SCREEN_HOME) {
@@ -238,10 +276,19 @@ void loop()
             home.charging = homeState.last_charging;
         }
 
-        bool changed = update_home(renderer, home, homeState);
+        bool changed;
+        if (screenChanged) {
+            // Full redraw (returned from Mode Selector / woke from sleep):
+            // reset the incremental state so the whole Home is drawn fresh.
+            init_home(homeState);
+            renderer.clear();
+            changed = update_home(renderer, home, homeState);
+        } else {
+            changed = update_home(renderer, home, homeState);
+        }
         screenChanged = screenChanged || changed;
     } else {
-        // Mode Selector (C2).
+        // Mode Selector (C2): always full redraw when it needs drawing.
         if (screenChanged) {
             renderer.clear();
             draw_mode_selector(renderer, modeState.active());
@@ -259,7 +306,8 @@ void loop()
     sleepCtrl.set_edit_active(editing);
     bool wokeByTouch = sleepCtrl.update(haptics.active());
     if (wokeByTouch) {
-        // Touch wake: redraw the current screen (display was off).
+        // Touch wake: the display was off — force a full redraw of the
+        // current screen so nothing is left stale.
         screenChanged = true;
         input.reset();
     }

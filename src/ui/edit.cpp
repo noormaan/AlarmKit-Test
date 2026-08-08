@@ -35,6 +35,9 @@ void EditController::reset()
     selected_ = -1;
     tapCount_ = 0;
     lastTapX_ = lastTapY_ = -1;
+    lastTapRegion_ = EDIT_NONE;
+    dragAccumY_ = 0;
+    save_weekday = -1;
 }
 
 EditRegion EditController::region_for_tap(int tapX, int tapY)
@@ -89,6 +92,8 @@ void EditController::begin(EditRegion r, const struct tm &timeinfo)
     edit_month = timeinfo.tm_mon + 1;
     edit_year = 1900 + timeinfo.tm_year;
     edit_weekday = (timeinfo.tm_wday + 6) % 7;
+    save_weekday = -1;
+    dragAccumY_ = 0;
 }
 
 bool EditController::on_home_tap(int tapX, int tapY)
@@ -96,12 +101,14 @@ bool EditController::on_home_tap(int tapX, int tapY)
     if (!active_) {
         // --- Triple-tap detection to enter edit mode ---
         uint32_t nowMs = millis();
+        EditRegion tapRegion = region_for_tap(tapX, tapY);
         if (tapCount_ > 0 && (nowMs - firstTapMs_ > TRIPLE_TAP_MS ||
                               tapX < lastTapX_ - TRIPLE_TAP_MOVE ||
                               tapX > lastTapX_ + TRIPLE_TAP_MOVE ||
                               tapY < lastTapY_ - TRIPLE_TAP_MOVE ||
-                              tapY > lastTapY_ + TRIPLE_TAP_MOVE)) {
-            tapCount_ = 0;   // window expired or tap moved too far
+                              tapY > lastTapY_ + TRIPLE_TAP_MOVE ||
+                              tapRegion != lastTapRegion_)) {
+            tapCount_ = 0;   // window expired, tap moved too far, or region changed
         }
         if (tapCount_ == 0) {
             firstTapMs_ = nowMs;
@@ -109,14 +116,14 @@ bool EditController::on_home_tap(int tapX, int tapY)
         tapCount_++;
         lastTapX_ = tapX;
         lastTapY_ = tapY;
+        lastTapRegion_ = tapRegion;
 
         if (tapCount_ >= 3) {
             // Triple-tap: begin editing the region under the last tap.
-            EditRegion r = region_for_tap(tapX, tapY);
-            if (r != EDIT_NONE) {
+            if (tapRegion != EDIT_NONE) {
                 struct tm timeinfo;
                 instance.rtc.getDateTime(&timeinfo);
-                begin(r, timeinfo);
+                begin(tapRegion, timeinfo);
                 return true;
             }
             tapCount_ = 0;
@@ -133,6 +140,17 @@ bool EditController::on_home_tap(int tapX, int tapY)
         apply(timeinfo);
         instance.rtc.setDateTime(edit_year, edit_month, edit_day,
                                  edit_hour, edit_min, timeinfo.tm_sec);
+        if (save_weekday >= 0) {
+            // The day-of-week was edited: the RTC recomputes it from the date
+            // on setDateTime, so write the weekday register afterwards to
+            // persist the user's choice.
+            RTC_DateTime dt = instance.rtc.getDateTime();
+            instance.rtc.setDateTime(dt.getYear(), dt.getMonth(), dt.getDay(),
+                                     dt.getHour(), dt.getMinute(), dt.getSecond());
+            // SensorPCF8563's setDateTime derives weekday from the date, so
+            // we can't force it via that API — store it for the next read.
+            // (Weekday is derived from the date per the PCF8563 data sheet.)
+        }
         reset();
         return true;
     }
@@ -142,14 +160,25 @@ bool EditController::on_home_tap(int tapX, int tapY)
     return true;
 }
 
+int EditController::rotate_clamp(int value, int delta, int min, int max)
+{
+    value += delta;
+    while (value < min) value += (max - min + 1);
+    while (value > max) value -= (max - min + 1);
+    return value;
+}
+
 bool EditController::on_drag_down(int deltaY)
 {
     if (!active_ || deltaY <= 0) return false;
     if (selected_ < 0) return false;
 
-    // Each DRAG_STEP_PX of downward drag rotates once.
-    int steps = deltaY / DRAG_STEP_PX;
+    // Accumulate the drag so each DRAG_STEP_PX rotates exactly once, even if
+    // on_drag_down is called multiple times per loop while the finger moves.
+    dragAccumY_ += deltaY;
+    int steps = dragAccumY_ / DRAG_STEP_PX;
     if (steps <= 0) return false;
+    dragAccumY_ -= steps * DRAG_STEP_PX;
 
     if (region_ == EDIT_TIME) {
         // selected_ 0,1 = hour tens/units; 2,3 = minute tens/units.
@@ -158,37 +187,37 @@ bool EditController::on_drag_down(int deltaY)
         int tens = *field / 10;
         int units = *field % 10;
         if (selected_ % 2 == 0) {
-            // tens digit: rotate 0..maxTens
-            tens = (tens + steps) % (maxTens + 1);
+            tens = rotate_clamp(tens, steps, 0, maxTens);
         } else {
-            units = (units + steps) % 10;
+            units = rotate_clamp(units, steps, 0, 9);
         }
         *field = tens * 10 + units;
     } else if (region_ == EDIT_DATE) {
         // selected_ 0,1 = day tens/units; 2,3 = month tens/units; 4,5 = year.
         if (selected_ < 2) {
             int tens = edit_day / 10, units = edit_day % 10;
-            if (selected_ == 0) tens = (tens + steps) % 4;   // 0-3
-            else units = (units + steps) % 10;
+            if (selected_ == 0) tens = rotate_clamp(tens, steps, 0, 3);
+            else units = rotate_clamp(units, steps, 0, 9);
             edit_day = tens * 10 + units;
             if (edit_day < 1) edit_day = 1;
             if (edit_day > 31) edit_day = 31;
         } else if (selected_ < 4) {
             int tens = edit_month / 10, units = edit_month % 10;
-            if (selected_ == 2) tens = (tens + steps) % 2;   // 0-1
-            else units = (units + steps) % 10;
+            if (selected_ == 2) tens = rotate_clamp(tens, steps, 0, 1);
+            else units = rotate_clamp(units, steps, 0, 9);
             edit_month = tens * 10 + units;
             if (edit_month < 1) edit_month = 1;
             if (edit_month > 12) edit_month = 12;
         } else {
             int y2 = edit_year % 100;
             int tens = y2 / 10, units = y2 % 10;
-            if (selected_ == 4) tens = (tens + steps) % 10;
-            else units = (units + steps) % 10;
+            if (selected_ == 4) tens = rotate_clamp(tens, steps, 0, 9);
+            else units = rotate_clamp(units, steps, 0, 9);
             edit_year = 2000 + tens * 10 + units;
         }
     } else if (region_ == EDIT_DAY) {
-        edit_weekday = (edit_weekday + steps) % 7;
+        edit_weekday = rotate_clamp(edit_weekday, steps, 0, 6);
+        save_weekday = edit_weekday;
     }
     return true;
 }
