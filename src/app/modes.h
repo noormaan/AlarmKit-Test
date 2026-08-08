@@ -1,9 +1,9 @@
 /**
  * Watchful Mode State — active mode.
  *
- * C3 + user decision (2026-08-07): 3 hard-coded modes (GNRL, DHYN, STOP).
- * Every boot starts in GNRL; the active mode is NOT persisted. This extends
- * C3's "reboot resets to GNRL" (for STOP) to all modes.
+ * C3 + user decision (2026-08-07): 4 hard-coded modes (GNRL, DHYN, ACTV,
+ * STOP). Every boot starts in GNRL; the active mode is NOT persisted. This
+ * extends C3's "reboot resets to GNRL" (for STOP) to all modes.
  */
 
 #ifndef WATCHFUL_MODES_H

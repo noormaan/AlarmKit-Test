@@ -19,7 +19,7 @@
 #ifndef WATCHFUL_SLEEP_H
 #define WATCHFUL_SLEEP_H
 
-#include <stdint.h>
+#include <Arduino.h>   // millis()
 
 // Idle time before auto-sleep (C8).
 #define SLEEP_IDLE_MS   10000UL
@@ -44,6 +44,15 @@ public:
 
     // True if the last wake was by touch (display should come on).
     bool woke_by_touch() const { return wokeByTouch_; }
+
+    // True if update() would enter light sleep THIS call (idle elapsed, no
+    // haptic running, not editing). Lets the caller switch to Home before
+    // sleeping so the watch always wakes on Home.
+    bool will_sleep(bool hapticRunning) const
+    {
+        if (sleeping_ || editActive_ || hapticRunning) return false;
+        return (millis() - lastTouchMs_ >= SLEEP_IDLE_MS);
+    }
 
     // Called each loop while AWAKE. If idle elapsed (and no haptic runs, and
     // not editing), enters light sleep (blocks until wake). Returns:

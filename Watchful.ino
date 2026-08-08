@@ -1,9 +1,9 @@
 /**
  * Watchful — V1 entry point.
  *
- * Boot flow: black screen -> "WATCHFUL" boot logo (UI Font, centered, 3s)
- * -> Home screen with live clock/date/day from the RTC (Phase 4) and
- *    live battery % + charging from the PMU (Phase 5).
+ * Boot flow: "WATCHFUL" boot logo (UI Font, centered, 3s) -> Home screen
+ * with live clock/date/day from the RTC and live battery % + charging from
+ * the PMU. Swipe right opens the Mode Selector (GNRL/DHYN/ACTV/STOP).
  *
  * Uses the Watchful Box renderer (B1) on the LVGL 9.4 canvas.
  */
@@ -29,6 +29,10 @@ static IntervalEngine intervalEngine;
 static Haptics haptics;
 static SleepController sleepCtrl;
 static EditController edit;
+
+// Charging -> forced STOP state (shared with setup: boot-while-charging).
+static bool chargingStop = false;
+static int preChargeMode = MODE_GNRL;   // mode to restore after unplug
 
 // Battery read throttle: battery % changes slowly; reading the PMU every
 // ~5s is plenty and avoids I2C churn each loop.
@@ -106,7 +110,7 @@ void setup()
     }
     Serial.println("Boot logo done");
 
-    // Load persisted active mode (STOP resets to GNRL on boot, per C3).
+    // Mode starts at GNRL on every boot (mode is not persisted).
     modeState.init();
 
     // Arm the interval engine with the current RTC time.
@@ -121,6 +125,16 @@ void setup()
     HomeData home;
     fill_home_time(home, bootTime);
     read_battery(home);
+    // Boot while the USB cable is plugged in: force STOP so no haptics run
+    // on the charger. Uses isVbusIn() (cable presence), not isCharging().
+    // The user's pre-charge mode is whatever modeState.init() chose (GNRL),
+    // so the loop's unplug-restore uses that.
+    if (instance.pmu.isVbusIn()) {
+        preChargeMode = modeState.active();   // GNRL (or whatever init chose)
+        chargingStop = true;
+        modeState.set(MODE_STOP);
+        intervalEngine.set_mode(MODE_STOP);
+    }
     home.mode_glyph = MODES[modeState.active()].icon;
 
     renderer.clear();
@@ -173,7 +187,7 @@ void loop()
         if (screen == SCREEN_MODE_SELECTOR) {
             // Mode Selector: tap a mode row to select it.
             int m = mode_row_for_tap(tapY);
-            if (m >= 0 && m < WATCHFUL_NUM_MODES) {
+            if (m >= 0 && m < WATCHFUL_NUM_MODES && !chargingStop) {
                 modeState.set(m);
                 intervalEngine.set_mode(m);   // STOP/ACTV start their countdown
                 haptics.stop();               // mode switch cuts any pattern (C3)
@@ -220,12 +234,39 @@ void loop()
     editing = edit.editing();
 
     // --- Read the RTC (throttled) ---
-    struct tm now;
+    static struct tm now;
     bool rtcFresh = false;
     if (millis() - lastRtcRead >= RTC_READ_MS) {
         lastRtcRead = millis();
         instance.rtc.getDateTime(&now);
         rtcFresh = true;
+    }
+
+    // --- USB cable plugged in -> forced STOP (no haptics on the charger) ---
+    // Runs EVERY loop (screen-independent). Uses isVbusIn() (cable presence),
+    // NOT isCharging(): at 100% the PMU stops charging but the cable is still
+    // plugged in, so we must stay in STOP until the cable is removed. This
+    // eliminates the charge/drain/recharge micro-cycle at 100% (haptics would
+    // drain, PMU would keep topping up). Mode returns to the prior selection
+    // when the cable is removed.
+    {
+        bool vbus = instance.pmu.isVbusIn();
+        if (vbus && !chargingStop) {
+            chargingStop = true;
+            preChargeMode = modeState.active();   // remember user's mode
+            modeState.set(MODE_STOP);
+            intervalEngine.set_mode(MODE_STOP);
+            haptics.stop();
+            screenChanged = true;
+            Serial.println("USB plugged: forced STOP");
+        } else if (!vbus && chargingStop) {
+            chargingStop = false;
+            modeState.set(preChargeMode);          // restore user's mode
+            intervalEngine.set_mode(preChargeMode);
+            haptics.stop();
+            screenChanged = true;
+            Serial.printf("USB unplugged: restored mode %d\n", preChargeMode);
+        }
     }
 
     // --- Interval engine: check for haptic cues at minute boundaries ---
@@ -253,6 +294,15 @@ void loop()
     // --- Render the current screen ---
     // A screen change forces a full redraw of the target screen so no stale
     // canvas from the previous screen is left on the display.
+    //
+    // Before the watch falls asleep, switch back to the Home screen so it
+    // ALWAYS wakes on Home regardless of which screen it slept on (future
+    // screens included). Done here, before drawing, so the last frame shown
+    // before the display powers off is Home.
+    if (sleepCtrl.will_sleep(haptics.active()) && screen != SCREEN_HOME) {
+        screen = SCREEN_HOME;
+        screenChanged = true;
+    }
     if (screen != lastScreen) {
         screenChanged = true;
         lastScreen = screen;
@@ -326,10 +376,21 @@ void loop()
     // Auto-sleep: 10s idle -> light sleep (timer + touch wake). Not while a
     // haptic pattern runs or during edit mode (C7).
     sleepCtrl.set_edit_active(editing);
+    if (sleepCtrl.will_sleep(haptics.active())) {
+        // The watch is about to sleep. Push the last frame (Home — see the
+        // will_sleep switch above) to the display NOW, before light sleep
+        // halts the CPU. Otherwise the GRAM still holds the previous screen
+        // (e.g. Mode Selector) and flashes for a moment when the backlight
+        // comes back on wake. lv_timer_handler() here flushes the canvas to
+        // the panel so the sleeping screen is Home.
+        lv_timer_handler();
+    }
     bool wokeByTouch = sleepCtrl.update(haptics.active());
     if (wokeByTouch) {
-        // Touch wake: the display was off — force a full redraw of the
-        // current screen so nothing is left stale.
+        // Touch wake: the display was off. The watch sleeps on Home (see the
+        // will_sleep switch above), so force a full redraw of Home.
+        screen = SCREEN_HOME;
+        lastScreen = SCREEN_HOME;
         screenChanged = true;
         input.reset();
     }

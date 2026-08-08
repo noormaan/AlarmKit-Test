@@ -87,10 +87,13 @@ void draw_home(Renderer &r, const HomeData &d)
         battStr[1] = '0' + (d.battery_pct % 10);
         battStr[2] = '%'; battStr[3] = '\0';
     }
+    // Battery % text + charging '+' (left-aligned).
     int battAdvance = r.draw_text(battStr, 0, BATTERY_TEXT_Y);
     if (d.charging) {
-        // '+' to the right of '%' with 1-box gap (already included in advance
-        // as trailing space; place at current x).
+        // '+' one box (4px) after the '%' glyph. draw_text() returns the
+        // position after the last glyph INCLUDING its trailing 1-box gap,
+        // so the '+' lands exactly 1 box right of '%' (matches C1: the
+        // width+1 sum; all digits + '%' are 5-wide).
         r.draw_glyph(&GLYPH_PLUS, battAdvance, BATTERY_TEXT_Y);
     }
 
@@ -273,6 +276,7 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
 
     // Battery % text + charging: redraw when either changes.
     bool batt_changed = (d.battery_pct != s.last_battery || d.charging != s.last_charging);
+    int oldBattery = s.last_battery;   // save BEFORE updating below (rows delta needs it)
     if (batt_changed) {
         char battStr[6];
         if (d.battery_pct >= 100) {
@@ -285,19 +289,11 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
         }
         // Clear width for 100%+ (5 glyphs = 29 boxes) to erase old '+'.
         redraw_text_region(r, battStr, 0, BATTERY_TEXT_Y, 29);
-        // Place '+' one box (4px) after the '%' glyph — draw_text()'s return
-        // includes a trailing spacing box, so compute the position from the
-        // glyph widths directly (C1: 100%+ -> boxes 0..28, + starts box 22).
-        int adv = 0;
-        for (const char *c = battStr; *c; c++) {
-            const Glyph *g = ui_glyph(*c);
-            if (g) {
-                adv += g->width;
-                if (*(c + 1)) adv += 1;   // gap before the next glyph
-            } else {
-                adv += 6;
-            }
-        }
+        // Place '+' one box (4px) after the '%' glyph. draw_text() returns
+        // the position after the last glyph INCLUDING its trailing 1-box gap,
+        // so the '+' lands exactly 1 box right of '%' (matches draw_home and
+        // C1: all digits + '%' are 5-wide).
+        int adv = r.draw_text(battStr, 0, BATTERY_TEXT_Y);
         if (d.charging) {
             r.draw_glyph(&GLYPH_PLUS, adv, BATTERY_TEXT_Y);
         }
@@ -324,7 +320,7 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
         int pct = d.battery_pct;
         if (pct < 0) pct = 0;
         if (pct > 100) pct = 100;
-        int lastPct = s.last_battery;
+        int lastPct = oldBattery;
         if (lastPct < 0) lastPct = 0;
         if (lastPct > 100) lastPct = 100;
         int lo = pct < lastPct ? pct : lastPct;
