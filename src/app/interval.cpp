@@ -12,6 +12,7 @@ void IntervalEngine::begin(const struct tm &t)
     // boot minute (e.g. boot at :05 with GNRL active) fires immediately.
     lastMinute_ = (t.tm_min + 59) % 60;
     stopTimerRunning_ = false;
+    timedDurationMinutes_ = 0;
 }
 
 void IntervalEngine::set_mode(int mode)
@@ -21,8 +22,15 @@ void IntervalEngine::set_mode(int mode)
         // STOP's 60:00 countdown starts at the moment STOP is activated.
         stopStartMinutes_ = -1;   // set on first update() with current time
         stopTimerRunning_ = true;
+        timedDurationMinutes_ = STOP_DURATION_S / 60;
+    } else if (mode == MODE_ACTV) {
+        // ACTV's 30:00 countdown starts at the moment ACTV is activated.
+        stopStartMinutes_ = -1;   // set on first update() with current time
+        stopTimerRunning_ = true;
+        timedDurationMinutes_ = ACTV_DURATION_S / 60;
     } else {
         stopTimerRunning_ = false;
+        timedDurationMinutes_ = 0;
     }
 }
 
@@ -48,21 +56,19 @@ CueType IntervalEngine::update(const struct tm &t, bool *stopExpired)
 {
     if (stopExpired) *stopExpired = false;
 
-    // STOP: count the countdown by ELAPSED time (minute-of-day), so gaps
-    // across light sleep / timer wakes don't under-count. No cues fire.
-    if (mode_ == MODE_STOP) {
-        if (stopTimerRunning_) {
-            int nowMinutes = day_minutes(t);
-            if (stopStartMinutes_ < 0) {
-                stopStartMinutes_ = nowMinutes;
-            } else {
-                int elapsed = nowMinutes - stopStartMinutes_;
-                if (elapsed < 0) elapsed += 24 * 60;   // crossed midnight
-                if (elapsed >= STOP_DURATION_S / 60) {
-                    // 60:00 elapsed -> return to GNRL.
-                    if (stopExpired) *stopExpired = true;
-                    stopTimerRunning_ = false;
-                }
+    // Timed modes (STOP, ACTV): count the countdown by ELAPSED time
+    // (minute-of-day), so gaps across light sleep / timer wakes don't
+    // under-count. On expiry, tell the app to return to GNRL.
+    if (stopTimerRunning_) {
+        int nowMinutes = day_minutes(t);
+        if (stopStartMinutes_ < 0) {
+            stopStartMinutes_ = nowMinutes;
+        } else {
+            int elapsed = nowMinutes - stopStartMinutes_;
+            if (elapsed < 0) elapsed += 24 * 60;   // crossed midnight
+            if (elapsed >= timedDurationMinutes_) {
+                if (stopExpired) *stopExpired = true;
+                stopTimerRunning_ = false;
             }
         }
         lastMinute_ = t.tm_min;
@@ -80,10 +86,10 @@ CueType IntervalEngine::update(const struct tm &t, bool *stopExpired)
 
         // GNRL.
         if (is_quarter_hour(t.tm_min)) {
-            return CUE_GNRL_15MIN;   // :00/:15/:30/:45 -> 2s/2s
+            return CUE_GNRL_15MIN;   // :00/:15/:30/:45 -> 3s/1s
         }
         if (is_tick(t.tm_min)) {
-            return CUE_GNRL_5MIN;    // :05/:10/:20/:25/:35/:40/:50/:55 -> 1s/1s
+            return CUE_GNRL_5MIN;    // :05/:10/:20/:25/:35/:40/:50/:55 -> 2s/1s
         }
     }
 

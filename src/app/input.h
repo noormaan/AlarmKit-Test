@@ -50,13 +50,6 @@ public:
     // True while a finger is currently down (raw touch state).
     bool touching() const { return tracking_; }
 
-    // Current drag delta from touch-start (panel px). Valid while touching.
-    // dx>0 = right, dy>0 = down.
-    void drag_delta(int *dx, int *dy) const {
-        if (dx) *dx = (int)releaseX_ - (int)startX_;
-        if (dy) *dy = (int)releaseY_ - (int)startY_;
-    }
-
 private:
     bool tracking_ = false;
     int16_t startX_ = 0;

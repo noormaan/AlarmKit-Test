@@ -4,10 +4,11 @@
  * Runs the mode haptic patterns as a NON-BLOCKING state machine, polled each
  * loop. Full motor strength (a strong DRV2605 ROM effect) for all patterns.
  *
- * Patterns (C3):
- *   GNRL 5-min  : 1s ON / 1s OFF, repeat for 60s (30 cycles)
- *   GNRL 15-min : 2s ON / 2s OFF, repeat for 60s (15 cycles)
- *   DHYN        : 1s ON / 1s OFF, 3 times = 5s (ends on 3rd vibration)
+ * Patterns (updated 2026-08-07):
+ *   GNRL 5-min  : 2s ON / 1s OFF, repeat for 60s (20 cycles)
+ *   GNRL 15-min : 3s ON / 1s OFF, repeat for 60s (15 cycles)
+ *   DHYN        : 2s ON / 1s OFF, 3 times = 8s (ends on 3rd vibration)
+ *   ACTV        : 2s ON / 1s OFF, continuous (30-min timed mode)
  *
  * The driver can be stopped immediately (touch, mode switch).
  *

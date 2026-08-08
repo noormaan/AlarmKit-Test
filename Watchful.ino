@@ -175,23 +175,40 @@ void loop()
             int m = mode_row_for_tap(tapY);
             if (m >= 0 && m < WATCHFUL_NUM_MODES) {
                 modeState.set(m);
-                intervalEngine.set_mode(m);   // STOP starts its 60-min countdown
+                intervalEngine.set_mode(m);   // STOP/ACTV start their countdown
                 haptics.stop();               // mode switch cuts any pattern (C3)
+                if (m == MODE_ACTV) {
+                    // ACTV: the 2s/1s pattern runs CONTINUOUSLY from the
+                    // moment it's selected (not gated on a minute boundary).
+                    haptics.start(CUE_ACTV);
+                }
                 screenChanged = true;          // redraw indicators
             }
         } else {
             // Home: edit-mode interactions or haptics stop.
             if (editing) {
-                // Triple-tap entry / char-select / save-exit.
+                // Char select/increment or triple-tap-outside save+exit.
+                int prevRegion = edit.region();
+                int prevSel = edit.selected();
                 if (edit.on_home_tap(tapX, tapY)) {
                     screenChanged = true;
                     input.reset();
+                    // If the selection MOVED, the old char's highlight must
+                    // be cleared — force a full Home redraw next frame.
+                    if (edit.editing() &&
+                        (edit.region() != prevRegion || edit.selected() != prevSel)) {
+                        screenChanged = true;
+                        init_home(homeState);
+                    }
                 }
             } else {
                 // Not editing: tap stops any running haptic pattern (C3).
                 haptics.stop();
                 // Track taps for triple-tap edit entry (edit controller).
-                edit.on_home_tap(tapX, tapY);
+                if (edit.on_home_tap(tapX, tapY)) {
+                    screenChanged = true;
+                    input.reset();
+                }
             }
         }
         break;
@@ -199,14 +216,6 @@ void loop()
         break;
     }
 
-    // While touching in edit mode, feed the drag-down for value rotation.
-    if (editing && input.touching()) {
-        int dy = 0;
-        input.drag_delta(nullptr, &dy);
-        if (edit.on_drag_down(dy)) {
-            screenChanged = true;   // edited value changed -> redraw
-        }
-    }
     // Refresh `editing` after tap handling (may have just entered/exited).
     editing = edit.editing();
 
@@ -225,12 +234,12 @@ void loop()
         bool stopExpired = false;
         CueType cue = intervalEngine.update(now, &stopExpired);
         if (stopExpired) {
-            // STOP's 60:00 elapsed -> auto-return to GNRL (C3).
+            // STOP (60:00) or ACTV (30:00) elapsed -> auto-return to GNRL.
             modeState.set(MODE_GNRL);
             intervalEngine.set_mode(MODE_GNRL);
             haptics.stop();
             screenChanged = true;   // update Home mode indicator
-            Serial.println("STOP expired -> GNRL");
+            Serial.println("Timed mode expired -> GNRL");
         }
         if (cue != CUE_NONE) {
             haptics.start(cue);
@@ -283,8 +292,21 @@ void loop()
             init_home(homeState);
             renderer.clear();
             changed = update_home(renderer, home, homeState);
+            if (editing && edit.selected() >= 0) {
+                // Redraw the selected char with the edit highlight on top.
+                draw_home_char_highlight(renderer, home, edit.region(),
+                                         edit.selected(), true);
+                changed = true;
+            }
         } else {
             changed = update_home(renderer, home, homeState);
+            if (editing && edit.selected() >= 0) {
+                // Keep the selected char highlighted (incremental draws may
+                // have overwritten it when the value changed).
+                draw_home_char_highlight(renderer, home, edit.region(),
+                                         edit.selected(), true);
+                changed = true;
+            }
         }
         screenChanged = screenChanged || changed;
     } else {

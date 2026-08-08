@@ -51,17 +51,24 @@ void init_home(HomeState &s);
 // Returns true if anything was drawn (caller should flush).
 bool update_home(Renderer &r, const HomeData &d, HomeState &s);
 
+// Redraw a single Home glyph with the edit-mode selection highlight.
+//   region: EDIT_TIME/EDIT_DATE/EDIT_DAY; idx: char index (see edit.h).
+//   The selected glyph's unlit cells become gray; lit cells stay white.
+//   Pass selected=false to clear a previous highlight (draw plain glyph).
+void draw_home_char_highlight(Renderer &r, const HomeData &d, int region,
+                              int idx, bool selected);
+
 // ---------------------------------------------------------------------------
-// Mode catalog (C3) — the hard-coded V1 modes.
+// Mode catalog (C3) — the hard-coded modes.
 // ---------------------------------------------------------------------------
-#define WATCHFUL_NUM_MODES 3
+#define WATCHFUL_NUM_MODES 4
 
 typedef struct {
     const char *name;    // selector name (<=5 chars)
     char icon;           // UI-Font glyph char for the mode icon/indicator
 } ModeInfo;
 
-// The 3 locked modes: GNRL(#), DHYN(*), STOP(X).
+// The 4 locked modes: GNRL(#), DHYN(*), ACTV(@), STOP(X).
 extern const ModeInfo MODES[WATCHFUL_NUM_MODES];
 
 // ---------------------------------------------------------------------------

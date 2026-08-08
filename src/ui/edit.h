@@ -1,19 +1,18 @@
 /**
- * Watchful Edit Mode — clock/date/day setting (C7).
+ * Watchful Edit Mode — clock/date/day setting (C7, interaction v2).
  *
- * Interaction (C7):
- *   - Enter: triple-tap on the clock (time), date, or day area on Home.
- *   - Select a character: tap on it (time/date digits; the day is one value).
- *   - Change value: touch + drag DOWN -> rotate the selected value:
- *       clock/date digits 0-9; day MON->TUE->...->SUN.
- *   - Save & exit: tap OUTSIDE the edited area -> write back to RTC + exit.
+ * Interaction (user-approved redesign):
+ *   - Enter: triple-tap ANYWHERE on Home (no region/position constraint).
+ *   - Select: tap one character — a clock/date digit, or the day-of-week.
+ *             The selected glyph gets a highlight: its unlit cells light up
+ *             gray (same gray as divider/battery rows); lit cells stay white.
+ *   - Change: tap the SAME character again -> it advances one step
+ *             (digit 0..9 with wrap/limits; day MON->TUE->...->SUN).
+ *             Tapping a different character moves the selection.
+ *   - Save & exit: triple-tap in the empty (non-editable) area of Home.
  *
  * While editing: interval/haptic engine pauses, auto-sleep is suspended
  * (the caller wires these via edit_active()).
- *
- * The controller is fed taps (with positions) and drag-down gestures from
- * the Input layer; it manages region hit-testing, digit selection, value
- * rotation, and RTC write-back.
  */
 
 #ifndef WATCHFUL_EDIT_H
@@ -38,20 +37,17 @@ public:
     // True while in edit mode.
     bool editing() const { return active_; }
 
-    // The region being edited (EDIT_TIME/DATE/DAY), or EDIT_NONE.
+    // The region of the currently selected char (EDIT_NONE if none).
     EditRegion region() const { return region_; }
 
     // The currently selected char index (-1 = none). For EDIT_DAY the whole
     // day is one value (selected = 0).
     int selected() const { return selected_; }
 
-    // Feed a Home-screen tap (panel px). Handles triple-tap entry and
-    // char-select / save-exit. Returns true if a transition happened.
+    // Feed a Home-screen tap (panel px). Handles triple-tap entry, char
+    // select/increment, and triple-tap-outside save+exit. Returns true if
+    // the display needs a redraw (entered/exited/selection/value changed).
     bool on_home_tap(int tapX, int tapY);
-
-    // Feed a drag-down (panel px delta, positive = downward). Rotates the
-    // selected value. Returns true if the value changed.
-    bool on_drag_down(int deltaY);
 
     // Write the edited values back to the RTC (call on save-exit).
     // timeinfo is the CURRENT RTC time; it's modified with the edited fields
@@ -65,37 +61,27 @@ public:
     int edit_day, edit_month, edit_year;
     int edit_weekday;
 
-    // The weekday to write back on save (0=Mon..6=Sun), used when the day-of-
-    // week was edited (the RTC stores a weekday register but setDateTime
-    // recomputes it from the date, so we set it after writing the date).
-    int save_weekday;
-
 private:
     bool active_ = false;
     EditRegion region_ = EDIT_NONE;
     int selected_ = -1;
 
-    // Triple-tap detection: taps within a window.
+    // Triple-tap counter (used for BOTH entry and save+exit). Any tap that
+    // is not a valid char tap counts toward the exit triple-tap.
     int tapCount_ = 0;
     uint32_t firstTapMs_ = 0;
-    int lastTapX_ = -1, lastTapY_ = -1;
-    EditRegion lastTapRegion_ = EDIT_NONE;
-
-    // Drag-down accumulator: each DRAG_STEP_PX of downward drag rotates once,
-    // so a long drag doesn't multiply-rotate on every loop tick.
-    int dragAccumY_ = 0;
 
     // Which region a tap is inside (hit-test on Home, panel px).
     EditRegion region_for_tap(int tapX, int tapY);
 
-    // Which char index a tap selects within the active region (-1 = none).
-    int char_for_tap(int tapX, int tapY);
+    // Which char index a tap selects within the given region (-1 = none).
+    int char_for_tap(int tapX, int tapY, EditRegion r);
 
-    // Begin editing a region (called on triple-tap).
-    void begin(EditRegion r, const struct tm &timeinfo);
+    // Begin editing (loads the current RTC values).
+    void begin(const struct tm &timeinfo);
 
-    // Rotate a value up/down with wrap, clamping to [min, max].
-    static int rotate_clamp(int value, int delta, int min, int max);
+    // Advance the selected character one step.
+    void increment();
 };
 
 #endif // WATCHFUL_EDIT_H

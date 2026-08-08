@@ -4,6 +4,8 @@
 
 #include "screens.h"
 
+#include "edit.h"   // EditRegion (EDIT_TIME/DATE/DAY) for the edit highlight
+
 const char *const DAY_NAMES[7] = { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
 
 // --- C1 Home screen -------------------------------------------------------
@@ -111,6 +113,62 @@ void draw_home(Renderer &r, const HomeData &d)
             int idx = fromRight * 2 + row;       // 0..99 (top-right first)
             bool consumed = (idx < 100 - pct);   // gray if beyond remaining
             r.draw_box(col, BATTERY_ROWS_Y + row, true, consumed);
+        }
+    }
+}
+
+// --- Edit-mode selection highlight (C7 interaction v2) ---
+void draw_home_char_highlight(Renderer &r, const HomeData &d, int region,
+                              int idx, bool selected)
+{
+    if (region == EDIT_TIME) {
+        // Clock digits: 4 digits at CLOCK_X1..CLOCK_X4 (10x10, 2-box gaps).
+        static const int clockX[4] = { CLOCK_X1, CLOCK_X2, CLOCK_X3, CLOCK_X4 };
+        if (idx < 0 || idx > 3) return;
+        char digit = (idx < 2) ? ('0' + (d.hour / (idx == 0 ? 10 : 1)) % 10)
+                               : ('0' + (d.minute / (idx == 2 ? 10 : 1)) % 10);
+        const ClockGlyph *g = clock_glyph(digit);
+        if (!g) return;
+        if (selected) {
+            r.draw_clock_glyph_highlight(g, clockX[idx], CLOCK_Y);
+        } else {
+            r.draw_clock_glyph(g, clockX[idx], CLOCK_Y);
+        }
+    } else if (region == EDIT_DATE) {
+        // Date digits: DD:MM:YY — 6 digits, 1-box spacing, colons 1-wide.
+        // draw_text advances width+1 per glyph: digits(5)+1, colon(1)+1.
+        //   D0@0  D1@6  ':'@12  M0@14  M1@20  ':'@26  Y0@28  Y1@34
+        static const int dateX[6] = { 0, 6, 14, 20, 28, 34 };
+        if (idx < 0 || idx > 5) return;
+        char c;
+        if (idx < 2)      c = '0' + (d.day / (idx == 0 ? 10 : 1)) % 10;
+        else if (idx < 4) c = '0' + (d.month / (idx == 2 ? 10 : 1)) % 10;
+        else              c = '0' + ((d.year % 100) / (idx == 4 ? 10 : 1)) % 10;
+        const Glyph *g = ui_glyph(c);
+        if (!g) return;
+        if (selected) {
+            r.draw_glyph_highlight(g, dateX[idx], DATE_Y);
+        } else {
+            r.draw_glyph(g, dateX[idx], DATE_Y);
+        }
+    } else if (region == EDIT_DAY) {
+        // Day of week: one value spanning MON..SUN at x=0, y=DAY_Y.
+        if (idx != 0) return;
+        const Glyph *letters[3];
+        const char *name = DAY_NAMES[d.weekday];
+        bool ok = true;
+        for (int i = 0; i < 3; i++) {
+            letters[i] = ui_glyph(name[i]);
+            if (!letters[i]) ok = false;
+        }
+        if (!ok) return;
+        if (selected) {
+            // Highlight the whole 3-letter day (17 boxes wide: 5+1+5+1+5).
+            for (int i = 0; i < 3; i++) {
+                r.draw_glyph_highlight(letters[i], i * 6, DAY_Y);
+            }
+        } else {
+            r.draw_text(DAY_NAMES[d.weekday], 0, DAY_Y);
         }
     }
 }
@@ -289,17 +347,20 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
 const ModeInfo MODES[WATCHFUL_NUM_MODES] = {
     { "GNRL", '#' },
     { "DHYN", '*' },
+    { "ACTV", '@' },
     { "STOP", 'X' },
 };
 
 // ---------------------------------------------------------------------------
 // Mode Selector screen (C2)
 // ---------------------------------------------------------------------------
-// Title: y box 0 (px 0-20). Divider: y box 2 (px 28-32). Mode rows start at
-// y box 5 (px 40), pitch 7 boxes (28px): rows 5, 12, 19.
+// Vertical layout (content boxes, 0..49; screen px = 20 + box*4):
+//   Title "WATCHFUL" : boxes 0-4  (screen y 20-40)  — 5 boxes tall
+//   Divider          : box  7     (screen y 48-52)  — 2 boxes (8px) below title
+//   Mode rows        : start box 10 (screen y 60), pitch 7 boxes (28px)
 static const int SEL_TITLE_Y = 0;
-static const int SEL_DIVIDER_Y = 2;
-static const int SEL_ROW_FIRST = 5;
+static const int SEL_DIVIDER_Y = 7;
+static const int SEL_ROW_FIRST = 10;
 static const int SEL_ROW_PITCH = 7;
 static const int SEL_ICON_X = 0;
 static const int SEL_NAME_X = 7;

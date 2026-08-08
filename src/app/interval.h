@@ -5,14 +5,15 @@
  * and decides, per the active mode, whether a haptic cue is due NOW and what
  * pattern it needs. The haptics driver (Phase 10) consumes the cue.
  *
- * Schedule (C3):
- *   GNRL: 5-min ticks at :05,:10,:20,:25,:35,:40,:50,:55 -> 1s/1s x1min.
- *         15-min emphasis at :00,:15,:30,:45 -> 2s/2s x1min (never overlaps).
- *   DHYN: every minute boundary -> 1s/1s x3 (5s total).
+ * Schedule (C3; pattern timings updated 2026-08-07):
+ *   GNRL: 5-min ticks at :05,:10,:20,:25,:35,:40,:50,:55 -> 2s/1s x1min.
+ *         15-min emphasis at :00,:15,:30,:45 -> 3s/1s x1min (never overlaps).
+ *   DHYN: every minute boundary -> 2s/1s x3 (8s total).
+ *   ACTV: continuous 2s/1s loop; auto-returns to GNRL after 30:00.
  *   STOP: no cues; auto-returns to GNRL after exactly 60:00 from activation.
  *
- * STOP auto-return is driven from here: it tracks when STOP was activated
- * and, after 60:00, tells the app to switch back to GNRL.
+ * Timed-mode auto-return (STOP/ACTV) is driven from here: it tracks when the
+ * mode was activated and, after its duration, tells the app to switch to GNRL.
  */
 
 #ifndef WATCHFUL_INTERVAL_H
@@ -23,13 +24,15 @@
 // The haptic cue a mode needs right now.
 enum CueType {
     CUE_NONE = 0,
-    CUE_GNRL_5MIN,    // 1s ON / 1s OFF, for 1 minute
-    CUE_GNRL_15MIN,   // 2s ON / 2s OFF, for 1 minute
-    CUE_DHYN,         // 1s ON / 1s OFF x3 (5s)
+    CUE_GNRL_5MIN,    // 2s ON / 1s OFF, for 1 minute
+    CUE_GNRL_15MIN,   // 3s ON / 1s OFF, for 1 minute
+    CUE_DHYN,         // 2s ON / 1s OFF x3 (8s)
+    CUE_ACTV,         // 2s ON / 1s OFF, continuous
 };
 
-// GNRL/STOP timing constants (C3).
+// Mode timing constants (C3 + user spec 2026-08-07).
 #define STOP_DURATION_S 3600   // STOP auto-returns after 60:00
+#define ACTV_DURATION_S 1800   // ACTV auto-returns to GNRL after 30:00
 
 class IntervalEngine {
 public:
@@ -54,8 +57,9 @@ private:
 
     int mode_ = 0;            // active mode (WatchMode)
     int lastMinute_ = -1;     // last seen minute (for boundary detection)
-    int stopStartMinutes_ = 0; // minute-of-day when STOP was activated
+    int stopStartMinutes_ = 0; // minute-of-day when the timed mode started
     bool stopTimerRunning_ = false;
+    int timedDurationMinutes_ = 0;   // current timed mode's duration (STOP/ACTV)
 };
 
 #endif // WATCHFUL_INTERVAL_H

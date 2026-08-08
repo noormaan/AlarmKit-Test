@@ -69,6 +69,14 @@ public:
     // Must be inside begin_frame()/end_frame().
     void draw_glyph(const Glyph *g, int bx, int by, bool gray = false);
 
+    // Draw a UI-Font glyph with a SELECTION highlight: every cell of the
+    // glyph's box shows a gray Lit Cell (unlit cells), and the glyph's own
+    // lit cells are drawn white on top. Used by edit mode.
+    void draw_glyph_highlight(const Glyph *g, int bx, int by);
+
+    // Draw a Clock-Font glyph with the same selection highlight (10x10).
+    void draw_clock_glyph_highlight(const ClockGlyph *g, int bx, int by);
+
     // Draw UI-Font text starting at box (bx, by), 1-Box spacing.
     // Returns total boxes advanced. Must be inside begin_frame()/end_frame().
     int draw_text(const char *text, int bx, int by, bool gray = false);

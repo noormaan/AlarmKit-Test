@@ -112,6 +112,19 @@ void Renderer::draw_glyph(const Glyph *g, int bx, int by, bool gray)
     }
 }
 
+void Renderer::draw_glyph_highlight(const Glyph *g, int bx, int by)
+{
+    if (!ok() || !g) return;
+    for (int row = 0; row < 5; row++) {
+        for (int col = 0; col < g->width; col++) {
+            // Gray Lit Cell in every cell of the glyph's box...
+            draw_box(bx + col, by + row, true, true);
+        }
+    }
+    // ...then the glyph's own lit cells in white on top.
+    draw_glyph(g, bx, by, false);
+}
+
 int Renderer::draw_text(const char *text, int bx, int by, bool gray)
 {
     int x = bx;
@@ -140,6 +153,19 @@ void Renderer::draw_clock_glyph(const ClockGlyph *g, int bx, int by)
         }
         // OFF cells: implicit black (caller clears region if redrawing).
     }
+}
+
+void Renderer::draw_clock_glyph_highlight(const ClockGlyph *g, int bx, int by)
+{
+    if (!ok() || !g) return;
+    for (int row = 0; row < 10; row++) {
+        for (int col = 0; col < g->width; col++) {
+            // Gray Lit Cell in every cell of the glyph's box...
+            draw_box(bx + col, by + row, true, true);
+        }
+    }
+    // ...then the glyph's own lit cells in white on top.
+    draw_clock_glyph(g, bx, by);
 }
 
 int Renderer::draw_clock_text(const char *text, int bx, int by)
