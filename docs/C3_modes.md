@@ -17,7 +17,7 @@ Applies to: Watchful V1 hard-coded modes.
 | **Icon** | `#` (UI Font Additional Symbol) | `*` (UI Font Additional Symbol) | `@` (UI Font Additional Symbol) | `X` (UI Font letter) |
 | **Purpose** | Daily-life anchor — non-intrusive awareness cue while busy | Active meditation — bring focus back when it drifts | Haptics as the object of meditation | Pause all haptics for uninterrupted attention |
 | **Haptic pattern** | Long, stoppable | Short, self-ending | Continuous, self-limited | None (all haptics suppressed) |
-| **Interval** | 5-min ticks + 15-min emphasis | Every 1 minute | Continuous 2s/1s loop (auto-returns to GNRL after 30 min) | N/A (auto-returns to GNRL after 1 hour) |
+| **Interval** | 5-min tick (every :00/:05/.../:55) | Every 1 minute | Continuous 2s/1s loop (auto-returns to GNRL after 30 min) | N/A (auto-returns to GNRL after 1 hour) |
 
 *ACTV added 2026-08-07 (user spec); order on the Watchful screen: GNRL, DHYN, ACTV, STOP.*
 
@@ -25,11 +25,9 @@ Applies to: Watchful V1 hard-coded modes.
 
 - **Purpose:** simple anchor during daily activities; shouldn't distract or intrude. Once aware, user touches the screen once and continues.
 - **Every 5 minutes:** vibrate **2 s ON / 1 s OFF**, repeating for **1 minute total** (20 on/off cycles), **unless** the user touches the screen once → stops immediately.
-- **Every 15 minutes** (at **:00, :15, :30, :45**): vibrate **3 s ON / 1 s OFF**, repeating for **1 minute total** (15 cycles), unless stopped by a touch.
-- **The two patterns never overlap.** At the quarter-hour marks (:00/:15/:30/:45), the **3 s/1 s pattern fires instead of** the 2 s/1 s pattern — it is an *upgrade*, not an additional vibration.
-- **Snapping:** the 5-min ticks fire only at **:05, :10, :20, :25, :35, :40, :50, :55**. Per hour: **8** normal 2 s/1 s ticks + **4** quarter-hour 3 s/1 s ticks.
+- **Snapping:** fires at **every 5-min mark — :00, :05, :10, :15, :20, :25, :30, :35, :40, :45, :50, :55** → **12 identical ticks per hour** (uniform; no 15-min emphasis).
 - Timing is tied to the watch's clock (requires RTC / time source, C7).
-- *(Pattern timings updated 2026-08-07 by user spec; schedules unchanged.)*
+- *(Updated 2026-08-07 by user spec: 15-min emphasis removed; all 12 five-min marks use the 2s/1s tick.)*
 
 ## DHYN — behavior
 

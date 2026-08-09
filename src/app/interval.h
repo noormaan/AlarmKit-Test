@@ -6,8 +6,8 @@
  * pattern it needs. The haptics driver (Phase 10) consumes the cue.
  *
  * Schedule (C3; pattern timings updated 2026-08-07):
- *   GNRL: 5-min ticks at :05,:10,:20,:25,:35,:40,:50,:55 -> 2s/1s x1min.
- *         15-min emphasis at :00,:15,:30,:45 -> 3s/1s x1min (never overlaps).
+ *   GNRL: 2s/1s tick at every 5-min mark (:00,:05,...,:55) — 12 per hour,
+ *         uniform (15-min emphasis removed).
  *   DHYN: every minute boundary -> 2s/1s x3 (8s total).
  *   ACTV: continuous 2s/1s loop; auto-returns to GNRL after 30:00.
  *   STOP: no cues; auto-returns to GNRL after exactly 60:00 from activation.
@@ -25,7 +25,6 @@
 enum CueType {
     CUE_NONE = 0,
     CUE_GNRL_5MIN,    // 2s ON / 1s OFF, for 1 minute
-    CUE_GNRL_15MIN,   // 3s ON / 1s OFF, for 1 minute
     CUE_DHYN,         // 2s ON / 1s OFF x3 (8s)
     CUE_ACTV,         // 2s ON / 1s OFF, continuous
 };

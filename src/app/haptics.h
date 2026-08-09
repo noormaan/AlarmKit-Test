@@ -6,7 +6,6 @@
  *
  * Patterns (updated 2026-08-07):
  *   GNRL 5-min  : 2s ON / 1s OFF, repeat for 60s (20 cycles)
- *   GNRL 15-min : 3s ON / 1s OFF, repeat for 60s (15 cycles)
  *   DHYN        : 2s ON / 1s OFF, 3 times = 8s (ends on 3rd vibration)
  *   ACTV        : 2s ON / 1s OFF, continuous (30-min timed mode)
  *

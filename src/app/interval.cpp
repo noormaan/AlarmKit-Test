@@ -34,24 +34,6 @@ void IntervalEngine::set_mode(int mode)
     }
 }
 
-// True if `minute` is a GNRL quarter-hour mark (:00/:15/:30/:45).
-static bool is_quarter_hour(int minute)
-{
-    return (minute % 15) == 0;
-}
-
-// True if `minute` is a GNRL 5-min tick (:05/:10/:20/:25/:35/:40/:50/:55).
-static bool is_tick(int minute)
-{
-    switch (minute) {
-    case 5: case 10: case 20: case 25:
-    case 35: case 40: case 50: case 55:
-        return true;
-    default:
-        return false;
-    }
-}
-
 CueType IntervalEngine::update(const struct tm &t, bool *stopExpired)
 {
     if (stopExpired) *stopExpired = false;
@@ -84,12 +66,10 @@ CueType IntervalEngine::update(const struct tm &t, bool *stopExpired)
             return CUE_DHYN;
         }
 
-        // GNRL.
-        if (is_quarter_hour(t.tm_min)) {
-            return CUE_GNRL_15MIN;   // :00/:15/:30/:45 -> 3s/1s
-        }
-        if (is_tick(t.tm_min)) {
-            return CUE_GNRL_5MIN;    // :05/:10/:20/:25/:35/:40/:50/:55 -> 2s/1s
+        // GNRL: 2s/1s tick at every 5-min mark (:00,:05,...,:55) — 12 per
+        // hour, uniform. (15-min emphasis removed.)
+        if ((t.tm_min % 5) == 0) {
+            return CUE_GNRL_5MIN;
         }
     }
 

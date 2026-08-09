@@ -7,20 +7,16 @@
 #include <LilyGoLib.h>
 
 // Pattern timing (ms) — updated 2026-08-07 (user spec):
-//   GNRL 5-min : 2s ON / 1s OFF, 20 cycles = 60s
-//   GNRL 15-min: 3s ON / 1s OFF, 15 cycles = 60s
+//   GNRL 5-min : 2s ON / 1s OFF, 20 cycles = 60s (fires at every :00/:05/...)
 //   DHYN       : 2s ON / 1s OFF x3 = 8s, ends on the 3rd vibration
 //   ACTV       : 2s ON / 1s OFF, continuous (30-min mode; stopped on expiry)
 static const uint32_t GNRL_5_ON_MS = 2000;
 static const uint32_t GNRL_5_OFF_MS = 1000;
-static const uint32_t GNRL_15_ON_MS = 3000;
-static const uint32_t GNRL_15_OFF_MS = 1000;
 static const uint32_t DHYN_ON_MS = 2000;
 static const uint32_t DHYN_OFF_MS = 1000;
 static const uint32_t ACTV_ON_MS = 2000;
 static const uint32_t ACTV_OFF_MS = 1000;
 static const int GNRL_5_CYCLES = 20;    // 1 min / (2+1)s
-static const int GNRL_15_CYCLES = 15;   // 1 min / (3+1)s
 static const int DHYN_CYCLES = 3;       // 3 pulses
 
 void Haptics::fire(bool on)
@@ -70,11 +66,6 @@ void Haptics::update()
         onMs = GNRL_5_ON_MS;
         offMs = GNRL_5_OFF_MS;
         maxCycles = GNRL_5_CYCLES;
-        break;
-    case CUE_GNRL_15MIN:
-        onMs = GNRL_15_ON_MS;
-        offMs = GNRL_15_OFF_MS;
-        maxCycles = GNRL_15_CYCLES;
         break;
     case CUE_DHYN:
         onMs = DHYN_ON_MS;

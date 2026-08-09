@@ -30,9 +30,9 @@ static Haptics haptics;
 static SleepController sleepCtrl;
 static EditController edit;
 
-// Charging -> forced STOP state (shared with setup: boot-while-charging).
-static bool chargingStop = false;
-static int preChargeMode = MODE_GNRL;   // mode to restore after unplug
+// Quiet hours: no haptics from 00:00 to 08:00 (all modes suppressed).
+// tm_hour < 8 covers 00:00-07:59; the block lifts at 08:00:00.
+#define QUIET_HOURS_END 8
 
 // Battery read throttle: battery % changes slowly; reading the PMU every
 // ~5s is plenty and avoids I2C churn each loop.
@@ -116,6 +116,9 @@ void setup()
     // Arm the interval engine with the current RTC time.
     struct tm bootTime;
     instance.rtc.getDateTime(&bootTime);
+    Serial.printf("RTC at boot: %02d:%02d:%02d %02d-%02d\n",
+                  bootTime.tm_hour, bootTime.tm_min, bootTime.tm_sec,
+                  bootTime.tm_mday, bootTime.tm_mon + 1);
     intervalEngine.begin(bootTime);
     intervalEngine.set_mode(modeState.active());
 
@@ -125,13 +128,9 @@ void setup()
     HomeData home;
     fill_home_time(home, bootTime);
     read_battery(home);
-    // Boot while the USB cable is plugged in: force STOP so no haptics run
-    // on the charger. Uses isVbusIn() (cable presence), not isCharging().
-    // The user's pre-charge mode is whatever modeState.init() chose (GNRL),
-    // so the loop's unplug-restore uses that.
-    if (instance.pmu.isVbusIn()) {
-        preChargeMode = modeState.active();   // GNRL (or whatever init chose)
-        chargingStop = true;
+    // Boot during quiet hours (00:00-08:00): force STOP so no haptics fire.
+    // (Charging no longer blocks modes — see the quiet-hours block in loop().)
+    if (bootTime.tm_hour < QUIET_HOURS_END) {
         modeState.set(MODE_STOP);
         intervalEngine.set_mode(MODE_STOP);
     }
@@ -156,6 +155,17 @@ void loop()
     static Screen lastScreen = SCREEN_HOME;
     static Input input;
     static bool screenChanged = true;  // force initial draw of current screen
+
+    // --- Read the RTC (throttled) ---
+    static struct tm now;
+    bool rtcFresh = false;
+    if (millis() - lastRtcRead >= RTC_READ_MS) {
+        lastRtcRead = millis();
+        instance.rtc.getDateTime(&now);
+        rtcFresh = true;
+    }
+    // Quiet hours (00:00-08:00): no haptics, all modes suppressed.
+    bool quiet = (now.tm_hour < QUIET_HOURS_END);
 
     // --- Input: poll touch, handle navigation/edit events ---
     int16_t tapX = -1, tapY = -1;
@@ -187,7 +197,7 @@ void loop()
         if (screen == SCREEN_MODE_SELECTOR) {
             // Mode Selector: tap a mode row to select it.
             int m = mode_row_for_tap(tapY);
-            if (m >= 0 && m < WATCHFUL_NUM_MODES && !chargingStop) {
+            if (m >= 0 && m < WATCHFUL_NUM_MODES) {
                 modeState.set(m);
                 intervalEngine.set_mode(m);   // STOP/ACTV start their countdown
                 haptics.stop();               // mode switch cuts any pattern (C3)
@@ -197,6 +207,13 @@ void loop()
                     haptics.start(CUE_ACTV);
                 }
                 screenChanged = true;          // redraw indicators
+                // During quiet hours the chosen mode is overridden to STOP;
+                // it takes effect when quiet hours end.
+                if (quiet) {
+                    modeState.set(MODE_STOP);
+                    intervalEngine.set_mode(MODE_STOP);
+                    haptics.stop();
+                }
             }
         } else {
             // Home: edit-mode interactions or haptics stop.
@@ -233,45 +250,32 @@ void loop()
     // Refresh `editing` after tap handling (may have just entered/exited).
     editing = edit.editing();
 
-    // --- Read the RTC (throttled) ---
-    static struct tm now;
-    bool rtcFresh = false;
-    if (millis() - lastRtcRead >= RTC_READ_MS) {
-        lastRtcRead = millis();
-        instance.rtc.getDateTime(&now);
-        rtcFresh = true;
-    }
-
-    // --- USB cable plugged in -> forced STOP (no haptics on the charger) ---
-    // Runs EVERY loop (screen-independent). Uses isVbusIn() (cable presence),
-    // NOT isCharging(): at 100% the PMU stops charging but the cable is still
-    // plugged in, so we must stay in STOP until the cable is removed. This
-    // eliminates the charge/drain/recharge micro-cycle at 100% (haptics would
-    // drain, PMU would keep topping up). Mode returns to the prior selection
-    // when the cable is removed.
-    {
-        bool vbus = instance.pmu.isVbusIn();
-        if (vbus && !chargingStop) {
-            chargingStop = true;
-            preChargeMode = modeState.active();   // remember user's mode
-            modeState.set(MODE_STOP);
-            intervalEngine.set_mode(MODE_STOP);
-            haptics.stop();
-            screenChanged = true;
-            Serial.println("USB plugged: forced STOP");
-        } else if (!vbus && chargingStop) {
-            chargingStop = false;
-            modeState.set(preChargeMode);          // restore user's mode
-            intervalEngine.set_mode(preChargeMode);
-            haptics.stop();
-            screenChanged = true;
-            Serial.printf("USB unplugged: restored mode %d\n", preChargeMode);
-        }
+    // --- Quiet hours enforcement (edge-triggered) ---
+    // During quiet hours the effective mode is forced to STOP and the
+    // interval engine is NOT run (see below), so no cues can fire regardless
+    // of countdown state. Charging does NOT block modes.
+    static bool quietActive = false;
+    if (quiet && !quietActive) {
+        quietActive = true;
+        modeState.set(MODE_STOP);
+        intervalEngine.set_mode(MODE_STOP);
+        haptics.stop();
+        screenChanged = true;
+        Serial.println("Quiet hours: forced STOP");
+    } else if (!quiet && quietActive) {
+        quietActive = false;
+        // Resume the boot default (GNRL). The user can re-select a mode.
+        modeState.set(MODE_GNRL);
+        intervalEngine.set_mode(MODE_GNRL);
+        haptics.stop();
+        screenChanged = true;
+        Serial.println("Quiet hours over: GNRL");
     }
 
     // --- Interval engine: check for haptic cues at minute boundaries ---
     // (C7: the interval/haptic engine pauses while editing.)
-    if (!editing && rtcFresh) {
+    // Skipped entirely during quiet hours so no cue can fire.
+    if (!editing && rtcFresh && !quiet) {
         bool stopExpired = false;
         CueType cue = intervalEngine.update(now, &stopExpired);
         if (stopExpired) {
