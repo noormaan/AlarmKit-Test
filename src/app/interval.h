@@ -5,11 +5,12 @@
  * and decides, per the active mode, whether a haptic cue is due NOW and what
  * pattern it needs. The haptics driver (Phase 10) consumes the cue.
  *
- * Schedule (C3; pattern timings updated 2026-08-07):
- *   GNRL: 2s/1s tick at every 5-min mark (:00,:05,...,:55) — 12 per hour,
- *         uniform (15-min emphasis removed).
- *   DHYN: every minute boundary -> 2s/1s x3 (8s total).
- *   ACTV: continuous 2s/1s loop; auto-returns to GNRL after 30:00.
+ * Schedule (C3; trigger-count model 2026-08-11):
+ *   GNRL: cue at every 5-min mark (:00,:05,...,:55) — 12 per hour, uniform
+ *         (15-min emphasis removed). Cue = 10 haptic triggers.
+ *   DHYN: every minute boundary -> cue = 3 haptic triggers.
+ *   ACTV: continuous trigger loop (haptics started on selection); auto-
+ *         returns to GNRL after 30:00.
  *   STOP: no cues; auto-returns to GNRL after exactly 60:00 from activation.
  *
  * Timed-mode auto-return (STOP/ACTV) is driven from here: it tracks when the

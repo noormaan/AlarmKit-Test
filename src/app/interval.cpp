@@ -66,7 +66,7 @@ CueType IntervalEngine::update(const struct tm &t, bool *stopExpired)
             return CUE_DHYN;
         }
 
-        // GNRL: 2s/1s tick at every 5-min mark (:00,:05,...,:55) — 12 per
+        // GNRL: 10 triggers at every 5-min mark (:00,:05,...,:55) — 12 per
         // hour, uniform. (15-min emphasis removed.)
         if ((t.tm_min % 5) == 0) {
             return CUE_GNRL_5MIN;

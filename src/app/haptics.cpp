@@ -1,28 +1,23 @@
 /**
  * Watchful Haptics — DRV2605 pattern driver implementation.
+ *
+ * TRIGGER-COUNT based (user spec 2026-08-11): effect 16 (1000ms Alert) owns
+ * its own 1-second duration. The firmware only fires the trigger, waits a
+ * fixed gap, and counts triggers per cue. No firmware-timed ON phase.
  */
 
 #include "haptics.h"
 
 #include <LilyGoLib.h>
 
-// Pattern timing (ms) — updated 2026-08-07 (user spec):
-//   GNRL 5-min : 2s ON / 1s OFF, 20 cycles = 60s (fires at every :00/:05/...)
-//   DHYN       : 2s ON / 1s OFF x3 = 8s, ends on the 3rd vibration
-//   ACTV       : 2s ON / 1s OFF, continuous (30-min mode; stopped on expiry)
-static const uint32_t GNRL_5_ON_MS = 2000;
-static const uint32_t GNRL_5_OFF_MS = 1000;
-static const uint32_t DHYN_ON_MS = 2000;
-static const uint32_t DHYN_OFF_MS = 1000;
-static const uint32_t ACTV_ON_MS = 2000;
-static const uint32_t ACTV_OFF_MS = 1000;
-static const int GNRL_5_CYCLES = 20;    // 1 min / (2+1)s
-static const int DHYN_CYCLES = 3;       // 3 pulses
+// Trigger counts per cue (user spec 2026-08-11).
+static const int GNRL_TRIGGERS = 10;   // 10 triggers per 5-min mark
+static const int DHYN_TRIGGERS = 3;    // 3 triggers per minute
+// ACTV: continuous (maxTriggers_ = 0 = unbounded).
 
 void Haptics::fire(bool on)
 {
     if (on) {
-        // Full-strength effect (single slot, then end-of-sequence).
         // Re-assert the full driver state on EVERY trigger: the DRV2605 can
         // silently ignore a GO=1 write if it's still busy or if its mode/
         // library registers were disturbed (e.g. across a light-sleep power
@@ -33,7 +28,7 @@ void Haptics::fire(bool on)
         instance.drv.selectLibrary(1);
         instance.drv.setWaveform(0, HAPTIC_EFFECT);
         instance.drv.setWaveform(1, 0);
-        instance.drv.run();                  // GO=1
+        instance.drv.run();                  // GO=1 — effect plays its own 1s
     } else {
         instance.drv.stop();
     }
@@ -46,10 +41,26 @@ void Haptics::start(CueType cue)
     }
     cue_ = cue;
     active_ = true;
-    cycle_ = 0;
-    onPhase_ = true;          // start with vibration ON
-    phaseStartMs_ = millis();
-    fire(true);
+    triggerCount_ = 0;
+    lingering_ = false;
+    endLingerMs_ = 0;
+    switch (cue_) {
+    case CUE_GNRL_5MIN:
+        maxTriggers_ = GNRL_TRIGGERS;
+        break;
+    case CUE_DHYN:
+        maxTriggers_ = DHYN_TRIGGERS;
+        break;
+    case CUE_ACTV:
+        maxTriggers_ = 0;   // continuous
+        break;
+    default:
+        maxTriggers_ = 1;
+        break;
+    }
+    // First trigger fires immediately (nextTriggerMs_ set in the past so the
+    // first update() call's cadence check passes right away).
+    nextTriggerMs_ = millis() - (HAPTIC_EFFECT_MS + HAPTIC_GAP_MS);
 }
 
 void Haptics::stop()
@@ -59,6 +70,8 @@ void Haptics::stop()
     }
     active_ = false;
     cue_ = CUE_NONE;
+    lingering_ = false;
+    endLingerMs_ = 0;
 }
 
 void Haptics::update()
@@ -66,60 +79,32 @@ void Haptics::update()
     if (!active_) return;
 
     uint32_t now = millis();
-    uint32_t onMs, offMs;
-    int maxCycles;
 
-    switch (cue_) {
-    case CUE_GNRL_5MIN:
-        onMs = GNRL_5_ON_MS;
-        offMs = GNRL_5_OFF_MS;
-        maxCycles = GNRL_5_CYCLES;
-        break;
-    case CUE_DHYN:
-        onMs = DHYN_ON_MS;
-        offMs = DHYN_OFF_MS;
-        maxCycles = DHYN_CYCLES;
-        break;
-    case CUE_ACTV:
-        // Continuous 2s/1s loop until the mode expires (interval engine
-        // switches to GNRL and stops haptics). maxCycles = 0 = no limit.
-        onMs = ACTV_ON_MS;
-        offMs = ACTV_OFF_MS;
-        maxCycles = 0;
-        break;
-    default:
-        stop();
+    // Linger phase (after the last trigger of a bounded cue): keep the watch
+    // awake until the final effect's tail + margin passes, then go inactive.
+    if (lingering_) {
+        if ((int32_t)(now - endLingerMs_) >= 0) {
+            active_ = false;
+            cue_ = CUE_NONE;
+            lingering_ = false;
+            endLingerMs_ = 0;
+        }
         return;
     }
 
-    uint32_t phaseMs = onPhase_ ? onMs : offMs;
-    if (now - phaseStartMs_ >= phaseMs) {
-        if (onPhase_) {
-            // ON phase complete: silence the motor.
-            fire(false);
-            onPhase_ = false;
-            phaseStartMs_ = now;
-
-            if (cue_ == CUE_DHYN) {
-                // DHYN: 3 vibrations, each 2s ON / 1s OFF, ending ON the 3rd
-                // vibration (8s total, no trailing pause).
-                cycle_++;
-                if (cycle_ >= maxCycles) {
-                    stop();
-                    return;
-                }
-            }
-        } else {
-            // OFF phase complete -> next vibration.
-            cycle_++;   // a full ON+OFF cycle done
-            if (cue_ != CUE_DHYN && maxCycles > 0 && cycle_ >= maxCycles) {
-                // GNRL: 20 (or 15) full ON+OFF cycles = exactly 60s total.
-                stop();
-                return;
-            }
-            fire(true);
-            onPhase_ = true;
-            phaseStartMs_ = now;
+    // Cadence: trigger -> effect plays (EFFECT_MS) -> wait (GAP_MS) ->
+    // next trigger. nextTriggerMs_ = when the NEXT trigger fires.
+    if (now - nextTriggerMs_ >= (HAPTIC_EFFECT_MS + HAPTIC_GAP_MS)) {
+        fire(true);
+        triggerCount_++;
+        if (maxTriggers_ > 0 && triggerCount_ >= maxTriggers_) {
+            // Bounded cue done (GNRL/DHYN). The last effect plays its own
+            // duration; enter the linger so the final vibration tail isn't
+            // cut by auto-sleep.
+            lingering_ = true;
+            endLingerMs_ = now + HAPTIC_EFFECT_MS + HAPTIC_END_LINGER_MS;
+            return;
         }
+        nextTriggerMs_ = now;
     }
 }

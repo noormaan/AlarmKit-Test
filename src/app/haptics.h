@@ -1,13 +1,15 @@
 /**
- * Watchful Haptics — DRV2605 pattern driver (C3).
+ * Watchful Haptics — DRV2605 pattern driver.
  *
  * Runs the mode haptic patterns as a NON-BLOCKING state machine, polled each
- * loop. Full motor strength (a strong DRV2605 ROM effect) for all patterns.
+ * loop. TRIGGER-COUNT based (user spec 2026-08-11): the DRV2605 effect owns
+ * its own duration (effect 16 = 1000ms Alert, self-terminating). The firmware
+ * only fires the trigger and waits a fixed gap, counting triggers per cue.
  *
- * Patterns (updated 2026-08-07):
- *   GNRL 5-min  : 2s ON / 1s OFF, repeat for 60s (20 cycles)
- *   DHYN        : 2s ON / 1s OFF, 3 times = 8s (ends on 3rd vibration)
- *   ACTV        : 2s ON / 1s OFF, continuous (30-min timed mode)
+ * Patterns:
+ *   GNRL 5-min : 10 triggers per 5-min mark
+ *   DHYN       : 3 triggers per minute
+ *   ACTV       : continuous trigger loop (unbounded; 30-min timed mode)
  *
  * The driver can be stopped immediately (touch, mode switch).
  *
@@ -21,11 +23,22 @@
 #include <stdint.h>
 #include "interval.h"   // CueType
 
-// Full-strength DRV2605 ROM effect used for all patterns. Effect 80
-// ("Smooth Hum 100%") is what LilyGoLib uses for the boot vibration, which
-// is device-verified to vibrate strongly on this unit. (Effect 88 "Alert
-// 100%" produced a weak/no vibration.)
-#define HAPTIC_EFFECT 80
+// Effect 16 = 1000ms Alert, self-terminating. Its duration is owned by the
+// chip — the firmware does NOT time the ON phase; it only triggers.
+#define HAPTIC_EFFECT 16
+
+// Effect playback duration (ms) — matches effect 16's 1000ms alert.
+#define HAPTIC_EFFECT_MS 1000UL
+
+// Quiet gap between triggers (ms), measured AFTER the effect completes.
+// User spec (2026-08-11): trigger (1s effect) -> wait -> trigger (repeat).
+// Cadence per trigger = HAPTIC_EFFECT_MS + HAPTIC_GAP_MS.
+#define HAPTIC_GAP_MS 1000UL
+
+// After a bounded pattern's last trigger, keep the watch awake this long so
+// the final effect's 1s tail finishes cleanly before auto-sleep (and the
+// haptic rail isn't power-cycled mid-vibration).
+#define HAPTIC_END_LINGER_MS 2000UL
 
 class Haptics {
 public:
@@ -46,9 +59,11 @@ private:
 
     bool active_ = false;
     CueType cue_ = CUE_NONE;
-    uint32_t phaseStartMs_ = 0;   // when the current ON/OFF phase started
-    int cycle_ = 0;               // completed ON/OFF cycles
-    bool onPhase_ = false;        // currently vibrating?
+    uint32_t nextTriggerMs_ = 0;   // when to fire the next trigger
+    int triggerCount_ = 0;         // triggers fired so far
+    int maxTriggers_ = 0;          // 0 = unbounded (ACTV)
+    uint32_t endLingerMs_ = 0;     // keep awake until this time (post-last-trigger)
+    bool lingering_ = false;       // true after the last trigger, during linger
 };
 
 #endif // WATCHFUL_HAPTICS_H

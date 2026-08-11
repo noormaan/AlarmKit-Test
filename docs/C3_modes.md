@@ -24,26 +24,26 @@ Applies to: Watchful V1 hard-coded modes.
 ## GNRL — behavior
 
 - **Purpose:** simple anchor during daily activities; shouldn't distract or intrude. Once aware, user touches the screen once and continues.
-- **Every 5 minutes:** vibrate **2 s ON / 1 s OFF**, repeating for **1 minute total** (20 on/off cycles), **unless** the user touches the screen once → stops immediately.
+- **Every 5 minutes:** fire **10 triggers** of the haptic effect (effect 16, 1000ms Alert — the effect owns its own 1s duration; the firmware only triggers), spaced by a ~1s gap, **unless** the user touches the screen once → stops immediately.
 - **Snapping:** fires at **every 5-min mark — :00, :05, :10, :15, :20, :25, :30, :35, :40, :45, :50, :55** → **12 identical ticks per hour** (uniform; no 15-min emphasis).
 - Timing is tied to the watch's clock (requires RTC / time source, C7).
-- *(Updated 2026-08-07 by user spec: 15-min emphasis removed; all 12 five-min marks use the 2s/1s tick.)*
+- *(Updated 2026-08-11 by user spec: trigger-count based — 10 triggers per 5-min mark, effect owns its duration.)*
 
 ## DHYN — behavior
 
 - **Purpose:** for active sitting meditation — user stays still; every-minute feedback pulls drifting focus back to the present.
-- **Every 1 minute** (at each minute boundary): vibrate **2 s ON / 1 s OFF, three times**, then **ends immediately on the 3rd vibration** (total **8 s**, no trailing pause). Self-ending — no power-button stop needed.
-- *(Pattern timing updated 2026-08-07 by user spec; 3-pulse structure unchanged.)*
+- **Every 1 minute** (at each minute boundary): fire **3 triggers** of the haptic effect (effect 16, 1000ms Alert), spaced by a ~1s gap. Self-ending — no power-button stop needed.
+- *(Updated 2026-08-11 by user spec: trigger-count based — 3 triggers per minute.)*
 
 ## ACTV — behavior
 
 - **Purpose:** use haptics as the object of meditation. In DHYN the user watches the breath and haptics pull focus back when it drifts; in ACTV the user watches the haptics coming and going instead of watching the breath.
-- **Pattern:** continuous loop of **2 s ON / 1 s OFF**, repeating from the moment ACTV is selected (not gated on a minute boundary).
+- **Pattern:** continuous trigger loop — fire the haptic effect (effect 16, 1000ms Alert), wait ~1s, fire again — repeating from the moment ACTV is selected (not gated on a minute boundary).
 - **Automatic time limit: exactly 30 minutes.** ACTV auto-returns to **GNRL** after **exactly 30:00 from the moment ACTV is activated** (strict countdown from activation). The active-mode timer starts when ACTV is selected.
 - **Reboot behavior:** a reboot resets the active mode to GNRL (mode is never persisted — same as all modes).
 - **Mode indicator:** while ACTV is active, the Home mode indicator shows the `@` glyph.
-- **Interaction with haptics:** the 2s/1s loop runs continuously; switching modes or ACTV auto-returning to GNRL stops it immediately.
-- *(Added 2026-08-07 by user spec.)*
+- **Interaction with haptics:** the continuous loop runs until the mode expires or is switched; switching modes or ACTV auto-returning to GNRL stops it immediately.
+- *(Updated 2026-08-11 by user spec: trigger-count based, continuous.)*
 
 ## STOP — behavior
 
