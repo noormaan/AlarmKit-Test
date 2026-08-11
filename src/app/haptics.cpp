@@ -23,9 +23,17 @@ void Haptics::fire(bool on)
 {
     if (on) {
         // Full-strength effect (single slot, then end-of-sequence).
+        // Re-assert the full driver state on EVERY trigger: the DRV2605 can
+        // silently ignore a GO=1 write if it's still busy or if its mode/
+        // library registers were disturbed (e.g. across a light-sleep power
+        // cycle). Clearing GO first, re-asserting INTTRIG + library 1, then
+        // writing the waveform and GO guarantees a clean re-trigger each time.
+        instance.drv.stop();                 // GO=0, ensure not busy
+        instance.drv.setMode(SensorDRV2605::MODE_INTTRIG);
+        instance.drv.selectLibrary(1);
         instance.drv.setWaveform(0, HAPTIC_EFFECT);
         instance.drv.setWaveform(1, 0);
-        instance.drv.run();
+        instance.drv.run();                  // GO=1
     } else {
         instance.drv.stop();
     }

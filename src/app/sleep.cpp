@@ -43,6 +43,12 @@ bool SleepController::update(bool hapticRunning)
     instance.powerControl(POWER_DISPLAY_BACKLIGHT, false);
     displayOn_ = false;
 
+    // Power down the haptic driver rail (BLDO2) before sleep, matching
+    // LilyGoLib::lightSleep(). Without this, the DRV2605 can be left in an
+    // inconsistent state across light sleep and silently ignore later I2C
+    // waveform/GO writes — the motor stops responding after the first sleep.
+    instance.powerControl(POWER_HAPTIC_DRIVER, false);
+
     // Release-delay (C8/validation): wait until the finger is actually up and
     // the touch line is high before sleeping, else TP_INT being low causes
     // instant-wake (screen blink). The validated pattern is release + ~2s.
@@ -65,6 +71,13 @@ bool SleepController::update(bool hapticRunning)
     // --- Woke up ---
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
     sleeping_ = false;
+
+    // Re-enable the haptic driver rail and restore its mode. Power-cycling
+    // the DRV2605 resets its registers (mode, library, waveform), so re-assert
+    // INTTRIG mode + library 1 so subsequent fire() calls work.
+    instance.powerControl(POWER_HAPTIC_DRIVER, true);
+    instance.drv.setMode(SensorDRV2605::MODE_INTTRIG);
+    instance.drv.selectLibrary(1);
 
     if (cause == ESP_SLEEP_WAKEUP_EXT1) {
         // Touch woke us: display ON, stay awake.

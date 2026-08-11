@@ -21,9 +21,11 @@
 #include <stdint.h>
 #include "interval.h"   // CueType
 
-// Full-strength DRV2605 ROM effect used for all patterns (effect 88 =
-// "Alert 100%" at full amplitude — clearly noticeable).
-#define HAPTIC_EFFECT 88
+// Full-strength DRV2605 ROM effect used for all patterns. Effect 80
+// ("Smooth Hum 100%") is what LilyGoLib uses for the boot vibration, which
+// is device-verified to vibrate strongly on this unit. (Effect 88 "Alert
+// 100%" produced a weak/no vibration.)
+#define HAPTIC_EFFECT 80
 
 class Haptics {
 public:

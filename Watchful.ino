@@ -83,6 +83,11 @@ void setup()
     instance.setBrightness(26);
     Serial.println("Brightness: 10% (locked)");
 
+    // DRV2605 is initialized by instance.begin() (library 1, INTTRIG, ERM).
+    // Our haptics.fire() re-asserts the same state + effect 80 (the boot
+    // effect that device-verified vibrates strongly) on every trigger, so no
+    // separate calibration is needed here.
+
     // Watchful Box renderer on a 240x240 RGB565 canvas.
     renderer.init();
     if (!renderer.ok()) {
