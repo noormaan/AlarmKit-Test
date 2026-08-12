@@ -40,6 +40,11 @@
 // haptic rail isn't power-cycled mid-vibration).
 #define HAPTIC_END_LINGER_MS 2000UL
 
+// Burst: within each trigger's ON window, re-fire the effect every this many
+// ms so each re-fire re-applies the overdrive boost, chaining boosted pulses
+// into a near-sustained strong vibration.
+#define HAPTIC_BURST_PERIOD_MS 200UL
+
 class Haptics {
 public:
     // Start a cue pattern (non-blocking). Stops any running pattern first.
@@ -75,6 +80,9 @@ private:
     int maxTriggers_ = 0;          // 0 = unbounded (ACTV)
     uint32_t endLingerMs_ = 0;     // keep awake until this time (post-last-trigger)
     bool lingering_ = false;       // true after the last trigger, during linger
+    int burstCount_ = 0;           // re-fires done within the current ON window
+    uint32_t burstNextMs_ = 0;     // when the next burst re-fire happens
+    uint32_t onStartMs_ = 0;       // when the current trigger's ON window started
 
     // Stored calibration results (written back after chip power-cycles).
     uint8_t calFeedback_ = 0;      // 0x1A feedback control (closed-loop params)

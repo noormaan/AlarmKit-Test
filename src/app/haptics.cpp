@@ -170,6 +170,8 @@ void Haptics::start(CueType cue)
     triggerCount_ = 0;
     lingering_ = false;
     endLingerMs_ = 0;
+    burstCount_ = 0;
+    burstNextMs_ = 0;
     switch (cue_) {
     case CUE_GNRL_5MIN:
         maxTriggers_ = GNRL_TRIGGERS;
@@ -185,8 +187,8 @@ void Haptics::start(CueType cue)
         break;
     }
     // First trigger fires immediately (nextTriggerMs_ set in the past so the
-    // first update() call's cadence check passes right away).
-    nextTriggerMs_ = millis() - (HAPTIC_EFFECT_MS + HAPTIC_GAP_MS);
+    // first update() call's gap check passes right away).
+    nextTriggerMs_ = millis() - HAPTIC_GAP_MS;
 }
 
 void Haptics::stop()
@@ -198,6 +200,8 @@ void Haptics::stop()
     cue_ = CUE_NONE;
     lingering_ = false;
     endLingerMs_ = 0;
+    burstCount_ = 0;
+    burstNextMs_ = 0;
 }
 
 void Haptics::update()
@@ -218,19 +222,35 @@ void Haptics::update()
         return;
     }
 
-    // Cadence: trigger -> effect plays (EFFECT_MS) -> wait (GAP_MS) ->
-    // next trigger. nextTriggerMs_ = when the NEXT trigger fires.
-    if (now - nextTriggerMs_ >= (HAPTIC_EFFECT_MS + HAPTIC_GAP_MS)) {
-        fire(true);
-        triggerCount_++;
-        if (maxTriggers_ > 0 && triggerCount_ >= maxTriggers_) {
-            // Bounded cue done (GNRL/DHYN). The last effect plays its own
-            // duration; enter the linger so the final vibration tail isn't
-            // cut by auto-sleep.
-            lingering_ = true;
-            endLingerMs_ = now + HAPTIC_EFFECT_MS + HAPTIC_END_LINGER_MS;
-            return;
+    // Burst re-fire: during a trigger's ON window, re-fire the effect every
+    // BURST_PERIOD_MS so each re-fire re-applies the overdrive boost, chaining
+    // boosted pulses into a near-sustained strong vibration. The ON window is
+    // [onStartMs_, onStartMs_ + EFFECT_MS].
+    if (burstCount_ > 0) {
+        if ((int32_t)(now - onStartMs_) >= (int32_t)HAPTIC_EFFECT_MS) {
+            // ON window reached its end — stop bursting, count this trigger,
+            // and start the gap (next trigger after GAP_MS).
+            burstCount_ = 0;
+            triggerCount_++;
+            if (maxTriggers_ > 0 && triggerCount_ >= maxTriggers_) {
+                lingering_ = true;
+                endLingerMs_ = now + HAPTIC_END_LINGER_MS;
+                return;
+            }
+            nextTriggerMs_ = now;
+        } else if ((int32_t)(now - burstNextMs_) >= 0) {
+            fire(true);                      // boosted re-fire
+            burstCount_++;
+            burstNextMs_ = now + HAPTIC_BURST_PERIOD_MS;
         }
-        nextTriggerMs_ = now;
+        return;
+    }
+
+    // Not bursting: start the next trigger once the gap (GAP_MS) has elapsed.
+    if ((int32_t)(now - nextTriggerMs_) >= (int32_t)HAPTIC_GAP_MS) {
+        fire(true);                       // first fire of this trigger
+        burstCount_ = 1;
+        burstNextMs_ = now + HAPTIC_BURST_PERIOD_MS;
+        onStartMs_ = now;                 // ON window starts now
     }
 }
