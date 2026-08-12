@@ -54,6 +54,17 @@ public:
     // Poll each loop; advances the pattern timing (non-blocking).
     void update();
 
+    // Calibrate the DRV2605 for the motor: switch to closed-loop smart-loop
+    // (which maintains CONSTANT vibration amplitude as the motor heats or the
+    // battery sags — fixing the "weakens after a few triggers" issue), run the
+    // chip's auto-calibration, and store the calibration results. Call once at
+    // boot and after every sleep wake (sleep power-cycles the chip).
+    void calibrate();
+
+    // Re-apply the stored calibration + closed-loop config after the DRV2605
+    // was power-cycled (e.g. after sleep). Returns true on success.
+    bool apply_calibration();
+
 private:
     void fire(bool on);
 
@@ -64,6 +75,17 @@ private:
     int maxTriggers_ = 0;          // 0 = unbounded (ACTV)
     uint32_t endLingerMs_ = 0;     // keep awake until this time (post-last-trigger)
     bool lingering_ = false;       // true after the last trigger, during linger
+
+    // Stored calibration results (written back after chip power-cycles).
+    uint8_t calFeedback_ = 0;      // 0x1A feedback control (closed-loop params)
+    uint8_t calControl1_ = 0;      // 0x1B
+    uint8_t calControl2_ = 0;      // 0x1C
+    uint8_t calControl3_ = 0;      // 0x1D
+    uint8_t calComp_ = 0;          // 0x18 A_CAL_COMP
+    uint8_t calBemf_ = 0;          // 0x19 A_CAL_BEMF
+    uint8_t calRatedV_ = 0;        // 0x16 RATED_VOLTAGE
+    uint8_t calClamp_ = 0;         // 0x17 OD_CLAMP
+    bool calibrated_ = false;
 };
 
 #endif // WATCHFUL_HAPTICS_H

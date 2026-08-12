@@ -83,10 +83,11 @@ void setup()
     instance.setBrightness(26);
     Serial.println("Brightness: 10% (locked)");
 
-    // DRV2605 is initialized by instance.begin() (library 1, INTTRIG, ERM).
-    // Our haptics.fire() re-asserts the same state + effect 80 (the boot
-    // effect that device-verified vibrates strongly) on every trigger, so no
-    // separate calibration is needed here.
+    // DRV2605 calibration (deep-analysis fix 2026-08-11): the driver ships in
+    // open-loop with no calibration, which makes the motor weaken after a few
+    // sustained triggers. Calibrate once at boot and switch to closed-loop for
+    // constant vibration amplitude.
+    haptics.calibrate();
 
     // Watchful Box renderer on a 240x240 RGB565 canvas.
     renderer.init();
@@ -395,6 +396,9 @@ void loop()
         lv_timer_handler();
     }
     bool wokeByTouch = sleepCtrl.update(haptics.active());
+    // The DRV2605 was power-cycled during sleep (haptic rail off), so its
+    // registers reset — re-apply the stored calibration + closed-loop config.
+    haptics.apply_calibration();
     if (wokeByTouch) {
         // Touch wake: the display was off. The watch sleeps on Home (see the
         // will_sleep switch above), so force a full redraw of Home.
