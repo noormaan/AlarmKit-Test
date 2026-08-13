@@ -64,9 +64,9 @@ static uint8_t drv_read_reg(uint8_t reg)
     return 0xFF;
 }
 
-// Trigger counts per cue (user spec 2026-08-11).
+// Trigger counts per cue (user spec 2026-08-11; DHYN updated 2026-08-12).
 static const int GNRL_TRIGGERS = 10;   // 10 triggers per 5-min mark
-static const int DHYN_TRIGGERS = 3;    // 3 triggers per minute
+static const int DHYN_TRIGGERS = 1;    // 1 trigger per minute
 // ACTV: continuous (maxTriggers_ = 0 = unbounded).
 
 void Haptics::fire(bool on)

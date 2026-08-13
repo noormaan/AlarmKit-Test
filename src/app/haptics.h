@@ -8,7 +8,7 @@
  *
  * Patterns:
  *   GNRL 5-min : 10 triggers per 5-min mark
- *   DHYN       : 3 triggers per minute
+ *   DHYN       : 1 trigger per minute
  *   ACTV       : continuous trigger loop (unbounded; 30-min timed mode)
  *
  * The driver can be stopped immediately (touch, mode switch).
