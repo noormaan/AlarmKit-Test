@@ -154,25 +154,6 @@ void draw_home_char_highlight(Renderer &r, const HomeData &d, int region,
         } else {
             r.draw_glyph(g, dateX[idx], DATE_Y);
         }
-    } else if (region == EDIT_DAY) {
-        // Day of week: one value spanning MON..SUN at x=0, y=DAY_Y.
-        if (idx != 0) return;
-        const Glyph *letters[3];
-        const char *name = DAY_NAMES[d.weekday];
-        bool ok = true;
-        for (int i = 0; i < 3; i++) {
-            letters[i] = ui_glyph(name[i]);
-            if (!letters[i]) ok = false;
-        }
-        if (!ok) return;
-        if (selected) {
-            // Highlight the whole 3-letter day (17 boxes wide: 5+1+5+1+5).
-            for (int i = 0; i < 3; i++) {
-                r.draw_glyph_highlight(letters[i], i * 6, DAY_Y);
-            }
-        } else {
-            r.draw_text(DAY_NAMES[d.weekday], 0, DAY_Y);
-        }
     }
 }
 
@@ -362,7 +343,7 @@ static const int SEL_ICON_X = 0;
 static const int SEL_NAME_X = 7;
 static const int SEL_INDICATOR_X = 45;
 
-void draw_mode_selector(Renderer &r, int active)
+void draw_mode_selector(Renderer &r, int active, bool sound)
 {
     // Title "WATCHFUL" (8 glyphs, 47 boxes), top-left.
     r.draw_text("WATCHFUL", 0, SEL_TITLE_Y);
@@ -385,8 +366,16 @@ void draw_mode_selector(Renderer &r, int active)
         // Mode name (left-aligned at x=7, 1-box spacing).
         r.draw_text(MODES[i].name, SEL_NAME_X, by);
 
-        // Selection indicator (FILLED if active, EMPTY otherwise), right-aligned.
-        const Glyph *ind = (i == active) ? &GLYPH_FILLED : &GLYPH_EMPTY;
+        // Selection indicator (right-aligned):
+        //   unselected    -> empty box
+        //   active, vib   -> filled box
+        //   active, sound -> filled circle
+        const Glyph *ind;
+        if (i != active) {
+            ind = &GLYPH_EMPTY;
+        } else {
+            ind = sound ? &GLYPH_CIRCLE : &GLYPH_FILLED;
+        }
         r.draw_glyph(ind, SEL_INDICATOR_X, by);
     }
 }

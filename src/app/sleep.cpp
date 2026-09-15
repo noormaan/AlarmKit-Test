@@ -24,6 +24,7 @@ void SleepController::note_touch()
 
 bool SleepController::update(bool hapticRunning)
 {
+    woke_ = false;
     if (sleeping_) return false;
 
     // Don't sleep while editing, while a haptic runs, or before idle elapses.
@@ -71,6 +72,7 @@ bool SleepController::update(bool hapticRunning)
     // --- Woke up ---
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
     sleeping_ = false;
+    woke_ = true;   // signal the caller that the DRV2605 was power-cycled
 
     // Re-enable the haptic driver rail and restore its mode. Power-cycling
     // the DRV2605 resets its registers (mode, library, waveform), so re-assert

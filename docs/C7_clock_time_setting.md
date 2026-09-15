@@ -12,22 +12,26 @@ Applies to: Watchful V1 time source and time-setting interaction.
 
 ## Time-setting interaction (no settings screen)
 
-- **Enter edit mode:** triple-tap on any of the **clock (time)**, **date**, or **day of week** areas on Home → edit mode for that area.
-  - Triple-tap on the clock → edit the time.
-  - Triple-tap on the date → edit the date.
-  - Triple-tap on the day → edit the day.
-- **Select a character:** tap on a character (digit) to select it.
-- **Change value:** touch and drag down → the selected value rotates through its range:
-  - Clock digits: 0–9.
-  - Date digits (DD:MM:YY): 0–9 per digit.
-  - Day of week: **rotate through the day abbreviations (MON → TUE → WED → THU → FRI → SAT → SUN)** — not individual letters.
-- **Save & exit:** tap outside the clock/date/day area → editing is saved and edit mode exits.
+- **Enter edit mode:** triple-tap **anywhere** on Home → edit mode. The clock
+  keeps running the whole time — there is no frozen snapshot.
+- **Select a character:** tap a clock or date digit to select it. The selected
+  glyph gets a highlight (its unlit cells turn gray, lit cells stay white).
+- **Change value:** tap the **same** character again → it advances one step
+  (clock digits, date digits DD:MM:YY — 0–9 per digit). The RTC is written
+  **immediately**, so the running clock reflects the edit at once. Tapping a
+  different character moves the selection.
+- **Exit:** triple-tap in the empty (non-editable) area of Home.
+- **Day of week is NOT editable:** the PCF8563 derives the weekday from the
+  date, so it always follows whatever date is set.
 
 ## Behavior during edit mode
 
-- While editing the clock/date/day, the **interval/haptic engine pauses** (no cues fire during edit mode) so editing is not interrupted.
-- **Auto-sleep is suspended during edit mode.** The watch stays awake while editing (triple-tap → edit → tap out to save) so a 10s pause doesn't interrupt or discard the edit. Auto-sleep resumes after edit mode exits.
-- Edited time is written back to the RTC so it persists across reboot.
+- Modes **keep firing** during edit mode (the interval/haptic engine is not
+  paused) — editing does not interrupt cues.
+- **Auto-sleep is suspended during edit mode.** The watch stays awake while
+  editing so a 10s pause doesn't interrupt it. Auto-sleep resumes on exit.
+- Digit edits are written straight to the RTC as they happen, so they persist
+  across reboot (no separate save step).
 
 ## API reference (verified from official examples)
 

@@ -133,6 +133,9 @@ static const Glyph GLYPH_RIGHT = GLYPH5("..#..","...#.","#####","...#.","..#..")
 // --- UI state / action glyphs (all 5x5) ---
 static const Glyph GLYPH_EMPTY   = GLYPH5("#####","#...#","#...#","#...#","#####");
 static const Glyph GLYPH_FILLED  = GLYPH5("#####","#####","#####","#####","#####");
+// Sound output: filled circle (corners cut) — the active mode's indicator
+// when it alerts by sound instead of vibration.
+static const Glyph GLYPH_CIRCLE  = GLYPH5(".###.","#####","#####","#####",".###.");
 static const Glyph GLYPH_ADD     = GLYPH5("..#..","..#..","#####","..#..","..#..");
 static const Glyph GLYPH_REMOVE  = GLYPH5(".....",".....","#####",".....",".....");
 

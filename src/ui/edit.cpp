@@ -1,12 +1,15 @@
 /**
  * Watchful Edit Mode — implementation.
+ *
+ * Live editing: the selected digit is advanced against the CURRENT RTC value
+ * and written straight back, so the clock never freezes.
  */
 
 #include "edit.h"
 
 #include <LilyGoLib.h>
 
-// Triple-tap window (ms) — used for BOTH entry and save+exit.
+// Triple-tap window (ms) — used for BOTH entry and exit.
 #define TRIPLE_TAP_MS 800
 
 // --- Home region hit areas (panel px, per C1) ---
@@ -20,9 +23,6 @@ static const int DATE_Y0 = 68, DATE_Y1 = 88;
 static const int DATE_DIGIT_X[6][2] = {
     {20, 40}, {44, 64}, {76, 96}, {100, 120}, {132, 152}, {156, 176}
 };
-// Day: y 96-116, one value spanning the 3 letters.
-static const int DAY_Y0 = 96, DAY_Y1 = 116;
-static const int DAY_X0 = 20, DAY_X1 = 88;
 
 void EditController::reset()
 {
@@ -40,9 +40,6 @@ EditRegion EditController::region_for_tap(int tapX, int tapY)
     }
     if (tapY >= DATE_Y0 && tapY < DATE_Y1) {
         return EDIT_DATE;
-    }
-    if (tapY >= DAY_Y0 && tapY < DAY_Y1 && tapX >= DAY_X0 && tapX < DAY_X1) {
-        return EDIT_DAY;
     }
     return EDIT_NONE;
 }
@@ -67,66 +64,69 @@ int EditController::char_for_tap(int tapX, int tapY, EditRegion r)
         }
         return -1;
     }
-    if (r == EDIT_DAY) {
-        // The whole day is one value.
-        return (tapY >= DAY_Y0 && tapY < DAY_Y1) ? 0 : -1;
-    }
     return -1;
 }
 
-void EditController::begin(const struct tm &timeinfo)
+void EditController::begin()
 {
     active_ = true;
     region_ = EDIT_NONE;
     selected_ = -1;
-    edit_hour = timeinfo.tm_hour;
-    edit_min = timeinfo.tm_min;
-    edit_day = timeinfo.tm_mday;
-    edit_month = timeinfo.tm_mon + 1;
-    edit_year = 1900 + timeinfo.tm_year;
-    edit_weekday = (timeinfo.tm_wday + 6) % 7;
+    tapCount_ = 0;
+    firstTapMs_ = 0;
 }
 
 void EditController::increment()
 {
+    // Advance the selected digit of the LIVE RTC value and write it straight
+    // back, so the running clock reflects the edit immediately.
+    struct tm t;
+    instance.rtc.getDateTime(&t);
+
     if (region_ == EDIT_TIME) {
         // selected_ 0,1 = hour tens/units; 2,3 = minute tens/units.
-        int *field = (selected_ < 2) ? &edit_hour : &edit_min;
+        int hour = t.tm_hour;
+        int minute = t.tm_min;
+        int *field = (selected_ < 2) ? &hour : &minute;
         int maxTens = (selected_ < 2) ? 2 : 5;   // hour tens 0-2, minute tens 0-5
         int tens = *field / 10;
         int units = *field % 10;
         if (selected_ % 2 == 0) {
-            // tens digit: rotate 0..maxTens
             tens = (tens + 1) % (maxTens + 1);
         } else {
             units = (units + 1) % 10;
         }
         *field = tens * 10 + units;
+        if (hour > 23) hour -= 24;   // tens 0-2 + units can overshoot
+        instance.rtc.setDateTime(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+                                 hour, minute, t.tm_sec);
     } else if (region_ == EDIT_DATE) {
         // selected_ 0,1 = day tens/units; 2,3 = month tens/units; 4,5 = year.
+        int day = t.tm_mday;
+        int month = t.tm_mon + 1;
+        int year = t.tm_year + 1900;
         if (selected_ < 2) {
-            int tens = edit_day / 10, units = edit_day % 10;
+            int tens = day / 10, units = day % 10;
             if (selected_ == 0) tens = (tens + 1) % 4;   // 0-3
             else units = (units + 1) % 10;
-            edit_day = tens * 10 + units;
-            if (edit_day < 1) edit_day = 1;
-            if (edit_day > 31) edit_day = 31;
+            day = tens * 10 + units;
+            if (day < 1) day = 1;
+            if (day > 31) day = 31;
         } else if (selected_ < 4) {
-            int tens = edit_month / 10, units = edit_month % 10;
+            int tens = month / 10, units = month % 10;
             if (selected_ == 2) tens = (tens + 1) % 2;   // 0-1
             else units = (units + 1) % 10;
-            edit_month = tens * 10 + units;
-            if (edit_month < 1) edit_month = 1;
-            if (edit_month > 12) edit_month = 12;
+            month = tens * 10 + units;
+            if (month < 1) month = 1;
+            if (month > 12) month = 12;
         } else {
-            int y2 = edit_year % 100;
+            int y2 = year % 100;
             int tens = y2 / 10, units = y2 % 10;
             if (selected_ == 4) tens = (tens + 1) % 10;
             else units = (units + 1) % 10;
-            edit_year = 2000 + tens * 10 + units;
+            year = 2000 + tens * 10 + units;
         }
-    } else if (region_ == EDIT_DAY) {
-        edit_weekday = (edit_weekday + 1) % 7;
+        instance.rtc.setDateTime(year, month, day, t.tm_hour, t.tm_min, t.tm_sec);
     }
 }
 
@@ -144,10 +144,7 @@ bool EditController::on_home_tap(int tapX, int tapY)
         }
         tapCount_++;
         if (tapCount_ >= 3) {
-            struct tm timeinfo;
-            instance.rtc.getDateTime(&timeinfo);
-            begin(timeinfo);
-            tapCount_ = 0;
+            begin();
             return true;   // enter edit mode (draw highlight state)
         }
         return false;
@@ -160,7 +157,7 @@ bool EditController::on_home_tap(int tapX, int tapY)
     if (tapped != EDIT_NONE && idx >= 0) {
         // A valid character tap.
         if (region_ == tapped && selected_ == idx) {
-            // Same char again -> advance it.
+            // Same char again -> advance it (writes the RTC live).
             increment();
         } else {
             // Select this char (highlight it).
@@ -171,7 +168,7 @@ bool EditController::on_home_tap(int tapX, int tapY)
         return true;
     }
 
-    // Tap in a non-editable area -> counts toward save+exit (3 taps).
+    // Tap in a non-editable area -> counts toward exit (3 taps).
     if (tapCount_ == 0) {
         firstTapMs_ = nowMs;
     }
@@ -181,25 +178,9 @@ bool EditController::on_home_tap(int tapX, int tapY)
         firstTapMs_ = nowMs;
     }
     if (tapCount_ >= 3) {
-        // Save + exit.
-        struct tm timeinfo;
-        instance.rtc.getDateTime(&timeinfo);
-        apply(timeinfo);
-        instance.rtc.setDateTime(edit_year, edit_month, edit_day,
-                                 edit_hour, edit_min, timeinfo.tm_sec);
+        // Exit (no save step: every digit tap already wrote the RTC).
         reset();
         return true;
     }
     return false;
-}
-
-void EditController::apply(struct tm &timeinfo)
-{
-    // Populate the fields; caller writes back to the RTC.
-    timeinfo.tm_hour = edit_hour;
-    timeinfo.tm_min = edit_min;
-    timeinfo.tm_mday = edit_day;
-    timeinfo.tm_mon = edit_month - 1;
-    timeinfo.tm_year = edit_year - 1900;
-    // tm_wday is derived; not set directly (the RTC recomputes it).
 }

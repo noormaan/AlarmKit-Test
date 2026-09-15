@@ -20,6 +20,7 @@
 #include "src/app/modes.h"
 #include "src/app/interval.h"
 #include "src/app/haptics.h"
+#include "src/app/sound.h"
 #include "src/app/sleep.h"
 
 static Renderer renderer;
@@ -27,6 +28,7 @@ static HomeState homeState;
 static ModeState modeState;
 static IntervalEngine intervalEngine;
 static Haptics haptics;
+static Sound sound;
 static SleepController sleepCtrl;
 static EditController edit;
 
@@ -88,6 +90,9 @@ void setup()
     // sustained triggers. Calibrate once at boot and switch to closed-loop for
     // constant vibration amplitude.
     haptics.calibrate();
+
+    // Sound output: speaker rail off, I2S TX retuned to the bell format.
+    sound.begin();
 
     // Watchful Box renderer on a 240x240 RGB565 canvas.
     renderer.init();
@@ -201,16 +206,31 @@ void loop()
         break;
     case INPUT_TAP:
         if (screen == SCREEN_MODE_SELECTOR) {
-            // Mode Selector: tap a mode row to select it.
+            // Mode Selector: tap a row to select it; tap the ALREADY-SELECTED
+            // row to toggle that mode's output between vibration (filled box)
+            // and sound (filled circle).
             int m = mode_row_for_tap(tapY);
             if (m >= 0 && m < WATCHFUL_NUM_MODES) {
-                modeState.set(m);
-                intervalEngine.set_mode(m);   // STOP/ACTV start their countdown
-                haptics.stop();               // mode switch cuts any pattern (C3)
-                if (m == MODE_ACTV) {
-                    // ACTV: the 2s/1s pattern runs CONTINUOUSLY from the
-                    // moment it's selected (not gated on a minute boundary).
-                    haptics.start(CUE_ACTV);
+                if (m == modeState.active()) {
+                    // STOP has nothing to output, so only alerting modes toggle.
+                    if (m != MODE_STOP) {
+                        modeState.toggle_output();
+                    }
+                } else {
+                    modeState.set(m);             // selecting resets to vibration
+                    intervalEngine.set_mode(m);   // STOP/ACTV start their countdown
+                }
+                // The mode switch / output change cuts any running pattern (C3).
+                haptics.stop();
+                sound.stop();
+                if (modeState.active() == MODE_ACTV) {
+                    // ACTV runs CONTINUOUSLY from the moment it's selected
+                    // (not gated on a minute boundary), on the chosen output.
+                    if (modeState.output() == OUTPUT_SND) {
+                        sound.start(CUE_ACTV);
+                    } else {
+                        haptics.start(CUE_ACTV);
+                    }
                 }
                 screenChanged = true;          // redraw indicators
                 // During quiet hours the chosen mode is overridden to STOP;
@@ -219,6 +239,7 @@ void loop()
                     modeState.set(MODE_STOP);
                     intervalEngine.set_mode(MODE_STOP);
                     haptics.stop();
+                    sound.stop();
                 }
             }
         } else {
@@ -239,8 +260,9 @@ void loop()
                     }
                 }
             } else {
-                // Not editing: tap stops any running haptic pattern (C3).
+                // Not editing: tap stops any running alert pattern (C3).
                 haptics.stop();
+                sound.stop();
                 // Track taps for triple-tap edit entry (edit controller).
                 if (edit.on_home_tap(tapX, tapY)) {
                     screenChanged = true;
@@ -266,6 +288,7 @@ void loop()
         modeState.set(MODE_STOP);
         intervalEngine.set_mode(MODE_STOP);
         haptics.stop();
+        sound.stop();
         screenChanged = true;
         Serial.println("Quiet hours: forced STOP");
     } else if (!quiet && quietActive) {
@@ -274,14 +297,15 @@ void loop()
         modeState.set(MODE_GNRL);
         intervalEngine.set_mode(MODE_GNRL);
         haptics.stop();
+        sound.stop();
         screenChanged = true;
         Serial.println("Quiet hours over: GNRL");
     }
 
     // --- Interval engine: check for haptic cues at minute boundaries ---
-    // (C7: the interval/haptic engine pauses while editing.)
+    // Modes keep firing while edit mode is active.
     // Skipped entirely during quiet hours so no cue can fire.
-    if (!editing && rtcFresh && !quiet) {
+    if (rtcFresh && !quiet) {
         bool stopExpired = false;
         CueType cue = intervalEngine.update(now, &stopExpired);
         if (stopExpired) {
@@ -289,17 +313,24 @@ void loop()
             modeState.set(MODE_GNRL);
             intervalEngine.set_mode(MODE_GNRL);
             haptics.stop();
+            sound.stop();
             screenChanged = true;   // update Home mode indicator
             Serial.println("Timed mode expired -> GNRL");
         }
         if (cue != CUE_NONE) {
-            haptics.start(cue);
+            // Alert on the mode's chosen output channel.
+            if (modeState.output() == OUTPUT_SND) {
+                sound.start(cue);
+            } else {
+                haptics.start(cue);
+            }
             Serial.printf("Cue: %d at %02d:%02d\n", (int)cue, now.tm_hour, now.tm_min);
         }
     }
 
-    // Advance the running haptic pattern (non-blocking).
+    // Advance the running alert patterns (non-blocking).
     haptics.update();
+    sound.update();
 
     // --- Render the current screen ---
     // A screen change forces a full redraw of the target screen so no stale
@@ -309,7 +340,7 @@ void loop()
     // ALWAYS wakes on Home regardless of which screen it slept on (future
     // screens included). Done here, before drawing, so the last frame shown
     // before the display powers off is Home.
-    if (sleepCtrl.will_sleep(haptics.active()) && screen != SCREEN_HOME) {
+    if (sleepCtrl.will_sleep(haptics.active() || sound.active()) && screen != SCREEN_HOME) {
         screen = SCREEN_HOME;
         screenChanged = true;
     }
@@ -321,18 +352,10 @@ void loop()
     renderer.begin_frame();
 
     if (screen == SCREEN_HOME) {
-        // While editing, show the edited values; otherwise the RTC time.
+        // The clock always reflects the live RTC (edit mode included): there
+        // is no frozen edit snapshot, so time never stalls.
         HomeData home;
-        if (editing) {
-            home.hour = edit.edit_hour;
-            home.minute = edit.edit_min;
-            home.day = edit.edit_day;
-            home.month = edit.edit_month;
-            home.year = edit.edit_year;
-            home.weekday = edit.edit_weekday;
-        } else {
-            fill_home_time(home, now);
-        }
+        fill_home_time(home, now);
         home.mode_glyph = MODES[modeState.active()].icon;
 
         // Throttle PMU battery reads to avoid I2C churn every loop.
@@ -373,7 +396,8 @@ void loop()
         // Mode Selector (C2): always full redraw when it needs drawing.
         if (screenChanged) {
             renderer.clear();
-            draw_mode_selector(renderer, modeState.active());
+            draw_mode_selector(renderer, modeState.active(),
+                               modeState.output() == OUTPUT_SND);
         }
     }
 
@@ -386,7 +410,7 @@ void loop()
     // Auto-sleep: 10s idle -> light sleep (timer + touch wake). Not while a
     // haptic pattern runs or during edit mode (C7).
     sleepCtrl.set_edit_active(editing);
-    if (sleepCtrl.will_sleep(haptics.active())) {
+    if (sleepCtrl.will_sleep(haptics.active() || sound.active())) {
         // The watch is about to sleep. Push the last frame (Home — see the
         // will_sleep switch above) to the display NOW, before light sleep
         // halts the CPU. Otherwise the GRAM still holds the previous screen
@@ -395,10 +419,14 @@ void loop()
         // the panel so the sleeping screen is Home.
         lv_timer_handler();
     }
-    bool wokeByTouch = sleepCtrl.update(haptics.active());
-    // The DRV2605 was power-cycled during sleep (haptic rail off), so its
-    // registers reset — re-apply the stored calibration + closed-loop config.
-    haptics.apply_calibration();
+    bool wokeByTouch = sleepCtrl.update(haptics.active() || sound.active());
+    // Only re-apply the DRV2605 config when we ACTUALLY woke from sleep (the
+    // haptic rail was power-cycled, so its registers reset). Calling this
+    // every loop iteration would write MODE=0x00 ~50x/sec and abort an
+    // in-progress RTP drive.
+    if (sleepCtrl.woke()) {
+        haptics.apply_calibration();
+    }
     if (wokeByTouch) {
         // Touch wake: the display was off. The watch sleeps on Home (see the
         // will_sleep switch above), so force a full redraw of Home.
@@ -409,5 +437,7 @@ void loop()
     }
 
     lv_timer_handler();
-    delay(20);
+    // Keep the loop tight while audio plays so the I2S DMA ring stays fed
+    // (the streaming write is the pacing; a 20ms idle delay would underrun it).
+    delay(sound.active() ? 1 : 20);
 }

@@ -12,12 +12,18 @@
 void ModeState::init()
 {
     active_ = MODE_GNRL;
+    output_ = OUTPUT_VIB;
 }
 
 void ModeState::set(int mode)
 {
     if (mode < 0 || mode >= MODE_COUNT) {
         return;
+    }
+    // A newly selected mode always starts alerting by vibration; the user
+    // must tap the selected row again to switch it to sound.
+    if (mode != active_) {
+        output_ = OUTPUT_VIB;
     }
     active_ = mode;
 }

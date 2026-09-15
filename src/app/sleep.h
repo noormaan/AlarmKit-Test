@@ -45,6 +45,11 @@ public:
     // True if the last wake was by touch (display should come on).
     bool woke_by_touch() const { return wokeByTouch_; }
 
+    // True if the most recent update() call actually slept and woke the board.
+    // Use this to re-apply the DRV2605 config ONLY after a real power-cycle —
+    // NOT every loop iteration (which would abort an in-progress RTP drive).
+    bool woke() const { return woke_; }
+
     // True if update() would enter light sleep THIS call (idle elapsed, no
     // haptic running, not editing). Lets the caller switch to Home before
     // sleeping so the watch always wakes on Home.
@@ -65,6 +70,7 @@ private:
     bool editActive_ = false;
     bool sleeping_ = false;
     bool wokeByTouch_ = false;
+    bool woke_ = false;       // update() slept + woke this call
     bool displayOn_ = true;   // display backlight state
 };
 

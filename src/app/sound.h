@@ -1,0 +1,55 @@
+/**
+ * Watchful Sound — MAX98357A speaker driver for the bell alert.
+ *
+ * Plays the embedded Bell.wav (16-bit mono 48kHz PCM) on the T-Watch S3's
+ * I2S amplifier as an alternative to the vibration output. Selection is the
+ * Mode Selector's filled-circle state (see ModeState::output()).
+ *
+ * NON-BLOCKING: update() streams ~21ms of audio per call and is polled from
+ * the main loop. It is deliberately driven ONLY by the loop — never gated on
+ * touch/input state. (An early test build tied streaming to a touch poll and
+ * felt like "hold the screen to keep playing"; that must never return.)
+ *
+ * Patterns (user spec, mirroring the haptics cues):
+ *   GNRL: 3 plays of the bell per 5-min cue
+ *   DHYN: 1 play per minute cue
+ *   ACTV: continuous loop while ACTV is selected
+ *   STOP: none
+ *
+ * The speaker rail (POWER_SPEAK) is powered only while playing; after the
+ * last sample is queued the DMA ring is allowed to drain before the rail is
+ * cut, so the bell's decay isn't clipped.
+ */
+
+#ifndef WATCHFUL_SOUND_H
+#define WATCHFUL_SOUND_H
+
+#include <stdint.h>
+#include "interval.h"   // CueType
+
+class Sound {
+public:
+    // One-time setup: rail off, I2S TX retuned to the bell's format.
+    void begin();
+
+    // Start the cue's sound pattern (stops any running playback first).
+    void start(CueType cue);
+
+    // Stop immediately (tap / mode switch / quiet hours).
+    void stop();
+
+    // True while playing or draining the amp tail.
+    bool active() const { return active_; }
+
+    // Poll every loop: stream the next chunk. Never gated on input.
+    void update();
+
+private:
+    bool active_ = false;
+    int repeatsLeft_ = 0;       // plays remaining; -1 = loop forever
+    uint32_t pos_ = 0;          // next mono sample index
+    bool draining_ = false;     // last sample queued; wait out the DMA tail
+    uint32_t drainEndMs_ = 0;
+};
+
+#endif // WATCHFUL_SOUND_H

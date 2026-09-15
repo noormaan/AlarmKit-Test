@@ -32,8 +32,8 @@ Applies to: Watchful V1 hard-coded modes.
 ## DHYN — behavior
 
 - **Purpose:** for active sitting meditation — user stays still; every-minute feedback pulls drifting focus back to the present.
-- **Every 1 minute** (at each minute boundary): fire **1 trigger** of the haptic effect (effect 16, 1000ms Alert, with the sustained burst). Self-ending — no power-button stop needed.
-- *(Updated 2026-08-12 by user spec: 1 trigger per minute.)*
+- **Every 1 minute** (at each minute boundary): fire **3 triggers** of the haptic effect (effect 16, 1000ms Alert, with the sustained burst), spaced by a ~1s gap. Self-ending — no power-button stop needed.
+- *(Updated by user spec: 3 triggers per minute.)*
 
 ## ACTV — behavior
 

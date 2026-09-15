@@ -1,32 +1,37 @@
 /**
- * Watchful Edit Mode — clock/date/day setting (C7, interaction v2).
+ * Watchful Edit Mode — clock/date setting (C7, interaction v3).
  *
- * Interaction (user-approved redesign):
+ * Interaction (user-approved):
  *   - Enter: triple-tap ANYWHERE on Home (no region/position constraint).
- *   - Select: tap one character — a clock/date digit, or the day-of-week.
- *             The selected glyph gets a highlight: its unlit cells light up
- *             gray (same gray as divider/battery rows); lit cells stay white.
- *   - Change: tap the SAME character again -> it advances one step
- *             (digit 0..9 with wrap/limits; day MON->TUE->...->SUN).
+ *   - Select: tap one character — a clock or date digit. The selected glyph
+ *             gets a highlight: its unlit cells light up gray; lit cells stay
+ *             white.
+ *   - Change: tap the SAME character again -> it advances one step (digit
+ *             0..9 with wrap/limits). The RTC is written IMMEDIATELY.
  *             Tapping a different character moves the selection.
- *   - Save & exit: triple-tap in the empty (non-editable) area of Home.
+ *   - Exit: triple-tap in the empty (non-editable) area of Home.
  *
- * While editing: interval/haptic engine pauses, auto-sleep is suspended
- * (the caller wires these via edit_active()).
+ * The clock keeps RUNNING the whole time: there is no frozen snapshot and no
+ * save step. Each digit tap reads the live RTC, advances the selected digit
+ * and writes the result straight back — so time never stalls, and an
+ * accidental triple-tap can't leave the watch stuck.
+ *
+ * The weekday is NOT editable: the RTC derives it from the date.
+ *
+ * While editing: modes keep firing (the interval/haptic engine is NOT paused);
+ * auto-sleep is suspended (the caller wires this via editing()).
  */
 
 #ifndef WATCHFUL_EDIT_H
 #define WATCHFUL_EDIT_H
 
 #include <stdint.h>
-#include <time.h>
 
 // Regions that can be edited (C7).
 enum EditRegion {
     EDIT_NONE = 0,
     EDIT_TIME,
     EDIT_DATE,
-    EDIT_DAY,
 };
 
 class EditController {
@@ -40,34 +45,21 @@ public:
     // The region of the currently selected char (EDIT_NONE if none).
     EditRegion region() const { return region_; }
 
-    // The currently selected char index (-1 = none). For EDIT_DAY the whole
-    // day is one value (selected = 0).
+    // The currently selected char index (-1 = none).
     int selected() const { return selected_; }
 
-    // Feed a Home-screen tap (panel px). Handles triple-tap entry, char
-    // select/increment, and triple-tap-outside save+exit. Returns true if
-    // the display needs a redraw (entered/exited/selection/value changed).
+    // Feed a Home-screen tap (panel px). Handles triple-tap entry,
+    // char select/increment (writing the RTC live), and triple-tap-outside
+    // exit. Returns true if the display needs a redraw.
     bool on_home_tap(int tapX, int tapY);
-
-    // Write the edited values back to the RTC (call on save-exit).
-    // timeinfo is the CURRENT RTC time; it's modified with the edited fields
-    // and written back.
-    void apply(struct tm &timeinfo);
-
-    // The edited values (for rendering the edit highlight / current value).
-    // For EDIT_TIME: hour/minute fields from the editing session.
-    // For EDIT_DATE: day/month/year. For EDIT_DAY: weekday (0=Mon).
-    int edit_hour, edit_min;
-    int edit_day, edit_month, edit_year;
-    int edit_weekday;
 
 private:
     bool active_ = false;
     EditRegion region_ = EDIT_NONE;
     int selected_ = -1;
 
-    // Triple-tap counter (used for BOTH entry and save+exit). Any tap that
-    // is not a valid char tap counts toward the exit triple-tap.
+    // Triple-tap counter (used for BOTH entry and exit). Any tap that is not
+    // a valid char tap counts toward the exit triple-tap.
     int tapCount_ = 0;
     uint32_t firstTapMs_ = 0;
 
@@ -77,10 +69,10 @@ private:
     // Which char index a tap selects within the given region (-1 = none).
     int char_for_tap(int tapX, int tapY, EditRegion r);
 
-    // Begin editing (loads the current RTC values).
-    void begin(const struct tm &timeinfo);
+    // Begin editing.
+    void begin();
 
-    // Advance the selected character one step.
+    // Advance the selected character one step and write it to the RTC.
     void increment();
 };
 

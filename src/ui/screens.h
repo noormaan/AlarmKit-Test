@@ -52,7 +52,7 @@ void init_home(HomeState &s);
 bool update_home(Renderer &r, const HomeData &d, HomeState &s);
 
 // Redraw a single Home glyph with the edit-mode selection highlight.
-//   region: EDIT_TIME/EDIT_DATE/EDIT_DAY; idx: char index (see edit.h).
+//   region: EDIT_TIME/EDIT_DATE; idx: char index (see edit.h).
 //   The selected glyph's unlit cells become gray; lit cells stay white.
 //   Pass selected=false to clear a previous highlight (draw plain glyph).
 void draw_home_char_highlight(Renderer &r, const HomeData &d, int region,
@@ -76,9 +76,10 @@ extern const ModeInfo MODES[WATCHFUL_NUM_MODES];
 // ---------------------------------------------------------------------------
 
 // Draw the Mode Selector screen. active is the currently-selected mode index
-// (0..WATCHFUL_NUM_MODES-1); its indicator shows FILLED, others EMPTY.
+// (0..WATCHFUL_NUM_MODES-1); its indicator shows FILLED (vibration) or CIRCLE
+// (sound) when sound is true, others EMPTY.
 // Caller wraps in renderer.begin_frame()/end_frame() + flush().
-void draw_mode_selector(Renderer &r, int active);
+void draw_mode_selector(Renderer &r, int active, bool sound);
 
 // Returns the mode index whose row contains the given tap Y (panel px),
 // or -1 if the tap is outside any mode row.
