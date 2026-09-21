@@ -36,7 +36,7 @@ void Sound::start(CueType cue)
 {
     int repeats;
     switch (cue) {
-    case CUE_GNRL_5MIN: repeats = 3;  break;
+    case CUE_GNRL_5MIN: repeats = 1;  break;
     case CUE_DHYN:      repeats = 1;  break;
     case CUE_ACTV:      repeats = -1; break;   // continuous
     default:            return;

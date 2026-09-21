@@ -11,7 +11,7 @@
  * felt like "hold the screen to keep playing"; that must never return.)
  *
  * Patterns (user spec, mirroring the haptics cues):
- *   GNRL: 3 plays of the bell per 5-min cue
+ *   GNRL: 1 ring of the bell per 5-min cue
  *   DHYN: 1 play per minute cue
  *   ACTV: continuous loop while ACTV is selected
  *   STOP: none
