@@ -1,0 +1,260 @@
+# Watchful — Changelog
+
+Watchful is a mindfulness haptic-companion firmware for the **LILYGO T-Watch S3**
+(ESP32-S3). It shows a Home screen (clock/date/day/battery) and a Mode Selector,
+and fires per-mode haptic (or audible bell) cues on a schedule.
+
+This file records what changed, newest first. Specs live in `docs/`; the current
+project state and hard-won hardware lessons are in `PROJECT_STATE.md`.
+
+Format: `## <date> — <title>` with the commit hash where applicable. Dates are
+the commit dates (`git log --date=short`).
+
+---
+
+## 2026-09-21 — Project handoff docs: CHANGELOG + PROJECT_STATE
+
+- Adds `CHANGELOG.md` (this file) and `PROJECT_STATE.md`. They are the
+  history/current-state pair that `CHANGELOG.md`, `docs/`, and
+  `REVIEW_PROMPT.md` all point at. `PROJECT_STATE.md` is the "read this first"
+  session handoff (on-disk state, behavior, constants, gotchas, open items).
+- No behavior change.
+
+---
+
+## 2026-09-21 — Specs synced to the implemented firmware — `61e704f`
+
+The `docs/` specs predated ACTV, the bell output, the trigger-count haptics
+rework, and the 10%-brightness lock. Brought them back in line with the code
+(which is the source of truth): `C1`, `C2` (4 modes + sound indicator), `C3`
+(bell output, per-mode either/or output, trigger-count + overdrive burst, quiet
+hours), `C7`, `C8` (10% wake, wake-on-Home, DRV2605 rail), `D` (glyph structs),
+`validation_results.md`, and a rewrite of the stale `REVIEW_PROMPT.md`.
+- No behavior change.
+
+---
+
+## 2026-09-21 — GNRL bell reduced to one ring per 5-min cue — `a143a94`
+
+- `src/app/sound.cpp`, `src/app/sound.h`: **GNRL now rings once** per 5-minute
+  cue (was 3). DHYN (1 play/min), ACTV (continuous), STOP (none) unchanged.
+- Rationale: the user wants one gentle bell every five minutes, not a triple
+  ring. Vibration and sound remain **separate selectable outputs** (filled
+  square = haptics, filled circle = sound) — this change only affects the GNRL
+  pattern on the sound output.
+- Status: compiled clean (44% flash / 44% DRAM); **committed but not yet
+  flashed** — the watch still runs the 3-ring build (`fd4883b`).
+
+---
+
+## 2026-09-15 — Sound alerts (MAX98357A) with per-mode output toggle — `fd4883b`
+
+The vibration alert is joined by an audible bell, selectable per mode.
+
+- **`src/app/sound.{h,cpp}`** — non-blocking I2S bell player for the MAX98357A
+  amp via `instance.player`. Streams `Bell.wav` (16-bit mono 48 kHz PCM,
+  embedded as `src/app/bell_pcm.h`) from the main loop. The speaker rail
+  (`POWER_SPEAK`) is powered only while playing and held until the DMA ring
+  drains, so the bell's decay isn't clipped. Patterns at this commit: GNRL
+  3 bells per 5-min cue, DHYN 1 play/min, ACTV continuous, STOP none.
+  (GNRL later reduced to 1 ring — see the 2026-09-21 entry.)
+- **Per-mode output toggle** — tapping the already-selected mode row in the
+  Mode Selector flips that mode between *vibration* (filled square) and *sound*
+  (filled circle). Selecting a different mode resets it to vibration; STOP has
+  nothing to output so it never toggles (`ModeState::toggle_output()`).
+- **Cue dispatch** on the mode's active output channel (`modeState.output()`).
+- **DHYN back to 3 triggers per minute** (reverted the 1-trigger change below).
+- **Sleep:** track `woke()` and re-apply the stored DRV2605 calibration only
+  after a real sleep power-cycle (not every loop, which would abort a drive).
+- **Pre-sleep frame flush** now also waits for sound playback, matching the
+  Home-switch and `update()` guards.
+- **Edit mode:** dropped the weekday region (`EDIT_DAY`) — only time and date
+  are editable. Docs updated (`C3`, `C7`).
+- Assets: `Bell.wav` (895 KB) added at repo root.
+
+---
+
+## 2026-08-13 — DHYN: 1 trigger per minute (was 3) — `09e163d`
+
+- `src/app/haptics.cpp`: `DHYN_TRIGGERS` 3 → **1** (one sustained ~1s burst with
+  its 5× overdrive pulses at each minute boundary, then quiet).
+- GNRL (10 per 5-min) and ACTV (continuous) unchanged.
+- **Reverted on 2026-09-15** (`fd4883b`) back to 3 triggers per minute.
+
+---
+
+## 2026-08-12 — Sustained haptics via chained overdrive burst — `38c316c`
+
+- `src/app/haptics.cpp`: each 1s trigger now **re-fires the effect every 200 ms**
+  (`HAPTIC_BURST_PERIOD_MS`) — 5 boosted pulses — so the vibration feels
+  **sustained** instead of one short punch. Each re-fire re-applies the
+  overdrive boost, chaining boosted pulses.
+- This is the fix that made the motor feel continuously strong rather than
+  fading after a moment. Device-verified: hours of use, no slow-down.
+
+---
+
+## 2026-08-12 — DRV2605 auto-calibration + overdrive boost — `7e1b93b`
+
+Fixes the "motor slows down / doesn't really vibrate" degradation.
+
+- **Auto-calibration at boot** (`haptics.calibrate()`): runs the TI auto-cal
+  sequence, switches to closed-loop smart-loop (constant amplitude as the motor
+  heats / battery sags), and stores RATED_VOLTAGE / OD_CLAMP / A_CAL_COMP /
+  A_CAL_BEMF + control regs. Re-applied after sleep via `apply_calibration()`
+  (sleep power-cycles the chip). Verified: RATED=3E CLAMP=8C COMP=02 BEMF=4F.
+- **Overdrive boost** (`0x0D = 8`, ~40 ms): **required** for this motor to
+  vibrate at all under load (without it the ERM spins but doesn't shake —
+  static friction).
+- Overdrive is official TI practice, bounded by `OD_CLAMP`; occasional
+  full-strength bursts are normal ERM duty. Watch heat in long ACTV sessions.
+
+---
+
+## 2026-08-11 — Trigger-count haptics: effect 16, GNRL 10 / DHYN 3 / ACTV continuous — `7a4646f`
+
+- Haptics reworked from a firmware-timed ON/OFF state machine to a
+  **trigger-count model**: the DRV2605 effect owns its own duration (effect 16 =
+  1000 ms Alert, self-terminating); the firmware only fires the trigger and
+  waits a fixed gap (`HAPTIC_GAP_MS = 1000`).
+- `GNRL_TRIGGERS = 10` per 5-min mark, `DHYN_TRIGGERS = 3` per minute, ACTV
+  unbounded (continuous).
+- Post-last-trigger linger (`HAPTIC_END_LINGER_MS = 2000`) keeps the watch awake
+  so the final effect's tail finishes before auto-sleep.
+
+---
+
+## 2026-08-11 — Fix weak haptics: use effect 80 (boot-verified) — `ad3c126`
+
+- `HAPTIC_EFFECT` switched to **80** after effect 88 stopped producing usable
+  vibration. Effect 80 is the one that also works as the boot effect, so it was
+  the safe, verified choice.
+- Superseded the same day by effect 16 + calibration + overdrive (`7a4646f`,
+  `7e1b93b`).
+
+---
+
+## 2026-08-09 — GNRL 12×/5-min, modes while charging, quiet hours 00:00–08:00 — `9babc4a`
+
+- **GNRL:** uniform **12 ticks per hour** at `:00 :05 … :55`; the 15-minute
+  emphasis was removed. Every 5-min mark fires the same pattern.
+- **Modes work while charging.** The earlier "charging → forced STOP" rule was
+  removed (the PMU already terminates charge at 100% and auto-recharges, and
+  quiet hours cover the overnight window).
+- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): all modes suppressed
+  (effective mode forced to STOP). Edge-triggered, screen-independent, at loop
+  top. Boot during quiet hours forces STOP; quiet hours ending resets to GNRL.
+
+---
+
+## 2026-08-09 — Wake to Home, pre-sleep flush, review fixes — `1b58d4b`
+
+- **Sleep always wakes on Home:** `SleepController::will_sleep()` lets the loop
+  switch to Home *before* sleeping (so the watch sleeps on Home and always wakes
+  on Home, regardless of the screen it slept on). A **pre-sleep `lv_timer_handler()`
+  flush** pushes the Home frame to the panel before light sleep halts the CPU,
+  so no stale GRAM frame flashes on wake.
+- **Review fixes:**
+  - Battery rows incremental update — `update_home` now diffs old vs new `%`
+    and redraws only the boundary cells (previously `last_battery` was set before
+    the delta was read, so rows never updated).
+  - `now` RTC `struct tm` made `static` (was uninitialized garbage on throttled
+    reads).
+  - Charging `+` glyph placement unified between the full (`draw_home`) and
+    incremental (`update_home`) paths, using `draw_text()`'s return value — the
+    position after the last glyph including its trailing 1-box gap, i.e. exactly
+    1 Box right of `%`. All digits and `%` are 5 Boxes wide.
+
+---
+
+## 2026-08-08 — V1 running on device: ACTV, new timings, GNRL-on-boot — `a8b30aa`
+
+- **ACTV mode added** (`@` glyph): continuous 2s/1s haptic loop, auto-returns to
+  GNRL after exactly 30:00 from activation. Mode order: GNRL, DHYN, ACTV, STOP.
+- **New pattern timings** (user spec): GNRL 5-min = 2s ON / 1s OFF;
+  GNRL 15-min = 3s ON / 1s OFF; DHYN = 2s ON / 1s OFF ×3 (ends on 3rd pulse).
+- **Boot always starts in GNRL** (mode is not persisted; no NVS).
+- **DHYN 2-pulse bug fixed:** the pulse counter was incremented in both the
+  ON-complete and OFF-complete branches, so the 3rd pulse never fired.
+  Fixed to increment only in the ON-complete branch.
+- **Edit mode redesigned:** triple-tap *anywhere* on Home to enter; tap a
+  character to select (gray highlight on its unlit cells), tap the same
+  character to increment (RTC written live), triple-tap the empty area to exit.
+  No drag, no frozen snapshot. Weekday not editable (RTC derives it).
+- **Layout fixes:** Mode Selector title = 5 Boxes, divider starts at Box 7, rows
+  at Box 10; edit highlight = gray lit cells on the selected glyph.
+
+---
+
+## 2026-08-08 — Fix black-screen root cause: static canvas buffer — `512467a`
+
+- **Root cause:** `Renderer::init()` allocated the 240×240 RGB565 canvas
+  (115,200 bytes) with `lv_draw_buf_create()` → `lv_malloc_core` → `ps_malloc`
+  (PSRAM). On this unit that allocation **hung** — boot stopped after
+  `LVGL + brightness OK` and never reached `Renderer OK`.
+- **Fix:** `LV_DRAW_BUF_DEFINE_STATIC` — a compile-time static DRAM buffer — +
+  `LV_DRAW_BUF_INIT_STATIC` / `lv_canvas_set_draw_buf`. No heap/PSRAM
+  allocation (matches the working `hw_validation.ino`). RAM cost: +115 KB static
+  DRAM (global DRAM ~142 KB, 43% of 327 KB).
+- **Do NOT revert to `lv_draw_buf_create`/`ps_malloc` for the canvas.**
+- **Brightness locked at 10% (26/255)** — device-verified readable; backlight
+  current scales with PWM duty, so it's a real power win. Deliberate deviation
+  from C1's "touch wakes to 100%".
+- `Renderer::ok()` guard added; removed the internal `lv_timer_handler()` from
+  `flush()` (the loop pumps LVGL).
+
+---
+
+## 2026-08-06 — Independent-review prompt — `14b7b5e`
+
+- Added `REVIEW_PROMPT.md` — a read-only prompt for a fresh model session to
+  audit the whole project against the specs. *(Note: written before ACTV, sound,
+  and the final timings; it is now stale on the mode catalog — see
+  `PROJECT_STATE.md`.)*
+
+---
+
+## 2026-08-06 — V1 implementation: full 13-phase build — `2324dd3`
+
+- Full V1 implementation across `Watchful.ino` and `src/{ui,app}`:
+  boot logo, Home screen, Mode Selector, input, interval engine, haptics,
+  sleep, edit mode, glyph fonts, and the B1 Box renderer.
+
+---
+
+## 2026-08-06 — Spec updates: verified timer-wake sleep, boot logo, STOP mode — `f2a4bb6`
+
+- Specs updated for the device-verified timer-wake sleep loop, the boot logo,
+  and the STOP mode. (`docs/`)
+
+---
+
+## 2026-08-05 — Locked V1 specs + hardware validation — `8dabe0a`
+
+- Locked specs: `C1` (Home layout), `C2` (Mode Selector), `C3` (modes),
+  `C7` (clock/time setting), `C8` (sleep/power), `D` (data format).
+- `docs/validation_results.md`: all V1-critical hardware capabilities PASSED.
+  Key findings: poll touch via `instance.getPoint()` (never `getTouched()` — a
+  latched IRQ flag); the power button generates no in-app events; light sleep
+  works but needs a release-delay before sleeping; `sleepDisplay()`/
+  `wakeupDisplay()` are commented out in LilyGoLib 0.2.0 (use
+  `powerControl(POWER_DISPLAY_BACKLIGHT, …)`); RTC-alarm wake does NOT work.
+
+---
+
+## 2026-08-05 — Baseline: known-good build, specs, reproducible CLI config — `629c26d`
+
+- Baseline snapshot: known-good build, the spec documents, and a reproducible
+  arduino-cli configuration (`sketch.yaml`, toolchain notes).
+
+---
+
+## 2026-07-30 — Initial Watchful project structure — `3428f3f`
+
+- Project skeleton, `src/` layout, design-system and project-context references.
+
+---
+
+## 2026-07-29 — Initial PlatformIO project — `f821353`
+
+- First commit: PlatformIO project scaffold.

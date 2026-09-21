@@ -1,0 +1,308 @@
+# Watchful — Project State (Session Handoff)
+
+> **Read this first** in a new session. It captures the current on-disk state,
+> behavior, hard-won lessons, and open items so work can resume without
+> re-reading the whole history. Authoritative *requirements* live in `docs/`;
+> the change history lives in `CHANGELOG.md`. This file describes what the code
+> **actually does today**.
+
+Last updated: 2026-09-21 (docs synced to the code; GNRL 1-ring change committed).
+
+---
+
+## 1. What this is
+
+Watchful is a mindfulness haptic-companion firmware for the **LILYGO T-Watch S3**
+(ESP32-S3, SX1262 revision). It has two screens — **Home** (live clock/date/day +
+battery %) and a **Mode Selector** — and it fires per-mode **haptic** cues on a
+clock schedule, with an optional **audible bell** as an alternative output. It
+auto-sleeps to save power and keeps firing cues while asleep via a timer-wake loop.
+
+The product intent: a gentle, non-intrusive awareness anchor (GNRL), a sitting-
+meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP).
+
+---
+
+## 2. Current status at a glance
+
+- **Branch:** `main`. Latest commits (2026-09-21): `a143a94` GNRL bell 1 ring,
+  `61e704f` specs synced to the code, plus this CHANGELOG/PROJECT_STATE handoff.
+  Prior: `fd4883b` (sound alerts).
+- **Working tree:** no uncommitted code — only the untracked artifacts below.
+- **On the device:** the last **flashed** build is `fd4883b` — sound alerts with
+  **3** GNRL bells, all review fixes, wake-to-Home. The 1-ring change
+  (`a143a94`) is committed but **not flashed**; the watch still rings 3 times.
+- **Untracked artifacts** (not in git): `.backup/` (whole dir),
+  `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
+  `test_build/hw_validation/hw_validation.ino` and
+  `test_build/sleep_test/sleep_test.ino` **are tracked** (they are the
+  validation-round sketches).
+- **Empty files:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes.
+- **Toolchain is healthy:** clean compile, 44% flash, 44% DRAM.
+
+Next action is almost certainly: **flash `a143a94` and verify the 1-ring GNRL
+bell on-device**, then continue on-device testing.
+
+---
+
+## 3. Build / flash / debug
+
+Environment (known-good, verified):
+- arduino-cli 1.5.1, esp32 core **3.3.11**, LilyGoLib **0.2.0**, LVGL **9.4.0**.
+- Board FQBN: **`esp32:esp32:twatchs3`** (`sketch.yaml` sets this as default).
+- Libraries: `/Users/smitjadav/Documents/Arduino/libraries/` (a vendored copy is
+  under `Libraries/` in-repo).
+
+Compile:
+```
+arduino-cli compile --fqbn esp32:esp32:twatchs3 --export-binaries
+```
+
+Find the port, then flash:
+```
+arduino-cli board list                      # e.g. /dev/cu.usbmodem1101
+arduino-cli upload -p /dev/cu.usbmodem1101 \
+  --fqbn esp32:esp32:twatchs3 \
+  --input-dir build/esp32.esp32.twatchs3 .
+```
+
+**Download-mode quirk:** upload sometimes fails with *"No serial data received"*
+(the chip didn't enter download mode). Fix: unplug USB → hold the internal
+**BOOT** button → plug in (keep holding ~2 s) → release → upload. Often it just
+works without this.
+
+**Serial monitor quirk:** `arduino-cli monitor` exits immediately on this CDC
+port. Use a raw `python3` reader with `termios` (B115200, 8N1, no flow control)
++ `select()`; it holds the port and survives power-cycles. Boot traces printed by
+`Watchful.ino` (`PSRAM:`, `Renderer OK`, `Boot logo done`, `Home drawn`,
+`Cue: …`) are the main diagnostic.
+
+---
+
+## 4. Repo map
+
+```
+Watchful.ino                 Entry point: setup() (boot logo, mode init, interval
+                             begin, initial Home) + loop() (RTC, input, quiet hours,
+                             interval engine, haptics/sound update, render, sleep).
+src/ui/
+  renderer.{h,cpp}           B1 Box renderer on the LVGL 9.4 canvas. STATIC DRAM
+                             draw buffer (see §8). draw_box/glyph/text, regions.
+  glyphs.{h,cpp}             UI Font (5×5) + Clock Font (10×10 digit, 2×10 colon),
+                             ASCII `#`/`.` encoded bitmaps.
+  screens.{h,cpp}            Home (draw_home / update_home incremental), Mode
+                             Selector, mode catalog MODES[4].
+  edit.{h,cpp}               Edit-mode controller (triple-tap entry, tap-to-select,
+                             tap-again-to-increment, live RTC writes).
+src/app/
+  app.h                      Screen enum (SCREEN_HOME, SCREEN_MODE_SELECTOR).
+  input.{h,cpp}              Tap/swipe via instance.getPoint() polling.
+  modes.{h,cpp}              ModeState: active mode + output channel (VIB/SND).
+  interval.{h,cpp}           IntervalEngine: minute-boundary cues + STOP/ACTV
+                             duration countdown.
+  haptics.{h,cpp}            DRV2605 driver: effect 16, calibration, overdrive,
+                             chained-overdrive burst; trigger-count patterns.
+  sound.{h,cpp}              MAX98357A I2S bell player (non-blocking).
+  bell_pcm.h                 Embedded Bell.wav as 16-bit mono 48 kHz PCM.
+  sleep.{h,cpp}              SleepController: auto-sleep, release-delay, timer +
+                             touch wake, will_sleep()/woke() helpers.
+docs/                        Locked specs C1/C2/C3/C7/C8, D, validation_results.
+CHANGELOG.md                 What changed, newest first.
+PROJECT_STATE.md             This file.
+.backup/                     Pre-rebuild snapshots + REBUILD_NOTES.md (root-cause
+                             write-up). Untracked.
+test_build/                  Standalone validation sketches. hw_validation +
+                             sleep_test are tracked; audio_validation +
+                             effect_audition are untracked.
+REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to match
+                             the current code (2026-09-21).
+```
+
+---
+
+## 5. Current behavior (authoritative)
+
+### Screens
+- **Home:** clock `HH:MM` (24 h, leading zero), date `DD:MM:YY`, day `MON`–`SUN`,
+  battery `%` (+ `+` glyph while charging), mode indicator glyph, 2×50 battery
+  rows. Layout per `docs/C1`.
+- **Mode Selector:** title `WATCHFUL`, gray divider (starts at Box 7), 4 mode rows
+  (icons `#` `*` `@` `X`), right-side indicator: **filled square = haptics**,
+  **filled circle = sound**, empty = not selected. Swipe right (Home) opens it;
+  swipe left closes it.
+- **Boot:** `WATCHFUL` logo (UI Font, centered) for 3 s, then Home. Always boots
+  in **GNRL**; the mode is **never persisted** (no NVS).
+
+### Modes and timings
+| Mode | Icon | Interval | Pattern | Auto-return |
+|---|---|---|---|---|
+| **GNRL** | `#` | every 5-min mark (`:00 :05 … :55`, 12/hr) | **10 triggers**; each trigger = effect 16 (~1 s) with its 5× overdrive burst, 1 s gap between triggers | — |
+| **DHYN** | `*` | every minute | **3 triggers** (same trigger shape) | — |
+| **ACTV** | `@` | continuous from selection | effect 16 + 1 s gap, looped | GNRL after **30:00** |
+| **STOP** | `X` | — | none | GNRL after **60:00** |
+
+- **Output channel is per-mode and either/or:** vibration **or** sound (not both).
+  Tap the already-selected row to toggle (STOP never toggles). Selecting a
+  different mode resets the output to vibration.
+- **Sound patterns:** GNRL **1 bell** per 5-min cue (`a143a94`; note the build
+  currently flashed to the watch still rings 3), DHYN 1 bell/min, ACTV continuous,
+  STOP none.
+- Timing is tied to the RTC (24 h). Trigger model is **count-based**, not
+  firmware-timed: the chip owns each effect's duration.
+
+### Quiet hours / charging
+- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): all modes suppressed
+  (effective mode forced to STOP), edge-triggered at loop top, screen-independent.
+  Entering forces STOP + stops output; leaving resets to GNRL. Boot during quiet
+  hours forces STOP.
+- **Modes work while charging** — charging does **not** block modes. (The old
+  "charging → forced STOP" rule was removed; the PMU already terminates at 100%
+  and auto-recharges, and quiet hours cover overnight.)
+
+### Sleep / power
+- **Auto-sleep:** 10 s with no touch → **light sleep** (backlight off, CPU halted).
+- **Wake by touch:** display on; the watch **always lands on Home** (it switches
+  to Home *before* sleeping via `will_sleep()`, and does a pre-sleep LVGL flush so
+  no stale frame flashes).
+- **Wake by timer:** every 30 s while asleep the CPU briefly wakes, checks the RTC,
+  fires a cue if due, and re-sleeps (haptics/bell while asleep). Display stays off.
+- **Release-delay (~2 s)** before sleeping is required (low TP_INT would otherwise
+  instant-wake → screen blink).
+- **Brightness locked at 10% (26/255)** awake and on wake.
+
+### Edit mode
+- **Enter:** triple-tap *anywhere* on Home. **Select:** tap a character (its unlit
+  cells go gray, lit cells stay white). **Change:** tap the same character again →
+  it advances one step and is written to the **RTC immediately**. **Exit:**
+  triple-tap the empty area. Editable: time + date only (weekday is RTC-derived).
+- Clock keeps running during edit (no frozen snapshot); no save step.
+- Modes keep firing during edit; auto-sleep is suspended while editing.
+
+---
+
+## 6. Key constants (where to change behavior)
+
+| Constant | Value | File |
+|---|---|---|
+| `GNRL_TRIGGERS` | 10 | `haptics.cpp` |
+| `DHYN_TRIGGERS` | 3 | `haptics.cpp` |
+| `HAPTIC_EFFECT` | 16 | `haptics.h` |
+| `HAPTIC_EFFECT_MS` | 1000 | `haptics.h` |
+| `HAPTIC_GAP_MS` | 1000 | `haptics.h` |
+| `HAPTIC_BURST_PERIOD_MS` | 200 (5 pulses/trigger) | `haptics.h` |
+| `HAPTIC_END_LINGER_MS` | 2000 | `haptics.h` |
+| `STOP_DURATION_S` | 3600 | `interval.h` |
+| `ACTV_DURATION_S` | 1800 | `interval.h` |
+| `SLEEP_IDLE_MS` | 10000 | `sleep.h` |
+| `SLEEP_TIMER_US` | 30 s | `sleep.h` |
+| `RELEASE_DELAY_MS` | 2000 | `sleep.h` |
+| `QUIET_HOURS_END` | 8 | `Watchful.ino` |
+| `RTC_READ_MS` | 250 | `Watchful.ino` |
+| `BATTERY_READ_MS` | 5000 | `Watchful.ino` |
+| brightness | 26 (10%) | `Watchful.ino` `setup()` |
+| `SAMPLE_RATE` / `CHUNK_FRAMES` | 48000 / 1024 | `sound.cpp` |
+| GNRL sound repeats | 1 | `sound.cpp` |
+
+---
+
+## 7. Loop order (`Watchful.ino::loop()`, top → bottom)
+
+1. `instance.loop()` (device events) → RTC read (throttled) → compute `quiet`.
+2. Input poll → swipe/tap handling (mode select, edit, tap-to-stop output).
+3. Quiet-hours enforcement (edge-triggered).
+4. Interval engine → fire cue on the active output channel; handle STOP/ACTV expiry.
+5. `haptics.update()`, `sound.update()`.
+6. **Render**: if `will_sleep()` and not on Home → switch to Home. Full redraw on
+   `screenChanged`, else incremental `update_home`.
+7. `end_frame()` + `flush()` if changed.
+8. Sleep: pre-sleep flush if `will_sleep()`; `sleepCtrl.update()`; re-apply DRV2605
+   calibration if `woke()`; if woke by touch → Home + full redraw.
+9. `lv_timer_handler()`; `delay(sound.active() ? 1 : 20)`.
+
+---
+
+## 8. Hard-won lessons / gotchas (do not re-learn these)
+
+**Display / rendering**
+- **Canvas buffer must be static DRAM** via `LV_DRAW_BUF_DEFINE_STATIC` +
+  `LV_DRAW_BUF_INIT_STATIC`. `lv_draw_buf_create()` → `ps_malloc` **hangs** on
+  this unit (black screen, boot stops after "LVGL + brightness OK"). Never revert.
+- `sleepDisplay()`/`wakeupDisplay()` are **commented out** in LilyGoLib 0.2.0.
+  Display-off = `powerControl(POWER_DISPLAY_BACKLIGHT, false)`.
+- `instance.setBrightness(0)` also sends SLPIN; for full-off use the powerControl
+  call above.
+- Black pixels on this **IPS LCD are not "off"** — the backlight is uniformly on;
+  black = blocking LC cell but still driven from GRAM. Real saving = backlight off.
+- LVGL is pumped by the loop (`lv_timer_handler()`); `renderer.flush()` does not.
+
+**Haptics (the biggest saga)**
+- Effect 88 then 80 failed over time; final solution = **effect 16 (1000 ms Alert)
+  + boot auto-calibration (closed-loop) + overdrive boost + chained overdrive
+  burst**. Without overdrive this ERM **spins but does not vibrate**.
+- Trigger-count model (chip owns duration); don't go back to firmware-timed ON/OFF.
+- Re-apply calibration **only after a real sleep** (`woke()`), never every loop
+  (that writes MODE=0x00 ~50×/s and aborts a drive).
+
+**Sleep / input**
+- Light sleep + **timer** wake only. **RTC-alarm wake does not work** (wake cause 0).
+- Always use the **release-delay** before sleeping.
+- Poll touch with `instance.getPoint()` (>0 = down), **never** `instance.getTouched()`
+  (latched IRQ edge flag → missed touches).
+- The **power button generates no in-app events** on this unit. Use touch for all
+  interaction.
+
+**Tooling**
+- Upload often needs the **BOOT-hold** download-mode procedure.
+- `arduino-cli monitor` doesn't hold the port; use the python termios reader.
+
+---
+
+## 9. Rules / constraints to respect
+
+- **Do not edit installed libraries** (project rule). Vendored local copies under
+  `Libraries/` are allowed if needed.
+- **Keep the canvas static-buffer pattern** (§8).
+- **Brightness stays 10%** unless the spec changes.
+- **Mode is not persisted** — every boot is GNRL.
+- Architecture philosophy: **"no premature architecture"** — add `src/` files only
+  when a working feature needs them (`docs/D`, D3).
+- `docs/` are the **locked specs**; if behavior changes, update the relevant doc.
+
+---
+
+## 10. Open items / next steps
+
+1. **GNRL bell 3 → 1 ring — committed (`a143a94`), not yet flashed.** The watch
+   still runs the 3-ring build. Next: flash and confirm the single ring on-device.
+2. **Sound design nuance (undecided):** the earlier user idea was a **3-state tap
+   cycle** (vibration → vibration+sound → sound). What exists is a **2-state**
+   per-mode toggle (vibration **or** sound). If both-at-once is wanted later, the
+   `OutputMode` enum + cue dispatch need extending.
+3. **ACTV interrupted by sleep/quiet hours:** product note — should ACTV auto-resume
+   when the interruption clears? Not decided.
+4. **Morning charge behavior:** user planned to verify on-device that charging stops
+   at 100% and resumes correctly (the `+` glyph / PMU behavior).
+5. **`REVIEW_PROMPT.md` — updated 2026-09-21 (`61e704f`).** It now matches the
+   current code (4 modes, trigger-count haptics, bell output, triple-tap edit).
+   Run it when a fresh independent audit is wanted.
+6. **Docs were stale, now synced (2026-09-21, `61e704f`):** `C1`/`C2`/`C3`/`C7`/`C8`/`D`
+   and `validation_results.md` match the code again. Keep them in step when
+   behavior changes.
+7. **Empty docs:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes — decide
+   whether to fill (a README pointing at `docs/` + `PROJECT_STATE.md` would help).
+8. **Untracked artifacts:** `.backup/` (whole dir) and the two new
+   `test_build/{audio_validation,effect_audition}/` sketches — decide whether to
+   commit, `.gitignore`, or leave. `.backup/REBUILD_NOTES.md` holds the black-screen
+   root cause and haptics write-up and is worth keeping.
+9. **No automated tests / CI** — verification is compile + on-device.
+
+---
+
+## 11. Suggested reading order for a fresh session
+
+1. This file (`PROJECT_STATE.md`).
+2. `CHANGELOG.md` (recent entries).
+3. `docs/C3_modes.md` (modes/timings), then `C1`/`C2` (layout), `C8` (sleep).
+4. `.backup/REBUILD_NOTES.md` (root causes: black screen, haptics, power).
+5. Source: `Watchful.ino` → `src/app/{haptics,interval,sound,sleep}.{h,cpp}` →
+   `src/ui/{renderer,screens,edit}.{h,cpp}`.
