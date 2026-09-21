@@ -3,6 +3,11 @@
 Version: 1.0 — locked 2026-08-05.
 Applies to: Home screen of Watchful V1.
 
+> **Revision 2026-09-21 — synced to the implemented firmware.** Brightness is
+> **locked at 10% (26/255)** awake *and* on touch wake (was "touch wakes to
+> 100%"). See also the hardware note on the black-background power principle
+> under Canvas below.
+
 ## Canvas (global, all screens)
 
 - Display: 240 × 240 physical px.
@@ -10,9 +15,9 @@ Applies to: Home screen of Watchful V1.
 - Content area: 200 × 200 px = 50 × 50 Boxes.
 - Box: 4 × 4 physical px; standard design-system Box = centered 2×2 Lit Cell inside the 4×4 box.
 - Background: black. Lit elements: white (full brightness), unless stated.
-- **Power-saving principle (GLOBAL): black background = unlit LCD pixels.** All Watchful screens render lit white cells on black; the black areas are physically unlit pixels, which is the power-saving behavior. No screen uses a lit/white background.
-- **Auto-sleep (GLOBAL, power saving):** after **10 seconds** with no touch, the watch enters **light sleep** (display off, CPU halted). Any touch wakes it to **100% brightness** and restarts the 10-second timer. Sleep entry uses the validated release-delay pattern (wait for finger release + delay before sleeping, to avoid instant-wake). While asleep, haptics fire via the **timer-wake loop** (see C3/C8); a touch with no vibration happening just wakes the display.
-- **Auto-sleep is suspended during edit mode** (C7): while the user is editing time/date/day, the watch stays awake until they tap out to save. Auto-sleep resumes after.
+- **Power-saving principle (GLOBAL): black background = black-rendered pixels.** All Watchful screens render lit white cells on black; no screen uses a lit/white background. *(Hardware note: the panel is an IPS LCD with a uniformly-on white backlight, so a black pixel is a blocking LC cell that is still driven from GRAM — it is not a per-pixel power-off, which is an OLED concept. The real power win is turning the whole backlight rail off during auto-sleep; see C8.)*
+- **Auto-sleep (GLOBAL, power saving):** after **10 seconds** with no touch, the watch enters **light sleep** (display off, CPU halted). Any touch wakes it to the locked **10% brightness (26/255)** and restarts the 10-second timer. Sleep entry uses the validated release-delay pattern (wait for finger release + delay before sleeping, to avoid instant-wake). While asleep, haptics/bell fire via the **timer-wake loop** (see C3/C8); a touch with no vibration happening just wakes the display. The watch always sleeps and wakes on **Home** (see C8).
+- **Auto-sleep is suspended during edit mode** (C7): while the user is editing time/date, the watch stays awake until they tap out to exit. Auto-sleep resumes after.
 - Rendering: binary ON/OFF; hard cell-to-cell state transfer; event-driven redraw.
 - Typography: uppercase only. UI Font glyph = 20×20 px (5×5 Boxes), variable-width punctuation. Clock Font digit = 40×40 px (10×10 Boxes); Clock Font colon = 8×40 px (2×10 Boxes).
 

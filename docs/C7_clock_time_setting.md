@@ -3,6 +3,11 @@
 Version: 1.0 — locked 2026-08-05.
 Applies to: Watchful V1 time source and time-setting interaction.
 
+> **Revision 2026-09-21 — synced to the implemented firmware.** Only **time and
+> date** are editable; the weekday region was dropped (`EDIT_DAY` removed) —
+> the RTC derives the weekday. The interaction below matches
+> `src/ui/edit.{h,cpp}`.
+
 ## Time source
 
 - **PCF8563 RTC** is the time source; kept alive by the RTC backup battery (PMU VBACKUP domain, `enableButtonBatteryCharge()`).
@@ -20,7 +25,7 @@ Applies to: Watchful V1 time source and time-setting interaction.
   (clock digits, date digits DD:MM:YY — 0–9 per digit). The RTC is written
   **immediately**, so the running clock reflects the edit at once. Tapping a
   different character moves the selection.
-- **Exit:** triple-tap in the empty (non-editable) area of Home.
+- **Exit:** triple-tap anywhere that is **not** an editable digit — the blank area or the weekday row. (Any non-digit tap counts toward the exit triple-tap; a digit tap resets the counter.) There is no save step: each digit tap already wrote the RTC.
 - **Day of week is NOT editable:** the PCF8563 derives the weekday from the
   date, so it always follows whatever date is set.
 

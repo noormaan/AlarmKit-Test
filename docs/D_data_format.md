@@ -3,20 +3,24 @@
 Version: 1.0 — locked 2026-08-05.
 Applies to: Watchful V1 renderer data format and engineering conventions.
 
+> **Revision 2026-09-21 — synced to the implemented firmware.** D1 now describes
+> the actual `Glyph` / `ClockGlyph` structs and the ASCII `#`/`.` source encoding;
+> D2 adds the edit-mode highlight to the gray exception.
+
 ## D1 — Glyph data format: bitmask arrays
 
-- Each glyph is stored as a C bitmask array: one `uint8_t` per row; each bit = one cell (1 = ON/`■`, 0 = OFF/`·`).
-- UI Font (5×5 glyphs): `static const uint8_t glyph[5]`, one byte per row.
-  - Example `A`: `{0b01110, 0b10001, 0b11111, 0b10001, 0b10001}`.
-- Clock Font (10×10 digits): `static const uint8_t glyph[10]` (or 2 bytes/row), one byte per row.
-- Variable-width punctuation: glyphs store their own width (number of active columns); fixed 5×5 glyphs are always 5 columns.
+- Each glyph is a bitmask: one byte (UI Font) or 16-bit word (Clock Font) per row; each bit = one cell (1 = ON, 0 = OFF).
+- **UI Font (5×5 glyphs):** `typedef struct { uint8_t width; uint8_t rows[5]; } Glyph` — one byte per row, bits `width-1..0` used, **MSB = leftmost column**.
+- **Clock Font (10×10 digits, 2×10 colon):** `typedef struct { uint8_t width; uint16_t rows[10]; } ClockGlyph` — one `uint16_t` per row (2 bytes/row), same bit orientation. Digits are width 10, the colon width 2.
+- **Variable width:** every glyph stores its own `width` (number of active columns). Fixed 5×5 glyphs are width 5; punctuation is 1–3 wide.
+- **Source encoding:** glyphs are declared as ASCII `'#'` (ON) / `'.'` (OFF) row strings and expanded at compile time by the `ROW5()` / `ROW10()` macros (`src/ui/glyphs.h`); `ui_glyph()` / `clock_glyph()` (`src/ui/glyphs.cpp`) map a char to its glyph, returning `NULL` if not in the set.
 - This is compact, fast, and matches the locked design-system matrices exactly.
 
 ## D2 — Rendering colors (locked)
 
 - Background: black.
 - Lit Cell: white (full brightness).
-- Gray (50% white) Lit Cell: the single documented non-binary exception in V1 — battery rows (C1) and Mode Selector divider (C2).
+- Gray (50% white) Lit Cell: the single documented non-binary exception in V1 — battery rows (C1), Mode Selector divider (C2), and the edit-mode selection highlight (C7: the selected glyph's *unlit* cells go gray, its lit cells stay white).
 - Rendering: binary ON/OFF, no anti-aliasing, no intermediate brightness (except the documented gray).
 - Typography: uppercase only.
 

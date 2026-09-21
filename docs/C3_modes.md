@@ -3,10 +3,19 @@
 Version: 1.0 — locked 2026-08-05.
 Applies to: Watchful V1 hard-coded modes.
 
+> **Revision 2026-09-21 — synced to the implemented firmware.** Adds the
+> **audible bell output** (per-mode vibration *or* sound), the **trigger-count**
+> cue model, the overdrive burst, and **quiet hours**. Removes the old
+> firmware-timed "2s ON / 1s OFF" wording it previously carried.
+
 ## Rendering / strength ground rules
 
 - **Haptic strength: full motor strength for ALL patterns.** The vibration must be clearly noticeable to the user. There is no reduced-strength or "stronger/weaker" distinction between modes or patterns — only the duration/timing pattern differs.
-- Vibration ON/OFF timing is in seconds, tied to the watch's clock (time source = RTC / C7).
+- Cues are scheduled against the watch's clock (time source = RTC / C7).
+- **Trigger-count model (2026-08-11).** The firmware does not time an ON/OFF phase. It fires the DRV2605 effect and the chip owns the duration. One **trigger** = effect 16 (1000 ms Alert, self-terminating) followed by a fixed ~1 s gap (`HAPTIC_GAP_MS = 1000`). A cue is a **count** of triggers: GNRL 10, DHYN 3, ACTV unbounded.
+- **Sustained feel — overdrive burst (2026-08-12).** Within each trigger's 1 s window the effect is re-fired every `HAPTIC_BURST_PERIOD_MS = 200 ms` — **5 boosted pulses per trigger**. Each re-fire re-applies the DRV2605 overdrive boost, chaining them into a near-sustained strong vibration. **Without overdrive this ERM spins but does not vibrate** (static friction); the driver is also auto-calibrated at boot (see `PROJECT_STATE.md`).
+- **Post-cue linger.** After a bounded cue's last trigger the watch is kept awake `HAPTIC_END_LINGER_MS = 2000` so the final effect's tail finishes before auto-sleep.
+- **Either/or output.** Every cue is delivered on the active mode's chosen channel — **vibration OR bell**, never both. See "Output channel" below.
 
 ## The modes
 
@@ -15,9 +24,10 @@ Applies to: Watchful V1 hard-coded modes.
 | **Full name** | General | Dhyaan | Active | Stop |
 | **Selector name** | `GNRL` (4 chars) | `DHYN` (4 chars) | `ACTV` (4 chars) | `STOP` (4 chars) |
 | **Icon** | `#` (UI Font Additional Symbol) | `*` (UI Font Additional Symbol) | `@` (UI Font Additional Symbol) | `X` (UI Font letter) |
-| **Purpose** | Daily-life anchor — non-intrusive awareness cue while busy | Active meditation — bring focus back when it drifts | Haptics as the object of meditation | Pause all haptics for uninterrupted attention |
-| **Haptic pattern** | Long, stoppable | Short, self-ending | Continuous, self-limited | None (all haptics suppressed) |
-| **Interval** | 5-min tick (every :00/:05/.../:55) | Every 1 minute | Continuous 2s/1s loop (auto-returns to GNRL after 30 min) | N/A (auto-returns to GNRL after 1 hour) |
+| **Purpose** | Daily-life anchor — non-intrusive awareness cue while busy | Active meditation — bring focus back when it drifts | Haptics as the object of meditation | Pause all output for uninterrupted attention |
+| **Haptic pattern** | 10 triggers, stoppable | 3 triggers, self-ending | Continuous triggers, self-limited | None (all output suppressed) |
+| **Interval** | 5-min tick (every :00/:05/.../:55) | Every 1 minute | Continuous trigger loop (auto-returns to GNRL after 30 min) | N/A (auto-returns to GNRL after 1 hour) |
+| **Output** | vibration or bell | vibration or bell | vibration or bell | none |
 
 *ACTV added 2026-08-07 (user spec); order on the Watchful screen: GNRL, DHYN, ACTV, STOP.*
 
@@ -25,6 +35,7 @@ Applies to: Watchful V1 hard-coded modes.
 
 - **Purpose:** simple anchor during daily activities; shouldn't distract or intrude. Once aware, user touches the screen once and continues.
 - **Every 5 minutes:** fire **10 triggers** of the haptic effect (effect 16, 1000ms Alert — the effect owns its own 1s duration; the firmware only triggers), spaced by a ~1s gap, **unless** the user touches the screen once → stops immediately.
+- **Sound output:** **one bell ring** per 5-min cue (`Sound::start(CUE_GNRL_5MIN)` → 1 repeat). A Home tap stops it.
 - **Snapping:** fires at **every 5-min mark — :00, :05, :10, :15, :20, :25, :30, :35, :40, :45, :50, :55** → **12 identical ticks per hour** (uniform; no 15-min emphasis).
 - Timing is tied to the watch's clock (requires RTC / time source, C7).
 - *(Updated 2026-08-11 by user spec: trigger-count based — 10 triggers per 5-min mark, effect owns its duration.)*
@@ -32,13 +43,15 @@ Applies to: Watchful V1 hard-coded modes.
 ## DHYN — behavior
 
 - **Purpose:** for active sitting meditation — user stays still; every-minute feedback pulls drifting focus back to the present.
-- **Every 1 minute** (at each minute boundary): fire **3 triggers** of the haptic effect (effect 16, 1000ms Alert, with the sustained burst), spaced by a ~1s gap. Self-ending — no power-button stop needed.
+- **Every 1 minute** (at each minute boundary): fire **3 triggers** of the haptic effect (effect 16, 1000ms Alert, with the sustained burst), spaced by a ~1s gap. Self-ending — no stop action needed.
+- **Sound output:** **one bell play** per minute cue (`Sound::start(CUE_DHYN)` → 1 repeat).
 - *(Updated by user spec: 3 triggers per minute.)*
 
 ## ACTV — behavior
 
 - **Purpose:** use haptics as the object of meditation. In DHYN the user watches the breath and haptics pull focus back when it drifts; in ACTV the user watches the haptics coming and going instead of watching the breath.
 - **Pattern:** continuous trigger loop — fire the haptic effect (effect 16, 1000ms Alert), wait ~1s, fire again — repeating from the moment ACTV is selected (not gated on a minute boundary).
+- **Sound output:** the bell **loops continuously** while ACTV is selected (`Sound::start(CUE_ACTV)` → unbounded repeats).
 - **Automatic time limit: exactly 30 minutes.** ACTV auto-returns to **GNRL** after **exactly 30:00 from the moment ACTV is activated** (strict countdown from activation). The active-mode timer starts when ACTV is selected.
 - **Reboot behavior:** a reboot resets the active mode to GNRL (mode is never persisted — same as all modes).
 - **Mode indicator:** while ACTV is active, the Home mode indicator shows the `@` glyph.
@@ -47,34 +60,50 @@ Applies to: Watchful V1 hard-coded modes.
 
 ## STOP — behavior
 
-- **Purpose:** pause all haptics for a while, for times when uninterrupted attention is needed. No vibration fires while STOP is active.
+- **Purpose:** pause all output for a while, for times when uninterrupted attention is needed. No vibration and no bell fire while STOP is active.
+- **Output:** none. STOP has nothing to output, so the Mode Selector never toggles it between vibration and sound.
 - **Automatic time limit: exactly 60 minutes.** STOP auto-returns to **GNRL** after **exactly 60:00 from the moment STOP is activated** (strict countdown from activation, not aligned to an hour boundary). The active-mode timer starts when STOP is selected.
 - **Reboot behavior:** a reboot **resets the active mode to GNRL immediately** — STOP does NOT survive a reboot (and its 1-hour countdown does not persist). This is the deliberate, simple persistence behavior for V1.
 - **Mode indicator:** while STOP is active, the Home mode indicator shows the `X` glyph.
-- **Interaction with haptics:** while STOP is active, no haptic pattern from any mode fires. Selecting GNRL or DHYN (or STOP auto-returning to GNRL) resumes normal haptics immediately.
+- **Interaction with output:** while STOP is active, no cue fires on any output channel. Selecting GNRL or DHYN (or STOP auto-returning to GNRL) resumes normal cues immediately.
 
-## Haptics while asleep (timer wake loop — VERIFIED)
+## Cues while asleep (timer wake loop — VERIFIED)
 
-- **The watch can be asleep and still fire haptics on schedule.** The interval engine sleeps in light sleep with an **ESP32 timer wake** (e.g., every 30s). On each wake, the CPU checks the RTC: if a cue is due, it fires the pattern; otherwise it re-sleeps. (Verified 2026-08-06: light sleep + 30s timer-wake loop works perfectly. RTC alarm-interrupt wake was tested and did NOT work reliably — wake cause 0.)
-- **Flow:** watch asleep → timer wakes CPU → CPU checks RTC → if cue due, runs the mode's haptic pattern → CPU re-sleeps with the timer again.
-- **GNRL:** CPU stays awake for the **full pattern duration** (up to 1 minute of 2s/1s or 3s/1s) because the CPU must drive the DRV2605 over I2C the whole time — and a **touch can stop the pattern** while the CPU is awake.
-- **DHYN:** CPU wakes only for the **~8s pattern** (3 pulses), then re-sleeps. Naturally more power-efficient (less awake time).
-- **ACTV:** continuous 2s/1s loop — the CPU stays awake driving haptics for the whole 30-min session.
-- **Touch during sleep with no vibration happening:** just wakes the display (does NOT stop a vibration — there is none). Touch only stops a vibration while the CPU is awake and a pattern is running.
+- **The watch can be asleep and still fire cues on schedule.** The interval engine sleeps in light sleep with an **ESP32 timer wake** (every 30s). On each wake, the CPU checks the RTC: if a cue is due, it fires it on the active mode's output channel (vibration or bell) with the display staying off; otherwise it re-sleeps. (Verified 2026-08-06: light sleep + 30s timer-wake loop works perfectly. RTC alarm-interrupt wake was tested and did NOT work reliably — wake cause 0.)
+- **Flow:** watch asleep → timer wakes CPU → CPU checks RTC → if cue due, runs the mode's cue → CPU re-sleeps with the timer again.
+- **GNRL:** CPU stays awake for the **full cue** — 10 triggers × (1 s effect + 1 s gap) ≈ **19 s**, plus the 2 s post-cue linger — because the CPU must drive the DRV2605 over I2C the whole time. A **touch can stop the cue** while the CPU is awake.
+- **DHYN:** CPU wakes only for the **~6 s cue** (3 triggers), plus linger, then re-sleeps. Naturally more power-efficient (less awake time).
+- **ACTV:** continuous trigger loop — the CPU stays awake driving the output for the whole 30-min session.
+- **Touch during sleep with no cue happening:** just wakes the display (it does not stop anything — nothing is running). Touch only stops a cue while the CPU is awake and one is running.
+
+## Output channel (vibration or bell)
+
+- Each mode alerts on **one** channel, chosen per-mode in the Mode Selector: **vibration** (filled square indicator) **or** the audible **bell** (filled circle indicator). Never both at once.
+- **Toggle:** tap the **already-selected** mode row to flip that mode's output. Selecting a **different** mode resets the output back to vibration. **STOP never toggles** (nothing to output).
+- The choice is in-memory only — **not persisted**. Every boot starts in GNRL with vibration.
+- Implementation: `ModeState::output()` picks the channel; `Watchful.ino` dispatches the cue to `Haptics` or `Sound` accordingly.
+
+## Quiet hours / charging
+
+- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): **all modes are suppressed** — the effective mode is forced to STOP and any running cue is stopped. Edge-triggered at the top of the loop, screen-independent. Booting inside quiet hours forces STOP; when quiet hours end the mode resets to GNRL.
+- **Modes work while charging.** Charging does **not** block cues (the old "charging → STOP" rule was removed 2026-08-09; the PMU terminates charge at 100% and auto-recharges, and quiet hours cover overnight).
 
 ## Mode switching / interruption rule
 
-- **Switching modes immediately stops any in-progress haptic pattern.** Changing the active mode cuts off the current pattern at once.
+- **Switching modes immediately stops any in-progress cue** (vibration or bell).
+- **Tapping Home stops any running cue** without changing the mode (the GNRL touch-stop, generalized to both output channels).
 - **Timed auto-return:** after its duration, ACTV (30:00) or STOP (1:00:00) returns to GNRL automatically (no user action needed). GNRL's next scheduled tick then applies from that point.
+- **Countdowns are elapsed-time based** (minute-of-day), so they stay correct across light-sleep/timer-wake gaps and across midnight.
 
 ## Product rationale (recorded intent)
 
 - **GNRL** — user busy in daily life; 5-min cadence anchors awareness without intruding; the touch stop gives the user control once they've acknowledged the cue.
 - **DHYN** — user sitting still in meditation; every-minute feedback is short and automatic, requiring no interaction.
-- **ACTV** — haptics as the object of meditation: the user watches the 2s/1s vibration come and go (instead of the breath); a 30-min cap bounds the session and returns to GNRL.
+- **ACTV** — haptics as the object of meditation: the user watches the vibration come and go (instead of the breath); a 30-min cap bounds the session and returns to GNRL.
 - **STOP** — user needs uninterrupted attention for a bounded period (e.g., a meeting, deep work, rest). A 1-hour cap ensures haptics aren't disabled indefinitely; reset-to-GNRL on reboot keeps persistence minimal.
 
 ## Design-system references
 
 - `#`, `*`, `@`: UI Font "Additional Symbols" set (5×5, 20×20 px).
 - `X`: UI Font letter (5×5, 20×20 px).
+- Sound-output indicator (filled circle): `GLYPH_CIRCLE` in `src/ui/glyphs.h` — a code addition, not part of the locked design system.

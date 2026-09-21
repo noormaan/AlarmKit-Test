@@ -53,30 +53,56 @@ fits the product design.
   to stop haptics, touch to sleep/wake). No power-button logic needed.
 - **Sleep entry:** always use the release-delay pattern.
 - **Haptic stop (GNRL mode):** touch, not power button.
-- Everything else proceeds per the locked specs (C1–C3, C5–C8, D).
+- Everything else proceeds per the locked specs (C1–C3, C7–C8, D — those are
+  the only spec files that exist).
 
 ## Post-validation additions (decided after the hardware round)
 
 These were added to the specs after the validation round; they do NOT change
 any validated hardware behavior, but they extend the plan:
 
-- **STOP mode** (C3): third mode, icon `X`, suppresses all haptics, auto-returns
-  to GNRL after exactly 60:00 from activation, resets to GNRL on reboot.
+- **STOP mode** (C3): icon `X`, suppresses all output, auto-returns to GNRL
+  after exactly 60:00 from activation, resets to GNRL on reboot. *(ACTV was
+  added later — see "Added later" below — so the catalog is now 4 modes.)*
 - **Boot logo** (C1): `WATCHFUL` centered on black, UI Font, 3 seconds, then Home.
 - **Auto-sleep** (C1/C8): replaced the earlier auto-dim idea — after 10s no touch
-  the watch enters light sleep (not a 20% dim state); touch wakes to 100%.
+  the watch enters light sleep (not a 20% dim state); touch wakes to the locked
+  **10% brightness (26/255)**, and the watch always sleeps/wakes on Home.
   Suspended during edit mode (C7).
 - **Timer-wake loop for haptics** (C3/C8, VERIFIED 2026-08-06): while asleep, the
   watch uses light sleep + ESP32 timer wake (every 30s); on each wake it checks the
   RTC and fires haptics if a cue is due, then re-sleeps. Verified working perfectly.
   (The RTC alarm-interrupt wake was tested and did NOT work — wake cause 0/undefined —
   so timer wake is the chosen mechanism.)
-- **Black background = unlit pixels** (C1/C2, global): power-saving principle for
-  all screens, not just the boot logo.
+- **Black background, lit-white-cells rendering** (C1/C2, global): the visual
+  principle for all screens, not just the boot logo. *(Hardware note: the IPS
+  LCD backlight is uniformly on, so black is not per-pixel power-off — the real
+  power win is the backlight rail off during sleep. See `.backup/REBUILD_NOTES.md`.)*
+
+### Added later (2026-08 → 2026-09)
+
+Features added to the firmware after the validation round. None change the
+validated hardware mechanisms above; they extend the product behavior.
+
+- **ACTV mode** (C3, 2026-08-08): 4th mode, icon `@`, continuous cue loop,
+  auto-returns to GNRL after 30:00. Mode order: GNRL, DHYN, ACTV, STOP.
+- **Haptics rework** (2026-08-11/12): effect 16 trigger-count model +
+  boot auto-calibration + overdrive boost + chained overdrive burst — the fix
+  for the "motor spins but doesn't vibrate" degradation. Device-verified
+  over hours of use.
+- **Quiet hours** (2026-08-09): 00:00–08:00 suppresses all modes (forced STOP).
+  The old "charging → STOP" rule was removed; modes work while charging.
+- **Sound alerts** (2026-09-15, `fd4883b`): MAX98357A I2S bell as a per-mode
+  alternative to vibration (filled square vs filled circle indicator). Per-mode
+  output toggle in the Mode Selector. **Not yet device-verified via a formal
+  validation round** — it compiled and was flashed, but this round's checks
+  were display/touch/haptics/RTC/battery/sleep, not audio.
 
 ### Remaining hardware verification
 
-- **Full wake → check RTC → fire haptics → re-sleep loop** with real mode patterns
-  (GNRL/DHYN) — the timer-wake mechanism is verified; wiring it to actual haptics
-  and mode schedules is done in the final implementation.
+- ~~**Full wake → check RTC → fire haptics → re-sleep loop** with real mode patterns~~
+  **Implemented** — the timer-wake loop drives the interval engine and fires cues
+  (haptics or bell) on the active output channel.
 - Actual light-sleep current draw (no measurement yet).
+- **Sound output**: on-device confirmation that the bell plays at the expected
+  volume/pattern and that the speaker rail doesn't clip the decay (added 2026-09).

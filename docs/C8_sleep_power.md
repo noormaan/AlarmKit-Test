@@ -3,6 +3,11 @@
 Version: 1.0 — locked 2026-08-05.
 Applies to: Watchful V1 minimal sleep/wake behavior.
 
+> **Revision 2026-09-21 — synced to the implemented firmware.** Touch wake
+> restores the locked **10% brightness (26/255)**, not 100%. The watch always
+> sleeps and wakes on **Home**. Sleep entry also powers down the DRV2605 rail
+> and the stored calibration is re-applied only after a real sleep.
+
 ## Decision: Light sleep (not deep sleep) for V1
 
 - **Light sleep is the V1 sleep mode.** Rationale:
@@ -12,15 +17,23 @@ Applies to: Watchful V1 minimal sleep/wake behavior.
 
 ## Wake behavior
 
-- **Wake by touch:** tapping/swiping the touch panel wakes the display (touch stays enabled in light sleep). A touch while no vibration is happening just wakes the display.
-- **Wake by timer for haptics (VERIFIED):** the watch sleeps in light sleep with an **ESP32 timer wake** (e.g., every 30s). On each wake, the CPU checks the RTC: if a haptic cue is due, it fires the pattern; otherwise it re-sleeps. This is the reliable, validated mechanism for haptics-on-time while asleep. (The RTC alarm-interrupt wake was tested and did NOT reliably wake the CPU — wake cause 0/undefined — so timer wake is used instead.)
+- **Wake by touch:** tapping/swiping the touch panel wakes the display (touch stays enabled in light sleep) to the locked **10% brightness**. A touch while no vibration is happening just wakes the display. The watch always wakes on **Home** (see below).
+- **Wake by timer for haptics (VERIFIED):** the watch sleeps in light sleep with an **ESP32 timer wake** (every 30s). On each wake, the CPU checks the RTC: if a cue is due, it fires the pattern on the active output channel — haptics **or** the bell — with the display staying off; otherwise it re-sleeps. This is the reliable, validated mechanism for cues-on-time while asleep. (The RTC alarm-interrupt wake was tested and did NOT reliably wake the CPU — wake cause 0/undefined — so timer wake is used instead.)
+- **Always sleeps and wakes on Home:** before sleeping, the app switches to the Home screen if it isn't already there, and pushes the frame to the panel (pre-sleep LVGL flush). So the backlight comes back on a Home frame, never a stale Mode Selector frame.
 
 ## Auto-sleep (GLOBAL, replaces earlier auto-dim idea)
 
-- **After 10 seconds with no touch, the watch enters light sleep** (display off, CPU halted). Any touch wakes it to 100% brightness and restarts the 10-second timer.
-- **Suspended during edit mode** (C7): editing keeps the watch awake until the user taps out to save.
+- **After 10 seconds with no touch, the watch enters light sleep** (display off, CPU halted). Any touch wakes it to the locked **10% brightness** and restarts the 10-second timer.
+- **Suspended during edit mode** (C7) and **while a cue is running** (haptics or bell) — the CPU must stay awake to drive the DRV2605 over I2C / feed the I2S ring.
 - Sleep entry uses the validated **release-delay pattern** (wait for finger release + delay before sleeping, to avoid instant-wake).
-- While asleep, the **timer-wake loop** (above) keeps the interval engine alive: wake periodically, check RTC, fire haptics if due, re-sleep.
+- While asleep, the **timer-wake loop** (above) keeps the interval engine alive: wake periodically, check RTC, fire the cue if due, re-sleep.
+- This is the primary power-saving behavior in V1. A separate 20% auto-dim state is NOT used — the watch goes fully to sleep instead.
+
+## Sleep entry / wake (implementation detail)
+
+- **Entering sleep:** backlight rail off (`powerControl(POWER_DISPLAY_BACKLIGHT, false)`), **then the haptic driver rail off** (`POWER_HAPTIC_DRIVER`) — otherwise the DRV2605 can be left inconsistent across light sleep and silently ignore later I2C waveform/GO writes. Then the release-delay, then light sleep with **timer + touch (EXT1 on TP_INT/GPIO 16) wake sources**.
+- **On wake:** the haptic rail is powered back up and the DRV2605 is re-armed (INTTRIG mode + library 1). Because sleeping power-cycles the chip, the boot calibration is **re-applied only after a real sleep** — never every loop, which would write `MODE=0x00` repeatedly and abort an in-progress drive.
+- Ambient-light sensing, the power button, and RTC-alarm wake are **not** used (see the hardware findings below).
 - This is the primary power-saving behavior in V1. A separate 20% auto-dim state is NOT used — the watch goes fully to sleep instead.
 
 ## DEVICE-VERIFIED findings (hardware validation round, 2026-08-05)
@@ -36,10 +49,10 @@ Applies to: Watchful V1 minimal sleep/wake behavior.
 ## Power notes
 
 - The RTC backup domain must remain enabled (do NOT disable RTC backup battery charge during sleep) — this preserves time across reboots (C7).
-- **Auto-sleep (GLOBAL, defined in C1):** after 10s no touch → light sleep; touch wakes to 100%. Suspended during edit mode (C7).
+- **Auto-sleep (GLOBAL, defined in C1):** after 10s no touch → light sleep; touch wakes to the locked **10% brightness**. Suspended during edit mode (C7) and while a cue runs.
 - Reference power figures (LilyGO docs, not measured): light sleep ~2.38 mA with touch+power+boot wake; deep sleep ~460–530 µA (touch dead). Watchful's actual consumption to be measured on-device.
 
 ## Dev-time verification (remaining)
 
 - Actual light-sleep current draw (measure on-device).
-- The full **wake → check RTC → fire haptics → re-sleep** loop with real mode patterns (GNRL/DHYN).
+- ~~The full **wake → check RTC → fire haptics → re-sleep** loop with real mode patterns.~~ **Implemented** — the timer-wake loop drives the interval engine and fires cues (haptics or bell) on the active mode's output channel.
