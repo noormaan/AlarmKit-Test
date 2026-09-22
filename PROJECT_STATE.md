@@ -25,13 +25,14 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 
 ## 2. Current status at a glance
 
-- **Branch:** `main`. Latest commits (2026-09-21): `a143a94` GNRL bell 1 ring,
-  `61e704f` specs synced to the code, plus this CHANGELOG/PROJECT_STATE handoff.
-  Prior: `fd4883b` (sound alerts).
+- **Branch:** `main`. 2026-09-21 commits: `a143a94` GNRL bell 1 ring, `61e704f`
+  specs synced to the code, the CHANGELOG/PROJECT_STATE handoff, and the
+  **STOP no-timeout** change (this commit). Prior: `fd4883b` (sound alerts).
 - **Working tree:** no uncommitted code — only the untracked artifacts below.
 - **On the device:** the last **flashed** build is `fd4883b` — sound alerts with
-  **3** GNRL bells, all review fixes, wake-to-Home. The 1-ring change
-  (`a143a94`) is committed but **not flashed**; the watch still rings 3 times.
+  **3** GNRL bells, all review fixes, wake-to-Home. Neither the 1-ring change
+  (`a143a94`) nor the STOP no-timeout change is flashed: the watch still rings 3
+  times and still auto-returns STOP after 60:00.
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -40,8 +41,8 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 - **Empty files:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes.
 - **Toolchain is healthy:** clean compile, 44% flash, 44% DRAM.
 
-Next action is almost certainly: **flash `a143a94` and verify the 1-ring GNRL
-bell on-device**, then continue on-device testing.
+Next action is almost certainly: **flash the current build** and verify on-device
+that GNRL rings once and that **STOP now stays stopped** until you switch mode.
 
 ---
 
@@ -98,8 +99,8 @@ src/app/
   app.h                      Screen enum (SCREEN_HOME, SCREEN_MODE_SELECTOR).
   input.{h,cpp}              Tap/swipe via instance.getPoint() polling.
   modes.{h,cpp}              ModeState: active mode + output channel (VIB/SND).
-  interval.{h,cpp}           IntervalEngine: minute-boundary cues + STOP/ACTV
-                             duration countdown.
+  interval.{h,cpp}           IntervalEngine: minute-boundary cues + ACTV's
+                             duration countdown (STOP has none).
   haptics.{h,cpp}            DRV2605 driver: effect 16, calibration, overdrive,
                              chained-overdrive burst; trigger-count patterns.
   sound.{h,cpp}              MAX98357A I2S bell player (non-blocking).
@@ -139,7 +140,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | **GNRL** | `#` | every 5-min mark (`:00 :05 … :55`, 12/hr) | **10 triggers**; each trigger = effect 16 (~1 s) with its 5× overdrive burst, 1 s gap between triggers | — |
 | **DHYN** | `*` | every minute | **3 triggers** (same trigger shape) | — |
 | **ACTV** | `@` | continuous from selection | effect 16 + 1 s gap, looped | GNRL after **30:00** |
-| **STOP** | `X` | — | none | GNRL after **60:00** |
+| **STOP** | `X` | — | none | **none** — stays until you switch mode |
 
 - **Output channel is per-mode and either/or:** vibration **or** sound (not both).
   Tap the already-selected row to toggle (STOP never toggles). Selecting a
@@ -153,7 +154,8 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 ### Quiet hours / charging
 - **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): all modes suppressed
   (effective mode forced to STOP), edge-triggered at loop top, screen-independent.
-  Entering forces STOP + stops output; leaving resets to GNRL. Boot during quiet
+  Entering forces STOP + stops output; leaving **restores the mode you had
+  selected** (so a deliberate STOP stays stopped). Boot during quiet
   hours forces STOP.
 - **Modes work while charging** — charging does **not** block modes. (The old
   "charging → forced STOP" rule was removed; the PMU already terminates at 100%
@@ -191,8 +193,8 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | `HAPTIC_GAP_MS` | 1000 | `haptics.h` |
 | `HAPTIC_BURST_PERIOD_MS` | 200 (5 pulses/trigger) | `haptics.h` |
 | `HAPTIC_END_LINGER_MS` | 2000 | `haptics.h` |
-| `STOP_DURATION_S` | 3600 | `interval.h` |
 | `ACTV_DURATION_S` | 1800 | `interval.h` |
+| (STOP has no duration — it stays until you switch mode) | — | `interval.h` |
 | `SLEEP_IDLE_MS` | 10000 | `sleep.h` |
 | `SLEEP_TIMER_US` | 30 s | `sleep.h` |
 | `RELEASE_DELAY_MS` | 2000 | `sleep.h` |
@@ -210,7 +212,8 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 1. `instance.loop()` (device events) → RTC read (throttled) → compute `quiet`.
 2. Input poll → swipe/tap handling (mode select, edit, tap-to-stop output).
 3. Quiet-hours enforcement (edge-triggered).
-4. Interval engine → fire cue on the active output channel; handle STOP/ACTV expiry.
+4. Interval engine → fire cue on the active output channel; handle ACTV expiry
+   (STOP never expires).
 5. `haptics.update()`, `sound.update()`.
 6. **Render**: if `will_sleep()` and not on Home → switch to Home. Full redraw on
    `screenChanged`, else incremental `update_home`.
@@ -278,8 +281,10 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
    cycle** (vibration → vibration+sound → sound). What exists is a **2-state**
    per-mode toggle (vibration **or** sound). If both-at-once is wanted later, the
    `OutputMode` enum + cue dispatch need extending.
-3. **ACTV interrupted by sleep/quiet hours:** product note — should ACTV auto-resume
-   when the interruption clears? Not decided.
+3. **ACTV interrupted by quiet hours:** resolved for quiet hours — the quiet-hours
+   exit now **restores the selected mode**, so ACTV resumes (countdown restarts) at
+   08:00. Plain light sleep never interrupts it (RAM is preserved). Auto-sleep
+   while ACTV is running is blocked anyway (a cue is active).
 4. **Morning charge behavior:** user planned to verify on-device that charging stops
    at 100% and resumes correctly (the `+` glyph / PMU behavior).
 5. **`REVIEW_PROMPT.md` — updated 2026-09-21 (`61e704f`).** It now matches the

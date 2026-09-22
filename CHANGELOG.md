@@ -12,6 +12,25 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-09-21 — STOP has no timeout (stays until you switch mode)
+
+- `src/app/interval.{h,cpp}`: **removed STOP's 60:00 auto-return.** Selecting
+  STOP no longer starts a countdown, and the `STOP_DURATION_S` constant is gone
+  (ACTV's 30:00 countdown is unchanged). The minute-boundary cue path now
+  explicitly requires `MODE_GNRL`, so STOP can never fire a stray cue.
+- `Watchful.ino`: tracks the user's chosen mode (`userMode`). Quiet hours
+  (00:00–08:00) still force STOP, but when they end the **selected mode is
+  restored** instead of always resetting to GNRL — so a deliberate STOP stays
+  stopped. ACTV expiry still returns to GNRL. A reboot still starts in GNRL
+  (the mode is not persisted).
+- Docs updated: `C3` (STOP "no time limit", quiet-hours restore), `C1`-adjacent
+  notes, `validation_results`, `REVIEW_PROMPT`, `PROJECT_STATE`.
+- User spec (2026-09-21): "when I put it to stop, it stays stopped until I switch
+  the mode again."
+- Compiles clean: 44% flash / 44% DRAM; **not yet flashed**.
+
+---
+
 ## 2026-09-21 — Project handoff docs: CHANGELOG + PROJECT_STATE
 
 - Adds `CHANGELOG.md` (this file) and `PROJECT_STATE.md`. They are the

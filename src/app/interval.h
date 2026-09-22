@@ -11,10 +11,11 @@
  *   DHYN: every minute boundary -> cue = 3 haptic triggers.
  *   ACTV: continuous trigger loop (haptics started on selection); auto-
  *         returns to GNRL after 30:00.
- *   STOP: no cues; auto-returns to GNRL after exactly 60:00 from activation.
+ *   STOP: no cues; has NO timeout — it stays selected until the user switches
+ *         mode (a reboot still starts in GNRL; the mode is not persisted).
  *
- * Timed-mode auto-return (STOP/ACTV) is driven from here: it tracks when the
- * mode was activated and, after its duration, tells the app to switch to GNRL.
+ * Timed-mode auto-return (ACTV) is driven from here: it tracks when the mode
+ * was activated and, after its duration, tells the app to switch to GNRL.
  */
 
 #ifndef WATCHFUL_INTERVAL_H
@@ -25,13 +26,14 @@
 // The haptic cue a mode needs right now.
 enum CueType {
     CUE_NONE = 0,
-    CUE_GNRL_5MIN,    // 2s ON / 1s OFF, for 1 minute
-    CUE_DHYN,         // 2s ON / 1s OFF x3 (8s)
-    CUE_ACTV,         // 2s ON / 1s OFF, continuous
+    CUE_GNRL_5MIN,    // 10 triggers of effect 16 per 5-min mark
+    CUE_DHYN,         // 3 triggers per minute
+    CUE_ACTV,         // continuous trigger loop
 };
 
 // Mode timing constants (C3 + user spec 2026-08-07).
-#define STOP_DURATION_S 3600   // STOP auto-returns after 60:00
+// STOP has NO duration constant — it stays selected until the user switches
+// mode (user spec 2026-09-21).
 #define ACTV_DURATION_S 1800   // ACTV auto-returns to GNRL after 30:00
 
 class IntervalEngine {
@@ -45,9 +47,9 @@ public:
 
     // Call each loop with the current RTC time. Returns a cue if one is due
     // at this minute boundary (caller should fire it once). Also checks the
-    // timed-mode countdown (STOP/ACTV); if it elapsed, returns CUE_NONE and
-    // sets stopExpired.
-    CueType update(const struct tm &t, bool *stopExpired);
+    // ACTV countdown; if it elapsed, returns CUE_NONE and sets
+    // timedModeExpired (the caller returns to GNRL).
+    CueType update(const struct tm &t, bool *timedModeExpired);
 
 private:
     // Total minutes in a day (for the timed-mode elapsed-time calculation).
@@ -58,9 +60,9 @@ private:
 
     int mode_ = 0;            // active mode (WatchMode)
     int lastMinute_ = -1;     // last seen minute (for boundary detection)
-    int stopStartMinutes_ = 0; // minute-of-day when the timed mode started
-    bool stopTimerRunning_ = false;
-    int timedDurationMinutes_ = 0;   // current timed mode's duration (STOP/ACTV)
+    int timedModeStartMinutes_ = 0;  // minute-of-day when the timed mode started
+    bool timedModeRunning_ = false;  // ACTV's 30:00 countdown is running
+    int timedDurationMinutes_ = 0;   // ACTV's duration (minutes)
 };
 
 #endif // WATCHFUL_INTERVAL_H

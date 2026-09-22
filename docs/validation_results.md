@@ -61,9 +61,10 @@ fits the product design.
 These were added to the specs after the validation round; they do NOT change
 any validated hardware behavior, but they extend the plan:
 
-- **STOP mode** (C3): icon `X`, suppresses all output, auto-returns to GNRL
-  after exactly 60:00 from activation, resets to GNRL on reboot. *(ACTV was
-  added later — see "Added later" below — so the catalog is now 4 modes.)*
+- **STOP mode** (C3): icon `X`, suppresses all output, resets to GNRL on reboot.
+  *(Originally auto-returned to GNRL after 60:00; that timeout was removed
+  2026-09-21 — STOP now lasts until the user switches mode. ACTV was added later
+  — see "Added later" below — so the catalog is now 4 modes.)*
 - **Boot logo** (C1): `WATCHFUL` centered on black, UI Font, 3 seconds, then Home.
 - **Auto-sleep** (C1/C8): replaced the earlier auto-dim idea — after 10s no touch
   the watch enters light sleep (not a 20% dim state); touch wakes to the locked

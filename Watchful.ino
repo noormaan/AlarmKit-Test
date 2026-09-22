@@ -32,6 +32,13 @@ static Sound sound;
 static SleepController sleepCtrl;
 static EditController edit;
 
+// The mode the user actually chose, vs. the effective mode (which quiet hours
+// force to STOP). Quiet hours restore this when they end, so a deliberate STOP
+// stays stopped until the user picks another mode. Reset to GNRL on boot (the
+// mode is never persisted).
+static int userMode = MODE_GNRL;
+static int quietPrevMode = MODE_GNRL;
+
 // Quiet hours: no haptics from 00:00 to 08:00 (all modes suppressed).
 // tm_hour < 8 covers 00:00-07:59; the block lifts at 08:00:00.
 #define QUIET_HOURS_END 8
@@ -211,6 +218,7 @@ void loop()
             // and sound (filled circle).
             int m = mode_row_for_tap(tapY);
             if (m >= 0 && m < WATCHFUL_NUM_MODES) {
+                userMode = m;   // remember the user's choice (quiet hours restore it)
                 if (m == modeState.active()) {
                     // STOP has nothing to output, so only alerting modes toggle.
                     if (m != MODE_STOP) {
@@ -285,6 +293,9 @@ void loop()
     static bool quietActive = false;
     if (quiet && !quietActive) {
         quietActive = true;
+        // Remember the user's chosen mode, so it can be restored when quiet
+        // hours end (a deliberate STOP must stay stopped).
+        quietPrevMode = userMode;
         modeState.set(MODE_STOP);
         intervalEngine.set_mode(MODE_STOP);
         haptics.stop();
@@ -293,29 +304,39 @@ void loop()
         Serial.println("Quiet hours: forced STOP");
     } else if (!quiet && quietActive) {
         quietActive = false;
-        // Resume the boot default (GNRL). The user can re-select a mode.
-        modeState.set(MODE_GNRL);
-        intervalEngine.set_mode(MODE_GNRL);
+        // Restore the user's chosen mode rather than always resetting to GNRL.
+        modeState.set(quietPrevMode);
+        intervalEngine.set_mode(quietPrevMode);
         haptics.stop();
         sound.stop();
+        if (quietPrevMode == MODE_ACTV) {
+            // ACTV runs continuously from activation, on the chosen output.
+            if (modeState.output() == OUTPUT_SND) {
+                sound.start(CUE_ACTV);
+            } else {
+                haptics.start(CUE_ACTV);
+            }
+        }
         screenChanged = true;
-        Serial.println("Quiet hours over: GNRL");
+        Serial.printf("Quiet hours over: mode %d\n", quietPrevMode);
     }
 
     // --- Interval engine: check for haptic cues at minute boundaries ---
     // Modes keep firing while edit mode is active.
     // Skipped entirely during quiet hours so no cue can fire.
     if (rtcFresh && !quiet) {
-        bool stopExpired = false;
-        CueType cue = intervalEngine.update(now, &stopExpired);
-        if (stopExpired) {
-            // STOP (60:00) or ACTV (30:00) elapsed -> auto-return to GNRL.
+        bool timedModeExpired = false;
+        CueType cue = intervalEngine.update(now, &timedModeExpired);
+        if (timedModeExpired) {
+            // ACTV (30:00) elapsed -> auto-return to GNRL. (STOP has no timer:
+            // it stays selected until the user switches mode.)
+            userMode = MODE_GNRL;
             modeState.set(MODE_GNRL);
             intervalEngine.set_mode(MODE_GNRL);
             haptics.stop();
             sound.stop();
             screenChanged = true;   // update Home mode indicator
-            Serial.println("Timed mode expired -> GNRL");
+            Serial.println("ACTV expired -> GNRL");
         }
         if (cue != CUE_NONE) {
             // Alert on the mode's chosen output channel.

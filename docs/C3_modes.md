@@ -7,6 +7,11 @@ Applies to: Watchful V1 hard-coded modes.
 > **audible bell output** (per-mode vibration *or* sound), the **trigger-count**
 > cue model, the overdrive burst, and **quiet hours**. Removes the old
 > firmware-timed "2s ON / 1s OFF" wording it previously carried.
+>
+> **Revision 2026-09-21 (b) — STOP has no timeout.** The 60:00 auto-return was
+> removed: STOP stays selected until the user switches mode (only a reboot
+> resets it to GNRL). Quiet hours now restore the mode you had selected instead
+> of always resetting to GNRL.
 
 ## Rendering / strength ground rules
 
@@ -26,7 +31,7 @@ Applies to: Watchful V1 hard-coded modes.
 | **Icon** | `#` (UI Font Additional Symbol) | `*` (UI Font Additional Symbol) | `@` (UI Font Additional Symbol) | `X` (UI Font letter) |
 | **Purpose** | Daily-life anchor — non-intrusive awareness cue while busy | Active meditation — bring focus back when it drifts | Haptics as the object of meditation | Pause all output for uninterrupted attention |
 | **Haptic pattern** | 10 triggers, stoppable | 3 triggers, self-ending | Continuous triggers, self-limited | None (all output suppressed) |
-| **Interval** | 5-min tick (every :00/:05/.../:55) | Every 1 minute | Continuous trigger loop (auto-returns to GNRL after 30 min) | N/A (auto-returns to GNRL after 1 hour) |
+| **Interval** | 5-min tick (every :00/:05/.../:55) | Every 1 minute | Continuous trigger loop (auto-returns to GNRL after 30 min) | N/A — **no timeout**; stays until you switch mode |
 | **Output** | vibration or bell | vibration or bell | vibration or bell | none |
 
 *ACTV added 2026-08-07 (user spec); order on the Watchful screen: GNRL, DHYN, ACTV, STOP.*
@@ -62,10 +67,10 @@ Applies to: Watchful V1 hard-coded modes.
 
 - **Purpose:** pause all output for a while, for times when uninterrupted attention is needed. No vibration and no bell fire while STOP is active.
 - **Output:** none. STOP has nothing to output, so the Mode Selector never toggles it between vibration and sound.
-- **Automatic time limit: exactly 60 minutes.** STOP auto-returns to **GNRL** after **exactly 60:00 from the moment STOP is activated** (strict countdown from activation, not aligned to an hour boundary). The active-mode timer starts when STOP is selected.
-- **Reboot behavior:** a reboot **resets the active mode to GNRL immediately** — STOP does NOT survive a reboot (and its 1-hour countdown does not persist). This is the deliberate, simple persistence behavior for V1.
+- **No time limit.** STOP has **no countdown** — once selected it **stays stopped until the user switches mode** (user spec 2026-09-21; the earlier 60:00 auto-return was removed). Light sleep and screen use do not end it.
+- **Reboot behavior:** a reboot **resets the active mode to GNRL** — STOP does not survive a reboot (the mode is not persisted). This is the only thing that ends a STOP session besides switching the mode.
 - **Mode indicator:** while STOP is active, the Home mode indicator shows the `X` glyph.
-- **Interaction with output:** while STOP is active, no cue fires on any output channel. Selecting GNRL or DHYN (or STOP auto-returning to GNRL) resumes normal cues immediately.
+- **Interaction with output:** while STOP is active, no cue fires on any output channel. Selecting another mode resumes normal cues immediately.
 
 ## Cues while asleep (timer wake loop — VERIFIED)
 
@@ -85,22 +90,22 @@ Applies to: Watchful V1 hard-coded modes.
 
 ## Quiet hours / charging
 
-- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): **all modes are suppressed** — the effective mode is forced to STOP and any running cue is stopped. Edge-triggered at the top of the loop, screen-independent. Booting inside quiet hours forces STOP; when quiet hours end the mode resets to GNRL.
+- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): **all modes are suppressed** — the effective mode is forced to STOP and any running cue is stopped. Edge-triggered at the top of the loop, screen-independent. Booting inside quiet hours forces STOP. **When quiet hours end, the mode you had selected comes back** (a deliberate STOP stays stopped; the boot default is GNRL).
 - **Modes work while charging.** Charging does **not** block cues (the old "charging → STOP" rule was removed 2026-08-09; the PMU terminates charge at 100% and auto-recharges, and quiet hours cover overnight).
 
 ## Mode switching / interruption rule
 
 - **Switching modes immediately stops any in-progress cue** (vibration or bell).
 - **Tapping Home stops any running cue** without changing the mode (the GNRL touch-stop, generalized to both output channels).
-- **Timed auto-return:** after its duration, ACTV (30:00) or STOP (1:00:00) returns to GNRL automatically (no user action needed). GNRL's next scheduled tick then applies from that point.
-- **Countdowns are elapsed-time based** (minute-of-day), so they stay correct across light-sleep/timer-wake gaps and across midnight.
+- **Timed auto-return:** only **ACTV** auto-returns — to GNRL after its 30:00. **STOP has no timeout** and stays until the user switches mode. GNRL's next scheduled tick then applies from that point.
+- **ACTV's countdown is elapsed-time based** (minute-of-day), so it stays correct across light-sleep/timer-wake gaps and across midnight.
 
 ## Product rationale (recorded intent)
 
 - **GNRL** — user busy in daily life; 5-min cadence anchors awareness without intruding; the touch stop gives the user control once they've acknowledged the cue.
 - **DHYN** — user sitting still in meditation; every-minute feedback is short and automatic, requiring no interaction.
 - **ACTV** — haptics as the object of meditation: the user watches the vibration come and go (instead of the breath); a 30-min cap bounds the session and returns to GNRL.
-- **STOP** — user needs uninterrupted attention for a bounded period (e.g., a meeting, deep work, rest). A 1-hour cap ensures haptics aren't disabled indefinitely; reset-to-GNRL on reboot keeps persistence minimal.
+- **STOP** — user needs uninterrupted attention (e.g., a meeting, deep work, rest). It is **indefinite by design**: the user re-enables cues themselves by picking another mode. Reboot still starts in GNRL, so a forgotten STOP can't outlive a power cycle.
 
 ## Design-system references
 
