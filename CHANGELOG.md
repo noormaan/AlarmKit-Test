@@ -12,6 +12,34 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-09-21 — Audio volume bar on the Mode Selector
+
+A volume control for the bell (sound) output.
+
+- **`src/app/modes.*`** — `ModeState` gains a volume: 0–100 in 10% steps
+  (`VOLUME_STEP` / `VOLUME_DEFAULT` = 50). In-memory only, so it resets to 50% on
+  every boot, like the mode and the output channel.
+- **`src/ui/screens.*`** — `draw_mode_selector()` draws a volume bar in the
+  bottom two content rows (48–49, the same rows the Home battery bar occupies)
+  whenever the active mode alerts by sound. Same design as the battery bar:
+  white = set volume, gray = remainder. `volume_step_for_tap()` maps the
+  **left 20 boxes** to −10% and the **right 20 boxes** to +10%; the middle 10
+  boxes are inert.
+- **`src/app/sound.*`** — `Sound::set_volume()` scales the PCM in software as it
+  streams (the MAX98357A has no gain register). Scaling only attenuates (≤100%),
+  so it cannot clip.
+- **`Watchful.ino`** — shows the bar only in audio mode and handles the ±10% taps
+  (a bar tap is consumed and never treated as a mode-row tap).
+- Rationale: give the bell a usable level without touching the amp's fixed gain.
+- Docs synced: `C2` §4, `C3`, `D`, `validation_results`, `REVIEW_PROMPT`,
+  `PROJECT_STATE`.
+- Also recorded there: **Bluetooth earbud audio is not possible on this
+  hardware** — the ESP32-S3 is BLE-only (no Classic Bluetooth/A2DP, no LE Audio),
+  so the sound output stays the onboard speaker.
+- Compiles clean: 44% flash / 44% DRAM; **not yet flashed**.
+
+---
+
 ## 2026-09-21 — STOP has no timeout (stays until you switch mode)
 
 - `src/app/interval.{h,cpp}`: **removed STOP's 60:00 auto-return.** Selecting

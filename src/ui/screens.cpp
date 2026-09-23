@@ -343,7 +343,11 @@ static const int SEL_ICON_X = 0;
 static const int SEL_NAME_X = 7;
 static const int SEL_INDICATOR_X = 45;
 
-void draw_mode_selector(Renderer &r, int active, bool sound)
+// Volume bar: bottom two content rows — the same rows the Home screen uses for
+// its battery bar (px 212-220). Mode rows end at row 35, so there is no overlap.
+static const int VOL_BAR_Y = 48;
+
+void draw_mode_selector(Renderer &r, int active, bool sound, int volume)
 {
     // Title "WATCHFUL" (8 glyphs, 47 boxes), top-left.
     r.draw_text("WATCHFUL", 0, SEL_TITLE_Y);
@@ -378,6 +382,36 @@ void draw_mode_selector(Renderer &r, int active, bool sound)
         }
         r.draw_glyph(ind, SEL_INDICATOR_X, by);
     }
+
+    // Volume bar (only when the active mode alerts by sound): drawn exactly like
+    // the Home battery bar — 2 rows x 50 boxes, lit cells never black. White
+    // marks the set volume, gray the remainder, filling from the left/bottom
+    // end (same visual language as "remaining battery").
+    if (sound) {
+        if (volume < 0) volume = 0;
+        if (volume > 100) volume = 100;
+        for (int row = 0; row < 2; row++) {
+            for (int col = 0; col < 50; col++) {
+                int fromRight = 49 - col;        // 0 = rightmost column
+                int idx = fromRight * 2 + row;   // 0..99 (top-right first)
+                bool above = (idx < 100 - volume);  // gray beyond the set volume
+                r.draw_box(col, VOL_BAR_Y + row, true, above);
+            }
+        }
+    }
+}
+
+int volume_step_for_tap(int tapX, int tapY)
+{
+    // Convert panel coords to content boxes.
+    int bx = (tapX - 20) / 4;
+    int by = (tapY - 20) / 4;
+    if (bx < 0 || bx >= 50) return 0;
+    if (by < VOL_BAR_Y || by > VOL_BAR_Y + 1) return 0;   // not on the bar
+
+    if (bx < VOL_TAP_ZONE_BOXES) return -1;                        // left end
+    if (bx >= 50 - VOL_TAP_ZONE_BOXES) return 1;                   // right end
+    return 0;                                                      // inert middle
 }
 
 int mode_row_for_tap(int tapY)

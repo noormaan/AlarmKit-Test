@@ -13,6 +13,7 @@ void ModeState::init()
 {
     active_ = MODE_GNRL;
     output_ = OUTPUT_VIB;
+    volume_ = VOLUME_DEFAULT;   // nothing is persisted; boot starts at 50%
 }
 
 void ModeState::set(int mode)

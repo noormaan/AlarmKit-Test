@@ -130,6 +130,7 @@ void setup()
 
     // Mode starts at GNRL on every boot (mode is not persisted).
     modeState.init();
+    sound.set_volume(modeState.volume());   // in-memory default (50%)
 
     // Arm the interval engine with the current RTC time.
     struct tm bootTime;
@@ -213,9 +214,23 @@ void loop()
         break;
     case INPUT_TAP:
         if (screen == SCREEN_MODE_SELECTOR) {
-            // Mode Selector: tap a row to select it; tap the ALREADY-SELECTED
-            // row to toggle that mode's output between vibration (filled box)
-            // and sound (filled circle).
+            // Mode Selector: the volume bar (bottom two rows) is present only
+            // while the active mode alerts by sound. Tapping its left end steps
+            // the volume down 10%, the right end steps it up 10%.
+            if (modeState.output() == OUTPUT_SND) {
+                int step = volume_step_for_tap(tapX, tapY);
+                if (step != 0) {
+                    modeState.step_volume(step);
+                    sound.set_volume(modeState.volume());
+                    screenChanged = true;   // redraw the bar
+                    Serial.printf("Volume: %d%%\n", modeState.volume());
+                    break;
+                }
+            }
+
+            // Tap a row to select it; tap the ALREADY-SELECTED row to toggle
+            // that mode's output between vibration (filled box) and sound
+            // (filled circle).
             int m = mode_row_for_tap(tapY);
             if (m >= 0 && m < WATCHFUL_NUM_MODES) {
                 userMode = m;   // remember the user's choice (quiet hours restore it)
@@ -418,7 +433,8 @@ void loop()
         if (screenChanged) {
             renderer.clear();
             draw_mode_selector(renderer, modeState.active(),
-                               modeState.output() == OUTPUT_SND);
+                               modeState.output() == OUTPUT_SND,
+                               modeState.volume());
         }
     }
 

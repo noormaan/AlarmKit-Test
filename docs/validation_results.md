@@ -98,6 +98,10 @@ validated hardware mechanisms above; they extend the product behavior.
   output toggle in the Mode Selector. **Not yet device-verified via a formal
   validation round** — it compiled and was flashed, but this round's checks
   were display/touch/haptics/RTC/battery/sleep, not audio.
+- **Sound volume bar** (2026-09-21): the Mode Selector draws a 0–100% volume bar
+  in the bottom two content rows while the mode alerts by sound — same design as
+  the Home battery bar, 10% steps, left/right 20-box tap zones. The PCM is scaled
+  in software (`Sound::set_volume()`); default 50%, not persisted.
 
 ### Remaining hardware verification
 

@@ -32,6 +32,11 @@ public:
     // One-time setup: rail off, I2S TX retuned to the bell's format.
     void begin();
 
+    // Playback volume, 0..100 (%). The MAX98357A has no gain register, so the
+    // PCM is scaled in software as it is copied to the I2S ring. Applied to
+    // streamed audio immediately.
+    void set_volume(int pct);
+
     // Start the cue's sound pattern (stops any running playback first).
     void start(CueType cue);
 
@@ -50,6 +55,7 @@ private:
     uint32_t pos_ = 0;          // next mono sample index
     bool draining_ = false;     // last sample queued; wait out the DMA tail
     uint32_t drainEndMs_ = 0;
+    int volume_ = 100;          // 0..100; set from ModeState at boot
 };
 
 #endif // WATCHFUL_SOUND_H

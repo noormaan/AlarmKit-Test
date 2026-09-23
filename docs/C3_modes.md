@@ -87,6 +87,11 @@ Applies to: Watchful V1 hard-coded modes.
 - **Toggle:** tap the **already-selected** mode row to flip that mode's output. Selecting a **different** mode resets the output back to vibration. **STOP never toggles** (nothing to output).
 - The choice is in-memory only — **not persisted**. Every boot starts in GNRL with vibration.
 - Implementation: `ModeState::output()` picks the channel; `Watchful.ino` dispatches the cue to `Haptics` or `Sound` accordingly.
+- **Volume (sound output only):** 0–100% in **10% steps** (eleven increments),
+  adjusted by the **volume bar on the Mode Selector** while the mode alerts by
+  sound (C2 §4). Default **50%**, **not persisted**. The MAX98357A has no gain
+  register, so the PCM is scaled in software as it is streamed
+  (`Sound::set_volume()`); scaling only attenuates, so it cannot clip.
 
 ## Quiet hours / charging
 

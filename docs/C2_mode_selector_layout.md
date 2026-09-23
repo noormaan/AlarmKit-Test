@@ -7,6 +7,9 @@ Applies to: Watchful Mode Selector screen of Watchful V1.
 > **4 modes (GNRL, DHYN, ACTV, STOP)**, and the selection indicator has a third
 > state: a **filled circle** marks an active mode that alerts by **sound** rather
 > than vibration (added with the MAX98357A bell, `fd4883b`).
+>
+> **Revision 2026-09-21 (b) — volume bar.** A sound-output volume bar is drawn
+> at the bottom two content rows while the active mode alerts by sound (see §4).
 
 ## Canvas
 
@@ -52,11 +55,34 @@ Each mode occupies one row. Row pitch: 20 px row + 8 px gap = 28 px.
     code addition made for the sound output, not part of the locked design
     system.
 
+### 4. Volume bar (audio mode only)
+
+- Drawn **only while the active mode alerts by sound** (filled-circle
+  indicator). In vibration mode it is absent.
+- **Position:** the bottom two content rows — content boxes **48–49** (screen
+  px 212–220). These are the same rows the Home screen uses for its battery bar.
+- **Design:** identical to the C1 battery bar — 2 rows × 50 Boxes, every Box lit
+  (never black): a white Lit Cell marks the set volume, gray marks the remainder.
+  The fill runs from the left/bottom end, the same "remaining amount" visual
+  language as the battery bar.
+- **Value:** the sound-output volume, 0–100% in **10% increments** — eleven
+  positions (0, 10, …, 100). Boot default is **50%**; the value is **not
+  persisted**.
+- **Interaction:** tap the **left 20 Boxes** → step down 10%; tap the **right
+  20 Boxes** → step up 10%; the middle 10 Boxes are inert.
+- Switching the mode back to vibration hides the bar again.
+- Implementation: `draw_mode_selector()` + `volume_step_for_tap()`
+  (`src/ui/screens.*`), `ModeState::volume()` (`src/app/modes.*`),
+  `Sound::set_volume()` (`src/app/sound.*`).
+
 ### Vertical capacity
 
-- Rows at y = 40, 68, 96, 124, 152; the 6th row lands at y = 180–200.
-- Screen fits exactly **6 mode rows**.
-- Catalog has **4 modes (GNRL, DHYN, ACTV, STOP)** — capacity is more than sufficient.
+- Mode rows start at content box 10 with a 7-box pitch: 10, 17, 24, 31, 38
+  (screen y = 40, 68, 96, 124, 152).
+- The volume bar owns the bottom two content rows (48–49), so **5 mode rows**
+  fit before it; a 6th row (content box 45) would overlap the bar.
+- Catalog has **4 modes (GNRL, DHYN, ACTV, STOP)** — one row of headroom, then
+  the volume bar.
 
 ## Design-system references
 

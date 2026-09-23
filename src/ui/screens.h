@@ -78,11 +78,20 @@ extern const ModeInfo MODES[WATCHFUL_NUM_MODES];
 // Draw the Mode Selector screen. active is the currently-selected mode index
 // (0..WATCHFUL_NUM_MODES-1); its indicator shows FILLED (vibration) or CIRCLE
 // (sound) when sound is true, others EMPTY.
+// When sound is true, a volume bar (volume = 0..100) is drawn at the bottom in
+// the same two rows the Home screen uses for its battery bar.
 // Caller wraps in renderer.begin_frame()/end_frame() + flush().
-void draw_mode_selector(Renderer &r, int active, bool sound);
+void draw_mode_selector(Renderer &r, int active, bool sound, int volume);
 
 // Returns the mode index whose row contains the given tap Y (panel px),
 // or -1 if the tap is outside any mode row.
 int mode_row_for_tap(int tapY);
+
+// Volume-bar hit test (panel px). Returns -1 (quieter) when the tap is in the
+// left tap zone, +1 (louder) in the right zone, and 0 when the tap is not on
+// the bar's tap zones. The bar occupies the bottom two content rows; each zone
+// is VOL_TAP_ZONE_BOXES wide and the middle is inert.
+#define VOL_TAP_ZONE_BOXES 20
+int volume_step_for_tap(int tapX, int tapY);
 
 #endif // WATCHFUL_SCREENS_H

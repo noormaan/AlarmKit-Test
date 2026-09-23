@@ -58,6 +58,13 @@ void Sound::start(CueType cue)
     Serial.printf("Sound start: cue=%d repeats=%d\n", (int)cue, repeats);
 }
 
+void Sound::set_volume(int pct)
+{
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    volume_ = pct;
+}
+
 void Sound::stop()
 {
     if (!active_) return;
@@ -88,11 +95,13 @@ void Sound::update()
     }
 
     // Mono PCM -> interleaved stereo (both slots), so the amp sees the full
-    // amplitude regardless of its channel-select configuration.
+    // amplitude regardless of its channel-select configuration, scaled by the
+    // current volume (the amp has no gain register). volume_ <= 100, so this
+    // only attenuates — no clipping.
     for (uint32_t i = 0; i < frames; i++) {
-        int16_t v = BELL_PCM[pos_ + i];
-        stereoBuf[i * 2]     = v;
-        stereoBuf[i * 2 + 1] = v;
+        int32_t v = ((int32_t)BELL_PCM[pos_ + i] * volume_) / 100;
+        stereoBuf[i * 2]     = (int16_t)v;
+        stereoBuf[i * 2 + 1] = (int16_t)v;
     }
 
     instance.player.write((const uint8_t *)stereoBuf, frames * 4);

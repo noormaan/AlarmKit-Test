@@ -26,13 +26,15 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 ## 2. Current status at a glance
 
 - **Branch:** `main`. 2026-09-21 commits: `a143a94` GNRL bell 1 ring, `61e704f`
-  specs synced to the code, the CHANGELOG/PROJECT_STATE handoff, and the
-  **STOP no-timeout** change (this commit). Prior: `fd4883b` (sound alerts).
+  specs synced to the code, the CHANGELOG/PROJECT_STATE handoff, `e160d65` STOP
+  no-timeout, and the **audio volume bar** (this commit). Prior: `fd4883b`
+  (sound alerts).
 - **Working tree:** no uncommitted code — only the untracked artifacts below.
 - **On the device:** the last **flashed** build is `fd4883b` — sound alerts with
-  **3** GNRL bells, all review fixes, wake-to-Home. Neither the 1-ring change
-  (`a143a94`) nor the STOP no-timeout change is flashed: the watch still rings 3
-  times and still auto-returns STOP after 60:00.
+  **3** GNRL bells, all review fixes, wake-to-Home. The 1-ring change
+  (`a143a94`), the STOP no-timeout change (`e160d65`), and the volume bar are all
+  committed but **not flashed**: the watch still rings 3 times, still
+  auto-returns STOP after 60:00, and has no volume bar.
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -42,7 +44,8 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 - **Toolchain is healthy:** clean compile, 44% flash, 44% DRAM.
 
 Next action is almost certainly: **flash the current build** and verify on-device
-that GNRL rings once and that **STOP now stays stopped** until you switch mode.
+that GNRL rings once, that **STOP stays stopped** until you switch mode, and that
+the **volume bar** appears/steps the bell volume in audio mode.
 
 ---
 
@@ -92,7 +95,7 @@ src/ui/
   glyphs.{h,cpp}             UI Font (5×5) + Clock Font (10×10 digit, 2×10 colon),
                              ASCII `#`/`.` encoded bitmaps.
   screens.{h,cpp}            Home (draw_home / update_home incremental), Mode
-                             Selector, mode catalog MODES[4].
+                             Selector (+ audio volume bar), mode catalog MODES[4].
   edit.{h,cpp}               Edit-mode controller (triple-tap entry, tap-to-select,
                              tap-again-to-increment, live RTC writes).
 src/app/
@@ -131,6 +134,11 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
   (icons `#` `*` `@` `X`), right-side indicator: **filled square = haptics**,
   **filled circle = sound**, empty = not selected. Swipe right (Home) opens it;
   swipe left closes it.
+  - **Volume bar (audio mode only):** while the active mode alerts by sound, the
+    bottom two content rows (48–49 — same rows as the Home battery bar) show a
+    0–100% volume bar in the battery-bar style (white = set volume, gray =
+    remainder). Tap the **left 20 boxes** → −10%, the **right 20 boxes** → +10%,
+    middle 10 inert. Eleven 10% increments; default 50%; **not persisted**.
 - **Boot:** `WATCHFUL` logo (UI Font, centered) for 3 s, then Home. Always boots
   in **GNRL**; the mode is **never persisted** (no NVS).
 
@@ -145,6 +153,10 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 - **Output channel is per-mode and either/or:** vibration **or** sound (not both).
   Tap the already-selected row to toggle (STOP never toggles). Selecting a
   different mode resets the output to vibration.
+- **Sound volume:** 0–100% in 10% steps, set by the Mode Selector's volume bar
+  (shown only in audio mode). Default 50%, **not persisted**. The MAX98357A has
+  no gain register, so `Sound` scales the PCM in software while streaming
+  (attenuate-only, so it cannot clip).
 - **Sound patterns:** GNRL **1 bell** per 5-min cue (`a143a94`; note the build
   currently flashed to the watch still rings 3), DHYN 1 bell/min, ACTV continuous,
   STOP none.
@@ -204,6 +216,8 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | brightness | 26 (10%) | `Watchful.ino` `setup()` |
 | `SAMPLE_RATE` / `CHUNK_FRAMES` | 48000 / 1024 | `sound.cpp` |
 | GNRL sound repeats | 1 | `sound.cpp` |
+| `VOLUME_STEP` / `VOLUME_DEFAULT` | 10 / 50 | `modes.h` |
+| `VOL_TAP_ZONE_BOXES` | 20 | `screens.h` |
 
 ---
 
@@ -300,6 +314,15 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
    commit, `.gitignore`, or leave. `.backup/REBUILD_NOTES.md` holds the black-screen
    root cause and haptics write-up and is worth keeping.
 9. **No automated tests / CI** — verification is compile + on-device.
+10. **Volume is not persisted** — it resets to 50% every boot (deliberate, matching
+    the mode/output). If it should stick, it needs NVS (nothing in the project uses
+    NVS yet).
+11. **Bluetooth earbud audio is NOT possible on this hardware.** ESP32-S3 is
+    **BLE-only** — it has no Classic Bluetooth, so no **A2DP** (and no LE Audio:
+    that needs BT 5.2/ISO). Sound output is the onboard MAX98357A speaker only.
+    Recorded so it isn't re-investigated; earbud audio would need a different
+    board (e.g. original ESP32, which does have Classic BT). A BLE *scan* screen
+    is possible if a non-audio use ever appears.
 
 ---
 

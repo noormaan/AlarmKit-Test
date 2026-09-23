@@ -20,7 +20,7 @@ Applies to: Watchful V1 renderer data format and engineering conventions.
 
 - Background: black.
 - Lit Cell: white (full brightness).
-- Gray (50% white) Lit Cell: the single documented non-binary exception in V1 — battery rows (C1), Mode Selector divider (C2), and the edit-mode selection highlight (C7: the selected glyph's *unlit* cells go gray, its lit cells stay white).
+- Gray (50% white) Lit Cell: the single documented non-binary exception in V1 — battery rows (C1), Mode Selector divider (C2), the audio **volume bar** (C2 §4, same white/gray language as the battery rows), and the edit-mode selection highlight (C7: the selected glyph's *unlit* cells go gray, its lit cells stay white).
 - Rendering: binary ON/OFF, no anti-aliasing, no intermediate brightness (except the documented gray).
 - Typography: uppercase only.
 
