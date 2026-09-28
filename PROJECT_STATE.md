@@ -30,11 +30,10 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
   no-timeout, and the **audio volume bar** (this commit). Prior: `fd4883b`
   (sound alerts).
 - **Working tree:** no uncommitted code — only the untracked artifacts below.
-- **On the device:** the last **flashed** build is `fd4883b` — sound alerts with
-  **3** GNRL bells, all review fixes, wake-to-Home. The 1-ring change
-  (`a143a94`), the STOP no-timeout change (`e160d65`), and the volume bar are all
-  committed but **not flashed**: the watch still rings 3 times, still
-  auto-returns STOP after 60:00, and has no volume bar.
+- **On the device:** flashed **2026-09-28** with the current HEAD build
+  (`6e9b888`, 44% flash / 44% DRAM, hash-verified) — 1-ring GNRL, STOP with no
+  timeout, and the volume bar. (An earlier attempt that day flashed a stale
+  artifact and showed none of it — see the `--export-binaries` gotcha in §3.)
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -43,9 +42,10 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 - **Empty files:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes.
 - **Toolchain is healthy:** clean compile, 44% flash, 44% DRAM.
 
-Next action is almost certainly: **flash the current build** and verify on-device
-that GNRL rings once, that **STOP stays stopped** until you switch mode, and that
-the **volume bar** appears/steps the bell volume in audio mode.
+Next action is almost certainly: **verify the flashed build on-device** — GNRL
+rings once, **STOP stays stopped** until you switch mode, and the **volume bar**
+appears at the bottom of the Mode Selector (and steps the bell volume) once a
+mode is set to sound.
 
 ---
 
@@ -57,7 +57,7 @@ Environment (known-good, verified):
 - Libraries: `/Users/smitjadav/Documents/Arduino/libraries/` (a vendored copy is
   under `Libraries/` in-repo).
 
-Compile:
+Compile **with `--export-binaries`** — this is not optional:
 ```
 arduino-cli compile --fqbn esp32:esp32:twatchs3 --export-binaries
 ```
@@ -69,6 +69,20 @@ arduino-cli upload -p /dev/cu.usbmodem1101 \
   --fqbn esp32:esp32:twatchs3 \
   --input-dir build/esp32.esp32.twatchs3 .
 ```
+
+> **GOTCHA — the flash command reads a file on disk, it does NOT rebuild.**
+> `arduino-cli compile` without `--export-binaries` builds into its own cache
+> (`~/Library/Caches/arduino/sketches/...`) and leaves
+> `build/esp32.esp32.twatchs3/` untouched. Uploading then flashes a **stale**
+> binary — the code change silently never reaches the watch (this happened on
+> 2026-09-28: the volume-bar build was flashed as a week-old artifact).
+> Always compile with `--export-binaries` immediately before uploading, and
+> sanity-check the artifact is fresh:
+> ```
+> ls -la build/esp32.esp32.twatchs3/Watchful.ino.bin   # mtime must be "now"
+> ```
+> (Handy check: the exported `.bin` is exactly **246 bytes larger** than the
+> `Sketch uses N bytes` figure the compile prints.)
 
 **Download-mode quirk:** upload sometimes fails with *"No serial data received"*
 (the chip didn't enter download mode). Fix: unplug USB → hold the internal
@@ -269,6 +283,10 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
   interaction.
 
 **Tooling**
+- **`--export-binaries` is mandatory before uploading.** Without it the build
+  lands in arduino-cli's cache and `build/esp32.esp32.twatchs3/` keeps whatever
+  was there, so the upload flashes a **stale** binary with no error. Always
+  check the `.bin` mtime is fresh first (see §3).
 - Upload often needs the **BOOT-hold** download-mode procedure.
 - `arduino-cli monitor` doesn't hold the port; use the python termios reader.
 
