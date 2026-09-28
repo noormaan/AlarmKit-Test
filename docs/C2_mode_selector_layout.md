@@ -70,6 +70,14 @@ Each mode occupies one row. Row pitch: 20 px row + 8 px gap = 28 px.
   persisted**.
 - **Interaction:** tap the **left 20 Boxes** → step down 10%; tap the **right
   20 Boxes** → step up 10%; the middle 10 Boxes are inert.
+- **Touch target is taller than the drawn bar.** The bar is drawn in rows 48–49
+  (screen y 212–219), but the touch target extends **2 Boxes above and below**,
+  i.e. content rows **46–51** (screen **y 204–227**, 24 px tall) — the 8 px drawn
+  bar alone is far too thin for a fingertip. The extra rows above sit in empty
+  space (mode rows end at row 35) and the extra rows below fall in the screen's
+  bottom margin.
+  - Horizontal zones (unchanged): decrease **x 20–99**, inert middle
+    **x 100–139**, increase **x 140–219**.
 - Switching the mode back to vibration hides the bar again.
 - Implementation: `draw_mode_selector()` + `volume_step_for_tap()`
   (`src/ui/screens.*`), `ModeState::volume()` (`src/app/modes.*`),

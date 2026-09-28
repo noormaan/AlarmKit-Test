@@ -12,6 +12,21 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-09-28 — Widen the volume bar's touch target
+
+- `VOL_TAP_PAD_BOXES = 2` (`src/ui/screens.{h,cpp}`): the **drawn** volume bar is
+  only 2 boxes tall (y 212–219, 8 px) — far too thin for a fingertip. The **touch
+  target** now extends 2 boxes above and below it: content rows **46–51**
+  (y 204–227, 24 px), applied to both the left (−10%) and right (+10%) zones.
+- Drawing is unchanged; the horizontal zones (20 boxes each, inert middle 10)
+  are unchanged.
+- Docs synced: `C2` §4, `PROJECT_STATE` (§5 + constants).
+- Flashed and hash-verified 2026-09-28 (compiles clean, 44% flash / 44% DRAM).
+- Note: a first flash attempt shipped a **stale binary** because the build was
+  compiled without `--export-binaries` — recorded in `PROJECT_STATE` §3.
+
+---
+
 ## 2026-09-21 — Audio volume bar on the Mode Selector
 
 A volume control for the bell (sound) output.

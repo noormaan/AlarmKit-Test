@@ -151,8 +151,11 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
   - **Volume bar (audio mode only):** while the active mode alerts by sound, the
     bottom two content rows (48–49 — same rows as the Home battery bar) show a
     0–100% volume bar in the battery-bar style (white = set volume, gray =
-    remainder). Tap the **left 20 boxes** → −10%, the **right 20 boxes** → +10%,
-    middle 10 inert. Eleven 10% increments; default 50%; **not persisted**.
+    remainder). Eleven 10% increments; default 50%; **not persisted**.
+  - **Volume touch zones:** tap the **left 20 boxes** → −10%, the **right 20
+    boxes** → +10%; middle 10 inert. The touch target is **taller than the drawn
+    bar**: content rows **46–51** (y 204–227, 24 px) — 2 boxes of padding above
+    and below, because the 8 px drawn bar is too thin to hit.
 - **Boot:** `WATCHFUL` logo (UI Font, centered) for 3 s, then Home. Always boots
   in **GNRL**; the mode is **never persisted** (no NVS).
 
@@ -232,6 +235,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | GNRL sound repeats | 1 | `sound.cpp` |
 | `VOLUME_STEP` / `VOLUME_DEFAULT` | 10 / 50 | `modes.h` |
 | `VOL_TAP_ZONE_BOXES` | 20 | `screens.h` |
+| `VOL_TAP_PAD_BOXES` | 2 (touch pad above/below the drawn bar) | `screens.h` |
 
 ---
 

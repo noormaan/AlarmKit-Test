@@ -407,7 +407,11 @@ int volume_step_for_tap(int tapX, int tapY)
     int bx = (tapX - 20) / 4;
     int by = (tapY - 20) / 4;
     if (bx < 0 || bx >= 50) return 0;
-    if (by < VOL_BAR_Y || by > VOL_BAR_Y + 1) return 0;   // not on the bar
+
+    // Touch target: the drawn 2-box bar plus VOL_TAP_PAD_BOXES above and below.
+    const int y0 = VOL_BAR_Y - VOL_TAP_PAD_BOXES;            // 46
+    const int y1 = VOL_BAR_Y + 1 + VOL_TAP_PAD_BOXES;        // 51
+    if (by < y0 || by > y1) return 0;
 
     if (bx < VOL_TAP_ZONE_BOXES) return -1;                        // left end
     if (bx >= 50 - VOL_TAP_ZONE_BOXES) return 1;                   // right end

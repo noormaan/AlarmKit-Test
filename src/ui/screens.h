@@ -89,9 +89,16 @@ int mode_row_for_tap(int tapY);
 
 // Volume-bar hit test (panel px). Returns -1 (quieter) when the tap is in the
 // left tap zone, +1 (louder) in the right zone, and 0 when the tap is not on
-// the bar's tap zones. The bar occupies the bottom two content rows; each zone
-// is VOL_TAP_ZONE_BOXES wide and the middle is inert.
+// the bar's tap zones. Each zone is VOL_TAP_ZONE_BOXES wide and the middle is
+// inert.
+//
+// The DRAWN bar is 2 boxes tall (the bottom two content rows), but the touch
+// target is taller — it extends VOL_TAP_PAD_BOXES above and below the drawn
+// bar — so the thin bar is actually easy to hit with a finger. The padding
+// above sits in empty space (mode rows end well above it) and the padding
+// below falls in the screen's bottom margin.
 #define VOL_TAP_ZONE_BOXES 20
+#define VOL_TAP_PAD_BOXES  2
 int volume_step_for_tap(int tapX, int tapY);
 
 #endif // WATCHFUL_SCREENS_H
