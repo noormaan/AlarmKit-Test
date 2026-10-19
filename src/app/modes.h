@@ -42,13 +42,13 @@ enum OutputMode {
 //   ACTV: N-second gap between the 1 s pulses of the continuous loop.
 #define PERIOD_STEP_MIN     1
 #define PERIOD_STEP_MAX     10
-#define PERIOD_STEP_DEFAULT 1
+#define DHY_STEP_DEFAULT    1    // DHYN cues every minute
+#define ACTV_STEP_DEFAULT   10   // ACTV: 1 s pulse every 10 s
 
 class ModeState {
 public:
-    // Reset for boot: STOP (silent), vibration, default volume/steps. GNRL was
-    // removed, so there is no "gentle" default mode any more — booting silent
-    // is the safe choice until the user picks a mode.
+    // Reset for boot: DHYN, vibration, default volume/steps. GNRL was removed
+    // 2026-10, so boot starts in the first mode instead.
     void init();
 
     // Get the current active mode.
@@ -98,11 +98,11 @@ private:
         return v;
     }
 
-    int active_ = MODE_STOP;
+    int active_ = MODE_DHYN;
     OutputMode output_ = OUTPUT_VIB;
     int volume_ = VOLUME_DEFAULT;
-    int actv_step_ = PERIOD_STEP_DEFAULT;
-    int dhy_step_ = PERIOD_STEP_DEFAULT;
+    int actv_step_ = ACTV_STEP_DEFAULT;
+    int dhy_step_ = DHY_STEP_DEFAULT;
 };
 
 #endif // WATCHFUL_MODES_H

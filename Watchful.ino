@@ -146,8 +146,7 @@ void setup()
     }
     Serial.println("Boot logo done");
 
-    // Mode starts at STOP (silent) on every boot — the mode is not persisted,
-    // and GNRL no longer exists to be the gentle default.
+    // Mode starts at DHYN on every boot — the mode is not persisted.
     modeState.init();
     sound.set_volume(modeState.volume());   // in-memory default (50%)
 
@@ -376,17 +375,16 @@ void loop()
         CueType cue = intervalEngine.update(now, modeState.dhy_step(),
                                             &timedModeExpired);
         if (timedModeExpired && modeState.active() != MODE_SLEP) {
-            // ACTV (60:00) elapsed -> return to STOP. (STOP has no timer: it
-            // stays selected until the user switches mode.)
+            // ACTV (60:00) elapsed -> return to DHYN.
             // When SLEP is running the inherited hour is ending anyway — SLEP's
             // own timeline takes over from here (its silent phase starts at the
             // same 60-minute mark), so leave the mode alone.
-            modeState.set(MODE_STOP);
-            intervalEngine.set_mode(MODE_STOP);
+            modeState.set(MODE_DHYN);
+            intervalEngine.set_mode(MODE_DHYN);
             haptics.stop();
             sound.stop();
             screenChanged = true;   // update Home mode indicator
-            Serial.println("ACTV expired -> STOP");
+            Serial.println("ACTV expired -> DHYN");
         }
         if (cue != CUE_NONE) {
             // Alert on the mode's chosen output channel.
