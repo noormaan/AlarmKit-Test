@@ -3,7 +3,7 @@
  *
  * Boot flow: "WATCHFUL" boot logo (UI Font, centered, 3s) -> Home screen
  * with live clock/date/day from the RTC and live battery % + charging from
- * the PMU. Swipe right opens the Mode Selector (GNRL/DHYN/ACTV/STOP).
+ * the PMU. Swipe right opens the Mode Selector (DHYN/ACTV/SLEP/STOP).
  *
  * Uses the Watchful Box renderer (B1) on the LVGL 9.4 canvas.
  */
@@ -31,6 +31,35 @@ static Haptics haptics;
 static Sound sound;
 static SleepController sleepCtrl;
 static EditController edit;
+
+// SLEP: the mode that was running when SLEP was selected. Phase 1 (first hour)
+// keeps that mode running; phase 2 (next 8 h) is silent; then it is restored.
+// Elapsed-time based, so it survives light sleep.
+#define SLEP_ACTIVE_MIN 60    // 1 h of the inherited mode
+#define SLEP_SILENT_MIN 480   // then 8 h of silence
+static int slepPrevMode = MODE_STOP;
+static int slepStartMinutes = -1;   // minute-of-day, armed on the first update
+static int slepPhase = 0;           // 0 = not in SLEP, 1 = inherit, 2 = silent
+
+// The Mode Selector's bottom bar for the current state: the volume bar in sound
+// mode, the period bar (DHYN/ACTV step) in vibration mode, nothing for STOP or
+// SLEP's silent phase. cueMode is the mode actually driving cues.
+static void selector_bar(int cueMode, SelectorBar &bar, int &value)
+{
+    if (modeState.output() == OUTPUT_SND) {
+        bar = SEL_BAR_VOLUME;
+        value = modeState.volume();
+    } else if (cueMode == MODE_ACTV) {
+        bar = SEL_BAR_PERIOD;
+        value = modeState.actv_step();
+    } else if (cueMode == MODE_DHYN) {
+        bar = SEL_BAR_PERIOD;
+        value = modeState.dhy_step();
+    } else {
+        bar = SEL_BAR_NONE;
+        value = 0;
+    }
+}
 
 // Battery read throttle: battery % changes slowly; reading the PMU every
 // ~5s is plenty and avoids I2C churn each loop.
@@ -117,7 +146,8 @@ void setup()
     }
     Serial.println("Boot logo done");
 
-    // Mode starts at GNRL on every boot (mode is not persisted).
+    // Mode starts at STOP (silent) on every boot — the mode is not persisted,
+    // and GNRL no longer exists to be the gentle default.
     modeState.init();
     sound.set_volume(modeState.volume());   // in-memory default (50%)
 
@@ -195,16 +225,28 @@ void loop()
         break;
     case INPUT_TAP:
         if (screen == SCREEN_MODE_SELECTOR) {
-            // Mode Selector: the volume bar (bottom two rows) is present only
-            // while the active mode alerts by sound. Tapping its left end steps
-            // the volume down 10%, the right end steps it up 10%.
-            if (modeState.output() == OUTPUT_SND) {
-                int step = volume_step_for_tap(tapX, tapY);
+            // Bottom bar: volume in sound mode, period step (DHYN/ACTV) in
+            // vibration mode. Left zone steps down, right zone steps up.
+            SelectorBar bar;
+            int barValue;
+            selector_bar(intervalEngine.mode(), bar, barValue);
+            if (bar != SEL_BAR_NONE) {
+                int step = bar_step_for_tap(tapX, tapY);
                 if (step != 0) {
-                    modeState.step_volume(step);
-                    sound.set_volume(modeState.volume());
+                    if (bar == SEL_BAR_VOLUME) {
+                        modeState.step_volume(step);
+                        sound.set_volume(modeState.volume());
+                        Serial.printf("Volume: %d%%\n", modeState.volume());
+                    } else if (intervalEngine.mode() == MODE_ACTV) {
+                        modeState.step_actv(step);
+                        // Takes effect after the trigger now running.
+                        haptics.set_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
+                        Serial.printf("ACTV step: %d s\n", modeState.actv_step());
+                    } else {
+                        modeState.step_dhy(step);
+                        Serial.printf("DHYN step: %d min\n", modeState.dhy_step());
+                    }
                     screenChanged = true;   // redraw the bar
-                    Serial.printf("Volume: %d%%\n", modeState.volume());
                     break;
                 }
             }
@@ -214,28 +256,47 @@ void loop()
             // (filled circle).
             int m = mode_row_for_tap(tapY);
             if (m >= 0 && m < WATCHFUL_NUM_MODES) {
+                bool changed = false;
                 if (m == modeState.active()) {
-                    // STOP has nothing to output, so only alerting modes toggle.
-                    if (m != MODE_STOP) {
+                    // STOP and SLEP have nothing of their own to output, so
+                    // only the alerting modes toggle. Re-tapping SLEP while it
+                    // runs is deliberately a no-op — it must not disturb the
+                    // inherited cue.
+                    if (m == MODE_DHYN || m == MODE_ACTV) {
                         modeState.toggle_output();
+                        changed = true;
                     }
+                } else if (m == MODE_SLEP) {
+                    // SLEP inherits the current state (output + period step) and
+                    // keeps the previous mode running through its first hour.
+                    slepPrevMode = modeState.active();
+                    modeState.set(MODE_SLEP, false);        // keep the output
+                    intervalEngine.set_mode(slepPrevMode);  // fresh timer
+                    slepStartMinutes = -1;                  // armed on first update
+                    slepPhase = 1;
+                    changed = true;
                 } else {
                     modeState.set(m);             // selecting resets to vibration
-                    intervalEngine.set_mode(m);   // STOP/ACTV start their countdown
+                    intervalEngine.set_mode(m);   // ACTV starts its countdown
+                    slepPhase = 0;                // leaving SLEP by hand
+                    changed = true;
                 }
-                // The mode switch / output change cuts any running pattern (C3).
-                haptics.stop();
-                sound.stop();
-                if (modeState.active() == MODE_ACTV) {
-                    // ACTV runs CONTINUOUSLY from the moment it's selected
-                    // (not gated on a minute boundary), on the chosen output.
-                    if (modeState.output() == OUTPUT_SND) {
-                        sound.start(CUE_ACTV);
-                    } else {
-                        haptics.start(CUE_ACTV);
+                if (changed) {
+                    // The mode switch / output change cuts any running pattern.
+                    haptics.stop();
+                    sound.stop();
+                    if (modeState.active() == MODE_ACTV) {
+                        // ACTV runs CONTINUOUSLY from the moment it's selected,
+                        // on the chosen output, with the period step's gap.
+                        if (modeState.output() == OUTPUT_SND) {
+                            sound.start(CUE_ACTV);
+                        } else {
+                            haptics.set_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
+                            haptics.start(CUE_ACTV);
+                        }
                     }
+                    screenChanged = true;      // redraw indicators
                 }
-                screenChanged = true;          // redraw indicators
             }
         } else {
             // Home: edit-mode interactions or haptics stop.
@@ -256,9 +317,9 @@ void loop()
                 }
             } else {
                 // Not editing: a tap stops a running alert pattern (C3) —
-                // EXCEPT in ACTV, which runs to its 30:00 window and is only
+                // EXCEPT in ACTV, which runs to its 60:00 window and is only
                 // ended by a mode change (or ACTV expiry).
-                if (modeState.active() != MODE_ACTV) {
+                if (intervalEngine.mode() != MODE_ACTV) {
                     haptics.stop();
                     sound.stop();
                 }
@@ -277,20 +338,55 @@ void loop()
     // Refresh `editing` after tap handling (may have just entered/exited).
     editing = edit.editing();
 
+    // --- SLEP timeline (elapsed-time, so it survives light sleep) ---
+    // Phase 1: the inherited mode keeps running. Phase 2: silent. Then restore.
+    if (modeState.active() == MODE_SLEP) {
+        int nowMin = now.tm_hour * 60 + now.tm_min;
+        if (slepStartMinutes < 0) {
+            slepStartMinutes = nowMin;   // armed
+        } else {
+            int elapsed = nowMin - slepStartMinutes;
+            if (elapsed < 0) elapsed += 24 * 60;   // crossed midnight
+            if (elapsed >= SLEP_ACTIVE_MIN + SLEP_SILENT_MIN) {
+                // Sleep is over: restore the mode that was running.
+                slepPhase = 0;
+                slepStartMinutes = -1;
+                modeState.set(slepPrevMode, false);   // keep the inherited output
+                intervalEngine.set_mode(slepPrevMode);
+                haptics.stop();
+                sound.stop();
+                screenChanged = true;
+                Serial.printf("SLEP over -> mode %d\n", slepPrevMode);
+            } else if (elapsed >= SLEP_ACTIVE_MIN && slepPhase != 2) {
+                // Silent 8 h: stop the cues (the engine goes to STOP).
+                slepPhase = 2;
+                intervalEngine.set_mode(MODE_STOP);
+                haptics.stop();
+                sound.stop();
+                screenChanged = true;
+                Serial.println("SLEP: silent phase");
+            }
+        }
+    }
+
     // --- Interval engine: check for haptic cues at minute boundaries ---
     // Modes keep firing while edit mode is active.
     if (rtcFresh) {
         bool timedModeExpired = false;
-        CueType cue = intervalEngine.update(now, &timedModeExpired);
-        if (timedModeExpired) {
-            // ACTV (30:00) elapsed -> auto-return to GNRL. (STOP has no timer:
-            // it stays selected until the user switches mode.)
-            modeState.set(MODE_GNRL);
-            intervalEngine.set_mode(MODE_GNRL);
+        CueType cue = intervalEngine.update(now, modeState.dhy_step(),
+                                            &timedModeExpired);
+        if (timedModeExpired && modeState.active() != MODE_SLEP) {
+            // ACTV (60:00) elapsed -> return to STOP. (STOP has no timer: it
+            // stays selected until the user switches mode.)
+            // When SLEP is running the inherited hour is ending anyway — SLEP's
+            // own timeline takes over from here (its silent phase starts at the
+            // same 60-minute mark), so leave the mode alone.
+            modeState.set(MODE_STOP);
+            intervalEngine.set_mode(MODE_STOP);
             haptics.stop();
             sound.stop();
             screenChanged = true;   // update Home mode indicator
-            Serial.println("ACTV expired -> GNRL");
+            Serial.println("ACTV expired -> STOP");
         }
         if (cue != CUE_NONE) {
             // Alert on the mode's chosen output channel.
@@ -331,7 +427,12 @@ void loop()
         // is no frozen edit snapshot, so time never stalls.
         HomeData home;
         fill_home_time(home, now);
-        home.mode_glyph = MODES[modeState.active()].icon;
+        // The indicator shows the mode actually running: during SLEP's first
+        // hour that is the inherited previous mode; in its silent phase it is
+        // SLEP ('%') itself.
+        int iconMode = (modeState.active() == MODE_SLEP && slepPhase == 1)
+                       ? slepPrevMode : modeState.active();
+        home.mode_glyph = MODES[iconMode].icon;
 
         // Throttle PMU battery reads to avoid I2C churn every loop.
         if (millis() - lastBatteryRead >= BATTERY_READ_MS) {
@@ -371,9 +472,11 @@ void loop()
         // Mode Selector (C2): always full redraw when it needs drawing.
         if (screenChanged) {
             renderer.clear();
+            SelectorBar bar;
+            int barValue;
+            selector_bar(intervalEngine.mode(), bar, barValue);
             draw_mode_selector(renderer, modeState.active(),
-                               modeState.output() == OUTPUT_SND,
-                               modeState.volume());
+                               modeState.output() == OUTPUT_SND, bar, barValue);
         }
     }
 
@@ -388,7 +491,7 @@ void loop()
     // a grace period after each touch, and when the mode ends). This is the
     // only power saving available for ACTV — it can't sleep, or the vibration
     // would stop.
-    sleepCtrl.update_screen_off(modeState.active() == MODE_ACTV);
+    sleepCtrl.update_screen_off(intervalEngine.mode() == MODE_ACTV);
 
     // Auto-sleep: 10s idle -> light sleep (timer + touch wake). Not while a
     // haptic pattern runs or during edit mode (C7).

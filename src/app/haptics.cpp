@@ -66,9 +66,8 @@ static uint8_t drv_read_reg(uint8_t reg)
     return 0xFF;
 }
 
-// Trigger counts per cue (user spec).
-static const int GNRL_TRIGGERS = 10;   // 10 triggers per 5-min mark
-static const int DHYN_TRIGGERS = 3;    // 3 triggers per minute
+// Trigger counts per cue (user spec). GNRL was removed 2026-10.
+static const int DHYN_TRIGGERS = 3;    // 3 triggers per cue
 // ACTV: continuous (maxTriggers_ = 0 = unbounded).
 
 void Haptics::fire(bool on)
@@ -201,9 +200,6 @@ void Haptics::start(CueType cue)
     burstCount_ = 0;
     burstNextMs_ = 0;
     switch (cue_) {
-    case CUE_GNRL_5MIN:
-        maxTriggers_ = GNRL_TRIGGERS;
-        break;
     case CUE_DHYN:
         maxTriggers_ = DHYN_TRIGGERS;
         break;
@@ -214,9 +210,14 @@ void Haptics::start(CueType cue)
         maxTriggers_ = 1;
         break;
     }
+    // A new cue picks up the latest gap setting (ACTV period step).
+    if (pendingGapMs_) {
+        gapMs_ = pendingGapMs_;
+        pendingGapMs_ = 0;
+    }
     // First trigger fires immediately (nextTriggerMs_ set in the past so the
     // first update() call's gap check passes right away).
-    nextTriggerMs_ = millis() - HAPTIC_GAP_MS;
+    nextTriggerMs_ = millis() - gapMs_;
 }
 
 void Haptics::stop()
@@ -266,6 +267,12 @@ void Haptics::update()
                 return;
             }
             nextTriggerMs_ = now;
+            // The gap that follows this trigger picks up any pending change
+            // (ACTV period step), so it never cuts the trigger short.
+            if (pendingGapMs_) {
+                gapMs_ = pendingGapMs_;
+                pendingGapMs_ = 0;
+            }
         } else if ((int32_t)(now - burstNextMs_) >= 0) {
             fire(true);                      // boosted re-fire
             burstCount_++;
@@ -274,8 +281,9 @@ void Haptics::update()
         return;
     }
 
-    // Not bursting: start the next trigger once the gap (GAP_MS) has elapsed.
-    if ((int32_t)(now - nextTriggerMs_) >= (int32_t)HAPTIC_GAP_MS) {
+    // Not bursting: start the next trigger once the gap has elapsed. The gap is
+    // gapMs_ (default HAPTIC_GAP_MS; ACTV raises it with its period step).
+    if ((int32_t)(now - nextTriggerMs_) >= (int32_t)gapMs_) {
         fire(true);                       // first fire of this trigger
         burstCount_ = 1;
         burstNextMs_ = now + HAPTIC_BURST_PERIOD_MS;

@@ -9,7 +9,7 @@
 void IntervalEngine::begin(const struct tm &t)
 {
     // Arm the engine. lastMinute_ = previous minute so a cue at the exact
-    // boot minute (e.g. boot at :05 with GNRL active) fires immediately.
+    // boot minute (e.g. boot at :05 with DHYN active) fires immediately.
     lastMinute_ = (t.tm_min + 59) % 60;
     timedModeRunning_ = false;
     timedDurationMinutes_ = 0;
@@ -19,25 +19,25 @@ void IntervalEngine::set_mode(int mode)
 {
     mode_ = mode;
     if (mode == MODE_ACTV) {
-        // ACTV's 30:00 countdown starts at the moment ACTV is activated.
+        // ACTV's 60:00 countdown starts the moment ACTV is activated.
         timedModeStartMinutes_ = -1;   // set on first update() with current time
         timedModeRunning_ = true;
         timedDurationMinutes_ = ACTV_DURATION_S / 60;
     } else {
         // STOP (and the untimed modes) have no countdown: STOP stays selected
-        // until the user switches mode — only a reboot resets it (to GNRL).
+        // until the user switches mode — only a reboot resets it (to STOP).
         timedModeRunning_ = false;
         timedDurationMinutes_ = 0;
     }
 }
 
-CueType IntervalEngine::update(const struct tm &t, bool *timedModeExpired)
+CueType IntervalEngine::update(const struct tm &t, int dhyStepMin, bool *timedModeExpired)
 {
     if (timedModeExpired) *timedModeExpired = false;
 
     // ACTV's countdown: count by ELAPSED time (minute-of-day), so gaps across
     // light sleep / timer wakes don't under-count. On expiry, tell the app to
-    // return to GNRL. (STOP has no countdown — it stays selected.)
+    // switch to STOP. (STOP has no countdown — it stays selected.)
     if (timedModeRunning_) {
         int nowMinutes = day_minutes(t);
         if (timedModeStartMinutes_ < 0) {
@@ -59,15 +59,14 @@ CueType IntervalEngine::update(const struct tm &t, bool *timedModeExpired)
         lastMinute_ = t.tm_min;
 
         if (mode_ == MODE_DHYN) {
-            // Every minute boundary.
-            return CUE_DHYN;
+            // DHYN fires on minute marks that are multiples of its period step
+            // (step 1 -> every minute, the original behaviour).
+            int step = dhyStepMin < PERIOD_STEP_MIN ? PERIOD_STEP_MIN : dhyStepMin;
+            if ((t.tm_min % step) == 0) {
+                return CUE_DHYN;
+            }
         }
-
-        // GNRL: 10 triggers at every 5-min mark (:00,:05,...,:55) — 12 per
-        // hour, uniform. (15-min emphasis removed.) STOP never cues.
-        if (mode_ == MODE_GNRL && (t.tm_min % 5) == 0) {
-            return CUE_GNRL_5MIN;
-        }
+        // STOP, SLEP (silent phase) and ACTV never cue from here.
     }
 
     return CUE_NONE;

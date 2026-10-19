@@ -6,10 +6,9 @@
  * its own duration (effect 16 = 1000ms Alert, self-terminating). The firmware
  * only fires the trigger and waits a fixed gap, counting triggers per cue.
  *
- * Patterns:
- *   GNRL 5-min : 10 triggers per 5-min mark
- *   DHYN       : 3 triggers per minute
- *   ACTV       : continuous trigger loop (unbounded; 30-min timed mode)
+ * Patterns (GNRL removed 2026-10):
+ *   DHYN : 3 triggers per cue; the cue repeats every DHYN period (1..10 min)
+ *   ACTV : continuous trigger loop (unbounded; 60-min timed mode)
  *
  * The driver can be stopped immediately (touch, mode switch).
  *
@@ -102,6 +101,11 @@ public:
     // Poll each loop; advances the pattern timing (non-blocking).
     void update();
 
+    // Set the gap between triggers (ms). PENDING: it is applied at the start of
+    // the next cue, or at the end of the current trigger's ON window — so an
+    // ACTV period-step change never cuts the trigger already running.
+    void set_gap_ms(uint32_t ms) { if (ms) pendingGapMs_ = ms; }
+
     // Configure and calibrate the DRV2605 for this motor: set the drive
     // parameters (rated/clamp voltage, loop mode), run the chip's
     // auto-calibration to measure the motor, and apply the working config.
@@ -133,6 +137,8 @@ private:
     bool active_ = false;
     CueType cue_ = CUE_NONE;
     uint32_t nextTriggerMs_ = 0;   // when to fire the next trigger
+    uint32_t gapMs_ = HAPTIC_GAP_MS;        // current gap between triggers
+    uint32_t pendingGapMs_ = 0;             // 0 = no change pending
     int triggerCount_ = 0;         // triggers fired so far
     int maxTriggers_ = 0;          // 0 = unbounded (ACTV)
     uint32_t endLingerMs_ = 0;     // keep awake until this time (post-last-trigger)

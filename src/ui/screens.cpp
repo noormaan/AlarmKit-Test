@@ -322,9 +322,9 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
 // Mode catalog (C3)
 // ---------------------------------------------------------------------------
 const ModeInfo MODES[WATCHFUL_NUM_MODES] = {
-    { "GNRL", '#' },
     { "DHYN", '*' },
     { "ACTV", '@' },
+    { "SLEP", '%' },
     { "STOP", 'X' },
 };
 
@@ -347,7 +347,8 @@ static const int SEL_INDICATOR_X = 45;
 // its battery bar (px 212-220). Mode rows end at row 35, so there is no overlap.
 static const int VOL_BAR_Y = 48;
 
-void draw_mode_selector(Renderer &r, int active, bool sound, int volume)
+void draw_mode_selector(Renderer &r, int active, bool sound,
+                        SelectorBar bar, int barValue)
 {
     // Title "WATCHFUL" (8 glyphs, 47 boxes), top-left.
     r.draw_text("WATCHFUL", 0, SEL_TITLE_Y);
@@ -383,38 +384,40 @@ void draw_mode_selector(Renderer &r, int active, bool sound, int volume)
         r.draw_glyph(ind, SEL_INDICATOR_X, by);
     }
 
-    // Volume bar (only when the active mode alerts by sound): drawn exactly like
-    // the Home battery bar — 2 rows x 50 boxes, lit cells never black. White
-    // marks the set volume, gray the remainder, filling from the left/bottom
-    // end (same visual language as "remaining battery").
-    if (sound) {
-        if (volume < 0) volume = 0;
-        if (volume > 100) volume = 100;
+    // Bottom bar (volume, or the DHYN/ACTV period step): drawn exactly like the
+    // Home battery bar — 2 rows x 50 boxes, lit cells never black. White marks
+    // the level, gray the remainder, filling from the left/bottom end (the same
+    // "remaining amount" visual language as the battery bar).
+    if (bar != SEL_BAR_NONE) {
+        // Volume is 0..100; the period step is 1..10 (step N fills N x 10%).
+        int pct = (bar == SEL_BAR_VOLUME) ? barValue : barValue * 10;
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
         for (int row = 0; row < 2; row++) {
             for (int col = 0; col < 50; col++) {
                 int fromRight = 49 - col;        // 0 = rightmost column
                 int idx = fromRight * 2 + row;   // 0..99 (top-right first)
-                bool above = (idx < 100 - volume);  // gray beyond the set volume
+                bool above = (idx < 100 - pct);  // gray beyond the level
                 r.draw_box(col, VOL_BAR_Y + row, true, above);
             }
         }
     }
 }
 
-int volume_step_for_tap(int tapX, int tapY)
+int bar_step_for_tap(int tapX, int tapY)
 {
     // Convert panel coords to content boxes.
     int bx = (tapX - 20) / 4;
     int by = (tapY - 20) / 4;
     if (bx < 0 || bx >= 50) return 0;
 
-    // Touch target: the drawn 2-box bar plus VOL_TAP_PAD_BOXES above and below.
-    const int y0 = VOL_BAR_Y - VOL_TAP_PAD_BOXES;            // 46
-    const int y1 = VOL_BAR_Y + 1 + VOL_TAP_PAD_BOXES;        // 51
+    // Touch target: the drawn 2-box bar plus BAR_TAP_PAD_BOXES above and below.
+    const int y0 = VOL_BAR_Y - BAR_TAP_PAD_BOXES;            // 46
+    const int y1 = VOL_BAR_Y + 1 + BAR_TAP_PAD_BOXES;        // 51
     if (by < y0 || by > y1) return 0;
 
-    if (bx < VOL_TAP_ZONE_BOXES) return -1;                        // left end
-    if (bx >= 50 - VOL_TAP_ZONE_BOXES) return 1;                   // right end
+    if (bx < BAR_TAP_ZONE_BOXES) return -1;                        // left end
+    if (bx >= 50 - BAR_TAP_ZONE_BOXES) return 1;                   // right end
     return 0;                                                      // inert middle
 }
 

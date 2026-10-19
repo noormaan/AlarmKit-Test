@@ -10,11 +10,10 @@
  * touch/input state. (An early test build tied streaming to a touch poll and
  * felt like "hold the screen to keep playing"; that must never return.)
  *
- * Patterns (user spec, mirroring the haptics cues):
- *   GNRL: 1 ring of the bell per 5-min cue
- *   DHYN: 1 play per minute cue
+ * Patterns (user spec, mirroring the haptics cues; GNRL removed 2026-10):
+ *   DHYN: 1 play per DHYN cue (every DHYN period, 1..10 min)
  *   ACTV: continuous loop while ACTV is selected
- *   STOP: none
+ *   SLEP/STOP: none
  *
  * The speaker rail (POWER_SPEAK) is powered only while playing; after the
  * last sample is queued the DMA ring is allowed to drain before the rail is

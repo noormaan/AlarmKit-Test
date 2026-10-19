@@ -68,37 +68,45 @@ typedef struct {
     char icon;           // UI-Font glyph char for the mode icon/indicator
 } ModeInfo;
 
-// The 4 locked modes: GNRL(#), DHYN(*), ACTV(@), STOP(X).
+// The 4 modes, in selector order: DHYN(*), ACTV(@), SLEP(%), STOP(X).
+// (GNRL(#) was removed 2026-10.)
 extern const ModeInfo MODES[WATCHFUL_NUM_MODES];
 
 // ---------------------------------------------------------------------------
 // Mode Selector screen (C2)
 // ---------------------------------------------------------------------------
 
+// Which bottom bar the Mode Selector shows — the two rows the Home battery bar
+// uses. Chosen from the cueing mode + its output channel.
+enum SelectorBar {
+    SEL_BAR_NONE = 0,   // STOP, or SLEP in its silent phase: no bar
+    SEL_BAR_VOLUME,     // sound output: volume, 0..100 in 10% steps
+    SEL_BAR_PERIOD,     // DHYN/ACTV vibration: period step, 1..10
+};
+
 // Draw the Mode Selector screen. active is the currently-selected mode index
 // (0..WATCHFUL_NUM_MODES-1); its indicator shows FILLED (vibration) or CIRCLE
 // (sound) when sound is true, others EMPTY.
-// When sound is true, a volume bar (volume = 0..100) is drawn at the bottom in
-// the same two rows the Home screen uses for its battery bar.
-// Caller wraps in renderer.begin_frame()/end_frame() + flush().
-void draw_mode_selector(Renderer &r, int active, bool sound, int volume);
+// `bar` picks the bottom bar and `barValue` is its level (volume 0..100, or
+// the period step 1..10). Caller wraps in begin_frame()/end_frame() + flush().
+void draw_mode_selector(Renderer &r, int active, bool sound,
+                        SelectorBar bar, int barValue);
 
 // Returns the mode index whose row contains the given tap Y (panel px),
 // or -1 if the tap is outside any mode row.
 int mode_row_for_tap(int tapY);
 
-// Volume-bar hit test (panel px). Returns -1 (quieter) when the tap is in the
-// left tap zone, +1 (louder) in the right zone, and 0 when the tap is not on
-// the bar's tap zones. Each zone is VOL_TAP_ZONE_BOXES wide and the middle is
+// Bottom-bar hit test (panel px), for both the volume and period bars.
+// Returns -1 for the left tap zone, +1 for the right zone and 0 when the tap
+// is not on a tap zone. Each zone is BAR_TAP_ZONE_BOXES wide and the middle is
 // inert.
 //
 // The DRAWN bar is 2 boxes tall (the bottom two content rows), but the touch
-// target is taller — it extends VOL_TAP_PAD_BOXES above and below the drawn
-// bar — so the thin bar is actually easy to hit with a finger. The padding
-// above sits in empty space (mode rows end well above it) and the padding
-// below falls in the screen's bottom margin.
-#define VOL_TAP_ZONE_BOXES 20
-#define VOL_TAP_PAD_BOXES  2
-int volume_step_for_tap(int tapX, int tapY);
+// target is taller — it extends BAR_TAP_PAD_BOXES above and below the drawn
+// bar — so the thin bar is easy to hit. The padding above sits in empty space
+// (mode rows end well above it) and the padding below in the bottom margin.
+#define BAR_TAP_ZONE_BOXES 20
+#define BAR_TAP_PAD_BOXES  2
+int bar_step_for_tap(int tapX, int tapY);
 
 #endif // WATCHFUL_SCREENS_H

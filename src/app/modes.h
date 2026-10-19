@@ -1,9 +1,11 @@
 /**
  * Watchful Mode State — active mode.
  *
- * C3 + user decision (2026-08-07): 4 hard-coded modes (GNRL, DHYN, ACTV,
- * STOP). Every boot starts in GNRL; the active mode is NOT persisted. This
- * extends C3's "reboot resets to GNRL" (for STOP) to all modes.
+ * 4 hard-coded modes (DHYN, ACTV, SLEP, STOP) — GNRL was removed 2026-10.
+ * Every boot starts in STOP; the active mode is NOT persisted (no NVS).
+ *
+ * SLEP inherits the previous mode's state (output channel + period step), so
+ * switching to it must NOT reset the output.
  */
 
 #ifndef WATCHFUL_MODES_H
@@ -13,9 +15,9 @@
 
 // Mode indices (must match MODES[] order in screens.cpp).
 enum WatchMode {
-    MODE_GNRL = 0,
-    MODE_DHYN,
+    MODE_DHYN = 0,
     MODE_ACTV,
+    MODE_SLEP,   // continue the previous mode 1 h, silence 8 h, then resume it
     MODE_STOP,
     MODE_COUNT,
 };
@@ -35,17 +37,27 @@ enum OutputMode {
 #define VOLUME_STEP    10
 #define VOLUME_DEFAULT 50
 
+// Period steps, 1..10, for the modes with a period control (in-memory only):
+//   DHYN: cue every N MINUTES.
+//   ACTV: N-second gap between the 1 s pulses of the continuous loop.
+#define PERIOD_STEP_MIN     1
+#define PERIOD_STEP_MAX     10
+#define PERIOD_STEP_DEFAULT 1
+
 class ModeState {
 public:
-    // Reset to GNRL (every boot starts fresh, mode is not persisted).
+    // Reset for boot: STOP (silent), vibration, default volume/steps. GNRL was
+    // removed, so there is no "gentle" default mode any more — booting silent
+    // is the safe choice until the user picks a mode.
     void init();
 
     // Get the current active mode.
     int active() const { return active_; }
 
-    // Set the active mode (in-memory only; not persisted). Selecting a
-    // DIFFERENT mode resets the output back to vibration.
-    void set(int mode);
+    // Set the active mode (in-memory only; not persisted).
+    // resetOutput=false keeps the current output channel — used when entering
+    // SLEP, which inherits the previous mode's state.
+    void set(int mode, bool resetOutput = true);
 
     // Active output channel (vibration or sound).
     OutputMode output() const { return output_; }
@@ -62,6 +74,13 @@ public:
     // Move the volume by `steps` increments (+1 = louder, -1 = quieter).
     void step_volume(int steps) { volume_ = snap_volume(volume_ + steps * VOLUME_STEP); }
 
+    // Period steps (1..10). ACTV = seconds between pulses; DHYN = minutes
+    // between cues.
+    int actv_step() const { return actv_step_; }
+    void step_actv(int steps) { actv_step_ = snap_step(actv_step_ + steps); }
+    int dhy_step() const { return dhy_step_; }
+    void step_dhy(int steps) { dhy_step_ = snap_step(dhy_step_ + steps); }
+
 private:
     // Clamp to 0..100 and snap to a 10% increment (the 11 bar positions).
     static int snap_volume(int v)
@@ -71,9 +90,19 @@ private:
         return (v / VOLUME_STEP) * VOLUME_STEP;
     }
 
-    int active_ = MODE_GNRL;
+    // Clamp to PERIOD_STEP_MIN..PERIOD_STEP_MAX (the 10 bar positions).
+    static int snap_step(int v)
+    {
+        if (v < PERIOD_STEP_MIN) return PERIOD_STEP_MIN;
+        if (v > PERIOD_STEP_MAX) return PERIOD_STEP_MAX;
+        return v;
+    }
+
+    int active_ = MODE_STOP;
     OutputMode output_ = OUTPUT_VIB;
     int volume_ = VOLUME_DEFAULT;
+    int actv_step_ = PERIOD_STEP_DEFAULT;
+    int dhy_step_ = PERIOD_STEP_DEFAULT;
 };
 
 #endif // WATCHFUL_MODES_H
