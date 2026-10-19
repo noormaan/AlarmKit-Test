@@ -20,7 +20,7 @@ typedef struct {
     int weekday;       // 0..6 (Mon=0 .. Sun=6) -> 3-letter abbrev
     int battery_pct;   // 0..100
     bool charging;     // charging indicator shown
-    char mode_glyph;   // mode indicator char (e.g. 'X', '#', '*')
+    char mode_glyph;   // mode indicator char ('*' DHYN, '@' ACTV, '%' SLEP, 'X' STOP)
 } HomeData;
 
 // Day-of-week abbreviations (weekday 0=Mon ... 6=Sun), UI Font.

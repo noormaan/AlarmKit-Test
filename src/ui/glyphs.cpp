@@ -66,7 +66,7 @@ const Glyph *ui_glyph(char c)
     case ']': return &GLYPH_RBRACK;
     case '<': return &GLYPH_LT;
     case '>': return &GLYPH_GT;
-    case '*': return &GLYPH_STAR;
+    case '*': return &GLYPH_DHYN;   // DHYN mode icon (from DHYN.svg)
     case '#': return &GLYPH_HASH;
     case '%': return &GLYPH_PERCENT;
     case '&': return &GLYPH_AMP;
