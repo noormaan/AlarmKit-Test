@@ -73,6 +73,7 @@ void Sound::stop()
     if (!active_) return;
     active_ = false;
     draining_ = false;
+    inGap_ = false;
     repeatsLeft_ = 0;
     pos_ = 0;
     instance.powerControl(POWER_SPEAK, false);
@@ -83,6 +84,24 @@ void Sound::update()
     if (!active_) return;
 
     uint32_t now = millis();
+
+    // Inter-ring gap for a looping cue (ACTV period step): the bell has
+    // finished, so keep the I2S ring fed with silence until the step elapses,
+    // then start the next ring. The gap is counted AFTER the bell, so the step
+    // is the silence between rings (the bell is ~6.2 s, not 1 s).
+    if (inGap_) {
+        if ((int32_t)(now - gapEndMs_) >= 0) {
+            inGap_ = false;
+            volume_ = pendingVolume_;
+            pos_ = 0;
+        } else {
+            for (int i = 0; i < CHUNK_FRAMES * 2; i++) {
+                stereoBuf[i] = 0;
+            }
+            instance.player.write((const uint8_t *)stereoBuf, CHUNK_FRAMES * 4);
+            return;
+        }
+    }
 
     // Tail drain: the rail is cut once the queued audio has had time to play.
     if (draining_) {
@@ -119,9 +138,15 @@ void Sound::update()
             drainEndMs_ = now + AMP_DRAIN_MS;
         } else {
             // Next repetition (or continuous loop): pick up any pending volume
-            // change at the round boundary, never mid-strike.
+            // change at the round boundary, never mid-strike. A looping cue
+            // with a step waits out the gap first (counted after the bell).
             volume_ = pendingVolume_;
-            pos_ = 0;
+            if (loopGapMs_ > 0) {
+                inGap_ = true;
+                gapEndMs_ = now + loopGapMs_;
+            } else {
+                pos_ = 0;
+            }
         }
     }
 }

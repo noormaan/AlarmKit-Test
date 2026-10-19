@@ -40,6 +40,12 @@ public:
     // audible as a step in the decay.
     void set_volume(int pct);
 
+    // Gap between repetitions of a LOOPING cue (ACTV period step), in ms.
+    // It is counted AFTER the bell finishes, so the step is the silence between
+    // rings (the bell itself is ~6.2 s, not 1 s). 0 = loop back-to-back.
+    // Applies from the next repetition, never mid-ring.
+    void set_loop_gap_ms(uint32_t ms) { loopGapMs_ = ms; }
+
     // Start the cue's sound pattern (stops any running playback first).
     void start(CueType cue);
 
@@ -60,6 +66,9 @@ private:
     uint32_t drainEndMs_ = 0;
     int volume_ = 100;          // volume the current play started with
     int pendingVolume_ = 100;   // applied at the next play / repetition
+    uint32_t loopGapMs_ = 0;    // silence between loop repetitions (ACTV step)
+    bool inGap_ = false;        // waiting out the inter-ring gap
+    uint32_t gapEndMs_ = 0;     // when the gap ends
 };
 
 #endif // WATCHFUL_SOUND_H

@@ -73,6 +73,8 @@ static void ensure_actv_cue(int cueMode)
         return;
     }
     if (modeState.output() == OUTPUT_SND) {
+        // The step is the silence between rings, counted after the bell.
+        sound.set_loop_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
         sound.start(CUE_ACTV);
     } else {
         haptics.set_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
@@ -257,8 +259,10 @@ void loop()
                         Serial.printf("Volume: %d%%\n", modeState.volume());
                     } else if (intervalEngine.mode() == MODE_ACTV) {
                         modeState.step_actv(step);
-                        // Takes effect after the trigger now running.
+                        // Takes effect after the trigger/ring now running, on
+                        // whichever output is active.
                         haptics.set_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
+                        sound.set_loop_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
                         Serial.printf("ACTV step: %d s\n", modeState.actv_step());
                     } else {
                         modeState.step_dhy(step);
