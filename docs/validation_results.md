@@ -91,7 +91,8 @@ validated hardware mechanisms above; they extend the product behavior.
   boot auto-calibration + overdrive boost + chained overdrive burst — the fix
   for the "motor spins but doesn't vibrate" degradation. Device-verified
   over hours of use.
-- **Quiet hours** (2026-08-09): 00:00–08:00 suppresses all modes (forced STOP).
+- **Quiet hours** (2026-08-09): 00:00–08:00 suppressed all modes (forced STOP).
+  *(Removed 2026-10 — modes now run at any time of day; use STOP to silence.)*
   The old "charging → STOP" rule was removed; modes work while charging.
 - **Sound alerts** (2026-09-15, `fd4883b`): MAX98357A I2S bell as a per-mode
   alternative to vibration (filled square vs filled circle indicator). Per-mode

@@ -12,6 +12,10 @@ Applies to: Watchful V1 hard-coded modes.
 > removed: STOP stays selected until the user switches mode (only a reboot
 > resets it to GNRL). Quiet hours now restore the mode you had selected instead
 > of always resetting to GNRL.
+>
+> **Revision 2026-10 — quiet hours removed; ACTV ignores taps.** The
+> 00:00–08:00 suppression window is gone (see "Charging"), and a Home tap no
+> longer stops ACTV (it runs to its 30:00 window; only a mode change ends it).
 
 ## Rendering / strength ground rules
 
@@ -62,6 +66,7 @@ Applies to: Watchful V1 hard-coded modes.
 - **Reboot behavior:** a reboot resets the active mode to GNRL (mode is never persisted — same as all modes).
 - **Mode indicator:** while ACTV is active, the Home mode indicator shows the `@` glyph.
 - **Interaction with haptics:** the continuous loop runs until the mode expires or is switched; switching modes or ACTV auto-returning to GNRL stops it immediately.
+- **Touch does NOT stop ACTV.** Unlike the other modes, a Home tap does **not** end an ACTV cue — it runs to its 30:00 window and is only ended by that expiry or by a manual mode change (user spec 2026-10).
 - *(Updated 2026-08-11 by user spec: trigger-count based, continuous.)*
 
 ## STOP — behavior
@@ -97,15 +102,15 @@ Applies to: Watchful V1 hard-coded modes.
   **next repetition** — never mid-strike: a bell already sounding finishes at
   the volume it started with.
 
-## Quiet hours / charging
+## Charging
 
-- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): **all modes are suppressed** — the effective mode is forced to STOP and any running cue is stopped. Edge-triggered at the top of the loop, screen-independent. Booting inside quiet hours forces STOP. **When quiet hours end, the mode you had selected comes back** (a deliberate STOP stays stopped; the boot default is GNRL).
-- **Modes work while charging.** Charging does **not** block cues (the old "charging → STOP" rule was removed 2026-08-09; the PMU terminates charge at 100% and auto-recharges, and quiet hours cover overnight).
+- **Modes work while charging.** Charging does **not** block cues (the PMU terminates charge at 100% and auto-recharges).
+- **There are no quiet hours.** The old 00:00–08:00 suppression window was **removed (2026-10)** — modes now run at any time of day. To silence cues, select **STOP**.
 
 ## Mode switching / interruption rule
 
 - **Switching modes immediately stops any in-progress cue** (vibration or bell).
-- **Tapping Home stops any running cue** without changing the mode (the GNRL touch-stop, generalized to both output channels).
+- **Tapping Home stops a running cue** without changing the mode (the GNRL touch-stop, generalized to both output channels) — **except in ACTV**, which ignores taps and runs to its window.
 - **Timed auto-return:** only **ACTV** auto-returns — to GNRL after its 30:00. **STOP has no timeout** and stays until the user switches mode. GNRL's next scheduled tick then applies from that point.
 - **ACTV's countdown is elapsed-time based** (minute-of-day), so it stays correct across light-sleep/timer-wake gaps and across midnight.
 

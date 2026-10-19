@@ -44,7 +44,7 @@ public:
     // Start the cue's sound pattern (stops any running playback first).
     void start(CueType cue);
 
-    // Stop immediately (tap / mode switch / quiet hours).
+    // Stop immediately (tap / mode switch).
     void stop();
 
     // True while playing or draining the amp tail.

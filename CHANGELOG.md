@@ -12,6 +12,23 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-10-19 — Remove quiet hours; ACTV ignores the touch-stop
+
+- **Quiet hours removed.** The 00:00–08:00 suppression window (and its
+  edge-triggered forced-STOP / restore logic, `QUIET_HOURS_END`, and the
+  `userMode` / `quietPrevMode` bookkeeping that existed only to serve it) is
+  gone. Modes now run at any time of day; STOP is how you silence cues.
+- **ACTV does not stop on touch, ever.** A Home tap still stops a running cue in
+  the other modes, but ACTV now ignores it — the cue runs to its 30:00 window and
+  is only ended by that expiry or a mode change.
+- `Watchful.ino` only (no changes to `interval`/`haptics`/`sound` logic).
+- Docs synced: `C3` (quiet-hours section replaced by "Charging", ACTV tap note),
+  `PROJECT_STATE`, `REVIEW_PROMPT`, `validation_results`, `sound.h` comment,
+  this changelog.
+- Compiles clean: 44% flash / 44% DRAM. **Compiled; not yet flashed.**
+
+---
+
 ## 2026-10-19 — Sound volume changes apply on the next round
 
 - `src/app/sound.{h,cpp}`: `set_volume()` is now **pending** — it does not touch

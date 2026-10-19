@@ -25,16 +25,17 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 
 ## 2. Current status at a glance
 
-- **Branch:** `main`. This session: `a143a94` GNRL bell 1 ring, `61e704f` specs
-  synced, `a811142` handoff docs, `e160d65` STOP no-timeout, `6e9b888` audio
-  volume bar, `d55f4a8` widened volume touch target, `08f5192` flash gotcha, and
-  the **haptics drive rework** (committed with this doc update). Prior: `fd4883b`
-  (sound alerts).
+- **Branch:** `main`. 2026-10 commits: `44cb0e2` haptics closed-loop rework,
+  `455d275` ACTV backlight off, `0a305d6` volume applies on the next round, and
+  the **quiet-hours removal / ACTV-ignores-taps** change (this commit). Earlier:
+  `a143a94` GNRL 1 ring, `e160d65` STOP no-timeout, `6e9b888` volume bar,
+  `d55f4a8` wider volume touch target, `08f5192` flash gotcha.
 - **Working tree:** clean (only the untracked artifacts below).
 - **On the device:** flashed with the **haptics drive rework** (`44cb0e2`,
-  2026-10-19, hash-verified) — closed-loop, explicit rated/clamp voltage,
-  overdrive 12, and the sleep-path config fix. The previous build was
-  `d55f4a8`, and **not yet judged by feel** (no long ACTV heat check).
+  2026-10-19, hash-verified) — and nothing since, because it is under long-term
+  consistency review. **Compiled but NOT flashed:** ACTV backlight-off
+  (`455d275`), next-round volume (`0a305d6`), and the quiet-hours removal /
+  ACTV-tap change.
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -104,8 +105,8 @@ port. Use a raw `python3` reader with `termios` (B115200, 8N1, no flow control)
 
 ```
 Watchful.ino                 Entry point: setup() (boot logo, mode init, interval
-                             begin, initial Home) + loop() (RTC, input, quiet hours,
-                             interval engine, haptics/sound update, render, sleep).
+                             begin, initial Home) + loop() (RTC, input, interval
+                             engine, cue dispatch, render, sleep).
 src/ui/
   renderer.{h,cpp}           B1 Box renderer on the LVGL 9.4 canvas. STATIC DRAM
                              draw buffer (see §8). draw_box/glyph/text, regions.
@@ -185,15 +186,15 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 - Timing is tied to the RTC (24 h). Trigger model is **count-based**, not
   firmware-timed: the chip owns each effect's duration.
 
-### Quiet hours / charging
-- **Quiet hours 00:00–08:00** (`QUIET_HOURS_END = 8`): all modes suppressed
-  (effective mode forced to STOP), edge-triggered at loop top, screen-independent.
-  Entering forces STOP + stops output; leaving **restores the mode you had
-  selected** (so a deliberate STOP stays stopped). Boot during quiet
-  hours forces STOP.
+### Charging / time-of-day
+- **No quiet hours.** The old 00:00–08:00 suppression window was **removed
+  (2026-10)** — modes run at any time. Use STOP to silence cues.
 - **Modes work while charging** — charging does **not** block modes. (The old
-  "charging → forced STOP" rule was removed; the PMU already terminates at 100%
-  and auto-recharges, and quiet hours cover overnight.)
+  "charging → forced STOP" rule was removed; the PMU terminates at 100% and
+  auto-recharges.)
+- **ACTV ignores the touch-stop:** a Home tap does not end an ACTV cue; it runs
+  to its 30:00 window and only a mode change ends it. All other modes stop on a
+  Home tap.
 
 ### Sleep / power
 - **Auto-sleep:** 10 s with no touch → **light sleep** (backlight off, CPU halted).
@@ -242,7 +243,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | `SLEEP_TIMER_US` | 30 s | `sleep.h` |
 | `RELEASE_DELAY_MS` | 2000 | `sleep.h` |
 | `SCREEN_OFF_GRACE_MS` | 10000 (ACTV screen-off re-light) | `sleep.h` |
-| `QUIET_HOURS_END` | 8 | `Watchful.ino` |
+| (no quiet hours — removed 2026-10) | — | `Watchful.ino` |
 | `RTC_READ_MS` | 250 | `Watchful.ino` |
 | `BATTERY_READ_MS` | 5000 | `Watchful.ino` |
 | brightness | 26 (10%) | `Watchful.ino` `setup()` |
@@ -256,9 +257,10 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 
 ## 7. Loop order (`Watchful.ino::loop()`, top → bottom)
 
-1. `instance.loop()` (device events) → RTC read (throttled) → compute `quiet`.
-2. Input poll → swipe/tap handling (mode select, edit, tap-to-stop output).
-3. Quiet-hours enforcement (edge-triggered).
+1. `instance.loop()` (device events) → RTC read (throttled).
+2. Input poll → swipe/tap handling (mode select, edit, tap-to-stop output;
+   ACTV ignores the tap-stop).
+3. (Quiet hours removed 2026-10.)
 4. Interval engine → fire cue on the active output channel; handle ACTV expiry
    (STOP never expires).
 5. `haptics.update()`, `sound.update()`.
@@ -356,10 +358,9 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
    cycle** (vibration → vibration+sound → sound). What exists is a **2-state**
    per-mode toggle (vibration **or** sound). If both-at-once is wanted later, the
    `OutputMode` enum + cue dispatch need extending.
-3. **ACTV interrupted by quiet hours:** resolved for quiet hours — the quiet-hours
-   exit now **restores the selected mode**, so ACTV resumes (countdown restarts) at
-   08:00. Plain light sleep never interrupts it (RAM is preserved). Auto-sleep
-   while ACTV is running is blocked anyway (a cue is active).
+3. **ACTV interruptions:** n/a now that quiet hours are gone. Plain light sleep
+   never interrupts ACTV (RAM is preserved) and auto-sleep while a cue runs is
+   blocked anyway. ACTV ends only at its 30:00 window or a mode change.
 4. **Morning charge behavior:** user planned to verify on-device that charging stops
    at 100% and resumes correctly (the `+` glyph / PMU behavior).
 5. **`REVIEW_PROMPT.md` — updated 2026-09-21 (`61e704f`).** It now matches the
