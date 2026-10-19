@@ -42,22 +42,23 @@ static int slepStartMinutes = -1;   // minute-of-day, armed on the first update
 static int slepPhase = 0;           // 0 = not in SLEP, 1 = inherit, 2 = silent
 
 // The Mode Selector's bottom bar for the current state: the volume bar in sound
-// mode, the period bar (DHYN/ACTV step) in vibration mode, nothing for STOP or
-// SLEP's silent phase. cueMode is the mode actually driving cues.
+// mode, the period bar (DHYN/ACTV step) in vibration mode, and a full-gray
+// (functionless) bar for SLEP and STOP. cueMode is the mode driving cues.
 static void selector_bar(int cueMode, SelectorBar &bar, int &value)
 {
-    if (modeState.output() == OUTPUT_SND) {
+    if (modeState.active() == MODE_SLEP || modeState.active() == MODE_STOP) {
+        // SLEP and STOP have no level to show: a full-gray, functionless bar.
+        bar = SEL_BAR_GRAY;
+        value = 0;
+    } else if (modeState.output() == OUTPUT_SND) {
         bar = SEL_BAR_VOLUME;
         value = modeState.volume();
     } else if (cueMode == MODE_ACTV) {
         bar = SEL_BAR_PERIOD;
         value = modeState.actv_step();
-    } else if (cueMode == MODE_DHYN) {
+    } else {
         bar = SEL_BAR_PERIOD;
         value = modeState.dhy_step();
-    } else {
-        bar = SEL_BAR_NONE;
-        value = 0;
     }
 }
 
@@ -229,7 +230,7 @@ void loop()
             SelectorBar bar;
             int barValue;
             selector_bar(intervalEngine.mode(), bar, barValue);
-            if (bar != SEL_BAR_NONE) {
+            if (bar == SEL_BAR_VOLUME || bar == SEL_BAR_PERIOD) {
                 int step = bar_step_for_tap(tapX, tapY);
                 if (step != 0) {
                     if (bar == SEL_BAR_VOLUME) {

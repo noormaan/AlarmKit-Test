@@ -77,11 +77,12 @@ extern const ModeInfo MODES[WATCHFUL_NUM_MODES];
 // ---------------------------------------------------------------------------
 
 // Which bottom bar the Mode Selector shows — the two rows the Home battery bar
-// uses. Chosen from the cueing mode + its output channel.
+// uses. Every mode shows a bar: the two functional ones are level bars, while
+// SLEP and STOP show a full-gray bar that is purely visual.
 enum SelectorBar {
-    SEL_BAR_NONE = 0,   // STOP, or SLEP in its silent phase: no bar
-    SEL_BAR_VOLUME,     // sound output: volume, 0..100 in 10% steps
-    SEL_BAR_PERIOD,     // DHYN/ACTV vibration: period step, 1..10
+    SEL_BAR_VOLUME = 0, // sound output: volume, 0..100 in 10% steps (tap = 10%)
+    SEL_BAR_PERIOD,     // DHYN/ACTV vibration: period step, 1..10 (tap = 1 step)
+    SEL_BAR_GRAY,       // SLEP/STOP: all gray, no white, no tap function
 };
 
 // Draw the Mode Selector screen. active is the currently-selected mode index

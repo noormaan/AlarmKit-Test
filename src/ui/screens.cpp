@@ -388,9 +388,12 @@ void draw_mode_selector(Renderer &r, int active, bool sound,
     // Home battery bar — 2 rows x 50 boxes, lit cells never black. White marks
     // the level, gray the remainder, filling from the left/bottom end (the same
     // "remaining amount" visual language as the battery bar).
-    if (bar != SEL_BAR_NONE) {
-        // Volume is 0..100; the period step is 1..10 (step N fills N x 10%).
-        int pct = (bar == SEL_BAR_VOLUME) ? barValue : barValue * 10;
+    {
+        // Volume is 0..100; the period step is 1..10 (step N fills N x 10%);
+        // SLEP/STOP draw a full-gray bar (pct 0 = no white cells).
+        int pct = 0;
+        if (bar == SEL_BAR_VOLUME)       pct = barValue;
+        else if (bar == SEL_BAR_PERIOD)  pct = barValue * 10;
         if (pct < 0) pct = 0;
         if (pct > 100) pct = 100;
         for (int row = 0; row < 2; row++) {
