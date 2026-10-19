@@ -31,10 +31,10 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
   the **haptics drive rework** (committed with this doc update). Prior: `fd4883b`
   (sound alerts).
 - **Working tree:** clean (only the untracked artifacts below).
-- **On the device:** the last **flashed** build is `d55f4a8` (flashed
-  2026-09-28, hash-verified). The **haptics drive rework is compiled but NOT
-  flashed yet** — it is waiting on the watch (closed-loop, explicit
-  rated/clamp voltage, overdrive 12).
+- **On the device:** flashed with the **haptics drive rework** (`44cb0e2`,
+  2026-10-19, hash-verified) — closed-loop, explicit rated/clamp voltage,
+  overdrive 12, and the sleep-path config fix. The previous build was
+  `d55f4a8`, and **not yet judged by feel** (no long ACTV heat check).
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -43,11 +43,11 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 - **Empty files:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes.
 - **Toolchain is healthy:** clean compile, 44% flash, 44% DRAM.
 
-Next action is almost certainly: **flash the compiled haptics build** and judge
-the vibration by feel — stronger and *consistent* (the point of closed-loop), and
-no motor heat during a long ACTV session. If it is still weak, raise
-`HAPTIC_OVERDRIVE` / `HAPTIC_OD_CLAMP` in small steps; if it behaves oddly, set
-`HAPTIC_ERM_OPEN_LOOP 1` to compare.
+Next action is almost certainly: **judge the flashed vibration by feel** —
+stronger and *consistent* (the point of closed-loop), and no motor heat during a
+long ACTV session. Knobs if needed: raise `HAPTIC_OVERDRIVE` / `HAPTIC_OD_CLAMP`
+in small steps if it is still weak; set `HAPTIC_ERM_OPEN_LOOP 1` to compare if
+it behaves oddly.
 
 ---
 

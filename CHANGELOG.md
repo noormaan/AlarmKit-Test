@@ -44,8 +44,8 @@ strong, sometimes not, better after charging").
   the PMU cannot "prioritize" the motor — the registers above are the only lever.
 - Docs synced: `C3`, `PROJECT_STATE` (flash-check correction in §3, constants in
   §6, lessons in §8), this changelog.
-- Compiles clean: 44% flash / 44% DRAM. **Compiled; not yet flashed** (waiting
-  for the watch to be connected).
+- Compiles clean: 44% flash / 44% DRAM. **Flashed and hash-verified**
+  (2026-10-19); not yet judged by feel.
 
 ---
 
