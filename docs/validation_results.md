@@ -52,7 +52,7 @@ fits the product design.
 - **Touch is the primary interaction** (tap to select, swipe to navigate, touch
   to stop haptics, touch to sleep/wake). No power-button logic needed.
 - **Sleep entry:** always use the release-delay pattern.
-- **Haptic stop (GNRL mode):** touch, not power button.
+- **Haptic stop:** touch, not the power button (ACTV now ignores the tap-stop).
 - Everything else proceeds per the locked specs (C1–C3, C7–C8, D — those are
   the only spec files that exist).
 
@@ -61,10 +61,9 @@ fits the product design.
 These were added to the specs after the validation round; they do NOT change
 any validated hardware behavior, but they extend the plan:
 
-- **STOP mode** (C3): icon `X`, suppresses all output, resets to GNRL on reboot.
-  *(Originally auto-returned to GNRL after 60:00; that timeout was removed
-  2026-09-21 — STOP now lasts until the user switches mode. ACTV was added later
-  — see "Added later" below — so the catalog is now 4 modes.)*
+- **STOP mode** (C3): icon `X`, suppresses all output, resets to **DHYN** on
+  reboot. *(Originally auto-returned to GNRL after 60:00; that timeout was
+  removed 2026-09-21 — STOP now lasts until the user switches mode.)*
 - **Boot logo** (C1): `WATCHFUL` centered on black, UI Font, 3 seconds, then Home.
 - **Auto-sleep** (C1/C8): replaced the earlier auto-dim idea — after 10s no touch
   the watch enters light sleep (not a 20% dim state); touch wakes to the locked
@@ -80,13 +79,14 @@ any validated hardware behavior, but they extend the plan:
   LCD backlight is uniformly on, so black is not per-pixel power-off — the real
   power win is the backlight rail off during sleep. See `.backup/REBUILD_NOTES.md`.)*
 
-### Added later (2026-08 → 2026-09)
+### Added later (2026-08 → 2026-10)
 
 Features added to the firmware after the validation round. None change the
 validated hardware mechanisms above; they extend the product behavior.
 
-- **ACTV mode** (C3, 2026-08-08): 4th mode, icon `@`, continuous cue loop,
-  auto-returns to GNRL after 30:00. Mode order: GNRL, DHYN, ACTV, STOP.
+- **ACTV mode** (C3, 2026-08-08): icon `@`, continuous cue loop. *(Updated
+  2026-10: period step 1–10 s, 60-minute limit, returns to DHYN, ignores taps,
+  screen off during the session.)*
 - **Haptics rework** (2026-08-11/12): effect 16 trigger-count model +
   boot auto-calibration + overdrive boost + chained overdrive burst — the fix
   for the "motor spins but doesn't vibrate" degradation. Device-verified
@@ -103,6 +103,13 @@ validated hardware mechanisms above; they extend the product behavior.
   in the bottom two content rows while the mode alerts by sound — same design as
   the Home battery bar, 10% steps, left/right 20-box tap zones. The PCM is scaled
   in software (`Sound::set_volume()`); default 50%, not persisted.
+- **Modes rework** (2026-10): GNRL removed; catalog is **DHYN, ACTV, SLEP,
+  STOP**. DHYN gained a 1–10 minute period step, ACTV a 1–10 second step; both
+  share the selector's bottom bar with the volume bar (and SLEP/STOP show a
+  functionless all-gray bar). **SLEP** keeps the previous mode running for 1 h,
+  silences it for 8 h, then restores it. Boot is DHYN. The bell plays only its
+  first 3 s (20 ms fade). DHYN now uses the new `DHYN.svg` artwork and SLEP the
+  previous star.
 
 ### Remaining hardware verification
 

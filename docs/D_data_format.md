@@ -14,13 +14,14 @@ Applies to: Watchful V1 renderer data format and engineering conventions.
 - **Clock Font (10×10 digits, 2×10 colon):** `typedef struct { uint8_t width; uint16_t rows[10]; } ClockGlyph` — one `uint16_t` per row (2 bytes/row), same bit orientation. Digits are width 10, the colon width 2.
 - **Variable width:** every glyph stores its own `width` (number of active columns). Fixed 5×5 glyphs are width 5; punctuation is 1–3 wide.
 - **Source encoding:** glyphs are declared as ASCII `'#'` (ON) / `'.'` (OFF) row strings and expanded at compile time by the `ROW5()` / `ROW10()` macros (`src/ui/glyphs.h`); `ui_glyph()` / `clock_glyph()` (`src/ui/glyphs.cpp`) map a char to its glyph, returning `NULL` if not in the set.
+- **Mode icons** do not go through a char key: `ModeInfo.icon` is a `const Glyph *`, so one glyph can be used for a mode without overloading an ASCII char (e.g. SLEP's star vs. the battery `%`).
 - This is compact, fast, and matches the locked design-system matrices exactly.
 
 ## D2 — Rendering colors (locked)
 
 - Background: black.
 - Lit Cell: white (full brightness).
-- Gray (50% white) Lit Cell: the single documented non-binary exception in V1 — battery rows (C1), Mode Selector divider (C2), the audio **volume bar** (C2 §4, same white/gray language as the battery rows), and the edit-mode selection highlight (C7: the selected glyph's *unlit* cells go gray, its lit cells stay white).
+- Gray (50% white) Lit Cell: the single documented non-binary exception in V1 — battery rows (C1), Mode Selector divider (C2), the Mode Selector **bottom bar** (C2 §4: the volume bar, the DHYN/ACTV period bar, and the functionless all-gray bar for SLEP/STOP — the same white/gray language as the battery rows), and the edit-mode selection highlight (C7: the selected glyph's *unlit* cells go gray, its lit cells stay white).
 - Rendering: binary ON/OFF, no anti-aliasing, no intermediate brightness (except the documented gray).
 - Typography: uppercase only.
 

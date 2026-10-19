@@ -12,6 +12,60 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-10-19 — Bell trimmed to its first 3 seconds
+
+- `src/app/sound.cpp`: playback stops at **3.0 s** (144,000 samples) instead of
+  the full 6.21 s, with a **20 ms linear fade-out** so the cut doesn't click.
+- Applies to every sound cue (DHYN and ACTV). The full PCM stays in flash, so
+  this is reversible by changing one constant.
+- Side effect: ACTV's sound cycle is now 3.0 s + step seconds.
+
+---
+
+## 2026-10-19 — ACTV sound honours the period step
+
+- The step was stored and survived output toggles, but **ACTV's sound output
+  ignored it** — the bell looped back-to-back continuously.
+- `sound.set_loop_gap_ms()`: the step is the **silence after the bell** (the bell
+  is 3 s, not 1 s), matching the vibration path where the gap counts after the
+  1 s trigger. A change applies from the next ring, never mid-ring; the DMA stays
+  fed with silence during the gap.
+- `Watchful.ino`: sets the gap when ACTV starts on sound, and the ACTV period-bar
+  handler updates **both** the haptics gap and the sound gap.
+- DHYN already honoured the step (cue every N minutes on either output).
+
+---
+
+## 2026-10-19 — SLEP icon; mode icons are glyph pointers
+
+- SLEP now uses the **previous DHYN star**; DHYN keeps the new `DHYN.svg`
+  artwork (`GLYPH_DHYN`).
+- `ModeInfo.icon`, `HomeData.mode_glyph` and `HomeState.last_mode` are now
+  `const Glyph *` rather than chars, so a glyph can be used by a mode without
+  overloading an ASCII char (`%` remains the battery percent glyph).
+
+---
+
+## 2026-10-19 — Modes rework: GNRL removed, SLEP added, period bars
+
+- **Catalog is now DHYN, ACTV, SLEP, STOP** (GNRL removed). Boot is **DHYN**.
+- **SLEP** (3rd row, above STOP): inherits the current mode's output and period
+  step, keeps it running for **1 h**, silences the watch for **8 h**, then
+  restores it. Home shows the inherited icon during hour 1 and the SLEP star
+  while silent; its selector bar is **full gray**. Re-tapping SLEP is a no-op.
+  Elapsed-time based, so it survives light sleep.
+- **DHYN period bar:** cue every **N minutes** (step 1–10, default **1**).
+- **ACTV:** period bar = **N-second gap** between 1 s pulses (1–10, default
+  **10**); timer **30:00 → 60:00**; returns to **DHYN**; still ignores the Home
+  tap-stop; screen off for the session.
+- Selector bottom bar is mode-dependent: volume (sound), period (DHYN/ACTV
+  vibration), or full gray (SLEP/STOP), with the taller touch target.
+- Review fixes: re-tapping SLEP no longer kills the inherited cue; ACTV's expiry
+  no longer ends a SLEP session early; entering SLEP from ACTV now actually
+  restarts the ACTV cue for the inherited hour.
+
+---
+
 ## 2026-10-19 — Remove quiet hours; ACTV ignores the touch-stop
 
 - **Quiet hours removed.** The 00:00–08:00 suppression window (and its

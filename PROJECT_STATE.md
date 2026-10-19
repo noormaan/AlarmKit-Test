@@ -6,7 +6,7 @@
 > the change history lives in `CHANGELOG.md`. This file describes what the code
 > **actually does today**.
 
-Last updated: 2026-09-21 (docs synced to the code; GNRL 1-ring change committed).
+Last updated: 2026-10-19 (modes rework: GNRL removed, SLEP, period bars, 3 s bell).
 
 ---
 
@@ -18,24 +18,24 @@ battery %) and a **Mode Selector** — and it fires per-mode **haptic** cues on 
 clock schedule, with an optional **audible bell** as an alternative output. It
 auto-sleeps to save power and keeps firing cues while asleep via a timer-wake loop.
 
-The product intent: a gentle, non-intrusive awareness anchor (GNRL), a sitting-
-meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP).
+The product intent: a sitting-meditation prompt (DHYN), haptics-as-meditation-
+object (ACTV), a wind-down/sleep window that resumes in the morning (SLEP), and a
+mute (STOP).
 
 ---
 
 ## 2. Current status at a glance
 
 - **Branch:** `main`. 2026-10 commits: `44cb0e2` haptics closed-loop rework,
-  `455d275` ACTV backlight off, `0a305d6` volume applies on the next round, and
-  the **quiet-hours removal / ACTV-ignores-taps** change (this commit). Earlier:
-  `a143a94` GNRL 1 ring, `e160d65` STOP no-timeout, `6e9b888` volume bar,
-  `d55f4a8` wider volume touch target, `08f5192` flash gotcha.
+  `455d275` ACTV backlight off, `0a305d6` next-round volume, `28afb62` quiet-hours
+  removal + ACTV tap, `a3e9e2f` modes rework (GNRL removed, SLEP, period bars),
+  `021fc4a` boot DHYN / ACTV→DHYN / ACTV 10 s default, `2a00c99` DHYN SVG icon,
+  `6ae49e0` gray SLEP/STOP bar, `44eaee4` SLEP/ACTV cue fix, `a823651` SLEP icon,
+  `2cbafb0` ACTV sound gap, `c446784` 3 s bell.
 - **Working tree:** clean (only the untracked artifacts below).
-- **On the device:** flashed with the **haptics drive rework** (`44cb0e2`,
-  2026-10-19, hash-verified) — and nothing since, because it is under long-term
-  consistency review. **Compiled but NOT flashed:** ACTV backlight-off
-  (`455d275`), next-round volume (`0a305d6`), and the quiet-hours removal /
-  ACTV-tap change.
+- **On the device:** flashed **2026-10-19** with the 3-second-bell build
+  (`c446784`), hash-verified. Everything above is live, and the user confirmed
+  the behavior and the ACTV sound pacing work.
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -113,18 +113,22 @@ src/ui/
   glyphs.{h,cpp}             UI Font (5×5) + Clock Font (10×10 digit, 2×10 colon),
                              ASCII `#`/`.` encoded bitmaps.
   screens.{h,cpp}            Home (draw_home / update_home incremental), Mode
-                             Selector (+ audio volume bar), mode catalog MODES[4].
+                             Selector + bottom bar (volume / period / gray),
+                             MODES[4] (DHYN, ACTV, SLEP, STOP).
   edit.{h,cpp}               Edit-mode controller (triple-tap entry, tap-to-select,
                              tap-again-to-increment, live RTC writes).
 src/app/
   app.h                      Screen enum (SCREEN_HOME, SCREEN_MODE_SELECTOR).
   input.{h,cpp}              Tap/swipe via instance.getPoint() polling.
-  modes.{h,cpp}              ModeState: active mode + output channel (VIB/SND).
-  interval.{h,cpp}           IntervalEngine: minute-boundary cues + ACTV's
-                             duration countdown (STOP has none).
+  modes.{h,cpp}              ModeState: active mode, output channel (VIB/SND),
+                             volume, and the DHYN/ACTV period steps.
+  interval.{h,cpp}           IntervalEngine: DHYN period cues + ACTV's 60:00
+                             countdown. SLEP is handled app-side; STOP has none.
   haptics.{h,cpp}            DRV2605 driver: effect 16, calibration, overdrive,
-                             chained-overdrive burst; trigger-count patterns.
-  sound.{h,cpp}              MAX98357A I2S bell player (non-blocking).
+                             chained-overdrive burst; trigger-count patterns;
+                             runtime gap (ACTV period step).
+  sound.{h,cpp}              MAX98357A I2S bell player (non-blocking): first 3 s
+                             of the bell, 20 ms fade, inter-ring gap for ACTV.
   bell_pcm.h                 Embedded Bell.wav as 16-bit mono 48 kHz PCM.
   sleep.{h,cpp}              SleepController: auto-sleep, release-delay, timer +
                              touch wake, will_sleep()/woke() helpers.
@@ -149,52 +153,58 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
   battery `%` (+ `+` glyph while charging), mode indicator glyph, 2×50 battery
   rows. Layout per `docs/C1`.
 - **Mode Selector:** title `WATCHFUL`, gray divider (starts at Box 7), 4 mode rows
-  (icons `#` `*` `@` `X`), right-side indicator: **filled square = haptics**,
-  **filled circle = sound**, empty = not selected. Swipe right (Home) opens it;
-  swipe left closes it.
-  - **Volume bar (audio mode only):** while the active mode alerts by sound, the
-    bottom two content rows (48–49 — same rows as the Home battery bar) show a
-    0–100% volume bar in the battery-bar style (white = set volume, gray =
-    remainder). Eleven 10% increments; default 50%; **not persisted**.
-  - **Volume touch zones:** tap the **left 20 boxes** → −10%, the **right 20
-    boxes** → +10%; middle 10 inert. The touch target is **taller than the drawn
-    bar**: content rows **46–51** (y 204–227, 24 px) — 2 boxes of padding above
-    and below, because the 8 px drawn bar is too thin to hit.
+  in order **DHYN, ACTV, SLEP, STOP** (DHYN = new SVG artwork, ACTV `@`, SLEP =
+  star, STOP `X`), right-side indicator: **filled square = haptics**, **filled
+  circle = sound**, empty = not selected. Swipe right (Home) opens it; swipe left
+  closes it.
+  - **Bottom bar (every mode)** in the bottom two content rows (48–49 — same rows
+    as the Home battery bar), battery-bar style (white = level, gray = rest):
+    - **Volume bar** while the active mode alerts by **sound** (0–100% in 10%
+      steps; default 50%; not persisted; applies from the next play).
+    - **Period bar** for DHYN/ACTV in **vibration**: 1–10 (DHYN = minutes between
+      cues, default 1; ACTV = seconds between pulses, default 10). Step N fills
+      N × 10%; applies on the next period/trigger.
+    - **All-gray bar**, no function, for **SLEP and STOP**.
+  - **Bar touch zones:** left 20 boxes → step down, right 20 → step up, middle 10
+    inert. Touch target rows **46–51** (y 204–227, 24 px) — the drawn bar is only
+    8 px, too thin to hit.
 - **Boot:** `WATCHFUL` logo (UI Font, centered) for 3 s, then Home. Always boots
-  in **GNRL**; the mode is **never persisted** (no NVS).
+  in **DHYN**; the mode is **never persisted** (no NVS).
 
 ### Modes and timings
 | Mode | Icon | Interval | Pattern | Auto-return |
 |---|---|---|---|---|
-| **GNRL** | `#` | every 5-min mark (`:00 :05 … :55`, 12/hr) | **10 triggers**; each trigger = effect 16 (~1 s) with its 5× overdrive burst, 1 s gap between triggers | — |
-| **DHYN** | `*` | every minute | **3 triggers** (same trigger shape) | — |
-| **ACTV** | `@` | continuous from selection | effect 16 + 1 s gap, looped | GNRL after **30:00** |
+| **DHYN** | new SVG | every **N min** (step 1–10, default 1) | **3 triggers** (effect 16 + burst) | — |
+| **ACTV** | `@` | continuous; **N-second gap** (step 1–10, default 10) | 1 s effect + gap, looped | **DHYN** after **60:00** |
+| **SLEP** | star | inherits the previous mode for 1 h, then 8 h silent | inherits, then none | resumes the previous mode after 9 h |
 | **STOP** | `X` | — | none | **none** — stays until you switch mode |
 
+- **SLEP:** selecting it from mode X keeps X (and its output + period step)
+  running for 1 h, then silences the watch for 8 h, then restores X. The Home
+  indicator shows X's icon during hour 1 and SLEP's star during the silence.
+  Re-tapping SLEP is a no-op. Elapsed-time based, so it survives light sleep.
 - **Output channel is per-mode and either/or:** vibration **or** sound (not both).
-  Tap the already-selected row to toggle (STOP never toggles). Selecting a
-  different mode resets the output to vibration.
-- **Sound volume:** 0–100% in 10% steps, set by the Mode Selector's volume bar
-  (shown only in audio mode). Default 50%, **not persisted**. The MAX98357A has
-  no gain register, so `Sound` scales the PCM in software while streaming
-  (attenuate-only, so it cannot clip). A change is **pending** until the next
-  play — and, for ACTV's loop, the next repetition — so a bell already sounding
-  finishes at the volume it started with.
-- **Sound patterns:** GNRL **1 bell** per 5-min cue (`a143a94`; note the build
-  currently flashed to the watch still rings 3), DHYN 1 bell/min, ACTV continuous,
-  STOP none.
+  Tap the already-selected **DHYN/ACTV** row to toggle; **SLEP/STOP never toggle**.
+  Selecting a different mode resets the output to vibration, except entering SLEP,
+  which inherits it.
+- **Sound volume:** 0–100% in 10% steps, set by the volume bar (sound modes only).
+  Default 50%, **not persisted**. Scaled in software (attenuate-only). A change is
+  **pending** until the next play — and ACTV's next repetition — so a bell already
+  sounding finishes at its starting volume.
+- **Bell length:** the first **3 s** of the 6.21 s asset (144,000 samples, 20 ms
+  fade-out), for both DHYN and ACTV.
+- **Sound patterns:** DHYN 1 bell per cue (every N minutes); ACTV = 3 s bell,
+  then N seconds of silence, repeating; SLEP/STOP none.
 - Timing is tied to the RTC (24 h). Trigger model is **count-based**, not
   firmware-timed: the chip owns each effect's duration.
 
 ### Charging / time-of-day
 - **No quiet hours.** The old 00:00–08:00 suppression window was **removed
-  (2026-10)** — modes run at any time. Use STOP to silence cues.
-- **Modes work while charging** — charging does **not** block modes. (The old
-  "charging → forced STOP" rule was removed; the PMU terminates at 100% and
-  auto-recharges.)
-- **ACTV ignores the touch-stop:** a Home tap does not end an ACTV cue; it runs
-  to its 30:00 window and only a mode change ends it. All other modes stop on a
-  Home tap.
+  (2026-10)** — modes run at any time. Use STOP or SLEP to silence cues.
+- **Modes work while charging** — charging does **not** block modes.
+- **ACTV ignores the touch-stop:** a Home tap does not end an ACTV cue (nor
+  SLEP's inherited ACTV hour); it runs to its 60:00 window and only a mode change
+  ends it. All other modes stop on a Home tap.
 
 ### Sleep / power
 - **Auto-sleep:** 10 s with no touch → **light sleep** (backlight off, CPU halted).
@@ -226,7 +236,6 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 
 | Constant | Value | File |
 |---|---|---|
-| `GNRL_TRIGGERS` | 10 | `haptics.cpp` |
 | `DHYN_TRIGGERS` | 3 | `haptics.cpp` |
 | `HAPTIC_EFFECT` | 16 | `haptics.h` |
 | `HAPTIC_EFFECT_MS` | 1000 | `haptics.h` |
@@ -237,7 +246,8 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | `HAPTIC_RATED_VOLTAGE` | 0x8D (≈3.0 V, closed-loop target) | `haptics.h` |
 | `HAPTIC_OD_CLAMP` | 0x99 (≈3.26 V ceiling) | `haptics.h` |
 | `HAPTIC_OVERDRIVE` | 12 (≈60 ms kick at the clamp) | `haptics.h` |
-| `ACTV_DURATION_S` | 1800 | `interval.h` |
+| `ACTV_DURATION_S` | 3600 | `interval.h` |
+| `SLEP_ACTIVE_MIN` / `SLEP_SILENT_MIN` | 60 / 480 | `Watchful.ino` |
 | (STOP has no duration — it stays until you switch mode) | — | `interval.h` |
 | `SLEEP_IDLE_MS` | 10000 | `sleep.h` |
 | `SLEEP_TIMER_US` | 30 s | `sleep.h` |
@@ -248,10 +258,13 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | `BATTERY_READ_MS` | 5000 | `Watchful.ino` |
 | brightness | 26 (10%) | `Watchful.ino` `setup()` |
 | `SAMPLE_RATE` / `CHUNK_FRAMES` | 48000 / 1024 | `sound.cpp` |
-| GNRL sound repeats | 1 | `sound.cpp` |
+| `BELL_PLAY_SAMPLES` | 144000 (first 3 s of the bell) | `sound.cpp` |
+| `BELL_FADE_SAMPLES` | 960 (20 ms fade-out) | `sound.cpp` |
 | `VOLUME_STEP` / `VOLUME_DEFAULT` | 10 / 50 | `modes.h` |
-| `VOL_TAP_ZONE_BOXES` | 20 | `screens.h` |
-| `VOL_TAP_PAD_BOXES` | 2 (touch pad above/below the drawn bar) | `screens.h` |
+| `DHY_STEP_DEFAULT` / `ACTV_STEP_DEFAULT` | 1 min / 10 s | `modes.h` |
+| `PERIOD_STEP_MIN` / `PERIOD_STEP_MAX` | 1 / 10 | `modes.h` |
+| `BAR_TAP_ZONE_BOXES` | 20 | `screens.h` |
+| `BAR_TAP_PAD_BOXES` | 2 (touch pad above/below the drawn bar) | `screens.h` |
 
 ---
 
@@ -260,9 +273,11 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 1. `instance.loop()` (device events) → RTC read (throttled).
 2. Input poll → swipe/tap handling (mode select, edit, tap-to-stop output;
    ACTV ignores the tap-stop).
-3. (Quiet hours removed 2026-10.)
+3. SLEP timeline (when SLEP is active): phase 1 keeps the inherited mode, at
+   60 min switch the engine to STOP (silent), at 9 h restore the inherited mode
+   and re-kick ACTV if needed.
 4. Interval engine → fire cue on the active output channel; handle ACTV expiry
-   (STOP never expires).
+   (**→ DHYN**; STOP never expires).
 5. `haptics.update()`, `sound.update()`.
 6. **Render**: if `will_sleep()` and not on Home → switch to Home. Full redraw on
    `screenChanged`, else incremental `update_home`.
@@ -343,7 +358,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
   `Libraries/` are allowed if needed.
 - **Keep the canvas static-buffer pattern** (§8).
 - **Brightness stays 10%** unless the spec changes.
-- **Mode is not persisted** — every boot is GNRL.
+- **Mode is not persisted** — every boot is **DHYN**.
 - Architecture philosophy: **"no premature architecture"** — add `src/` files only
   when a working feature needs them (`docs/D`, D3).
 - `docs/` are the **locked specs**; if behavior changes, update the relevant doc.
@@ -352,23 +367,25 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 
 ## 10. Open items / next steps
 
-1. **GNRL bell 3 → 1 ring — committed (`a143a94`), not yet flashed.** The watch
-   still runs the 3-ring build. Next: flash and confirm the single ring on-device.
+1. **Haptics long-term review (user)** — the closed-loop rework felt strong and
+   consistent with no ACTV heat; the user is still using it. Re-check if strength
+   drifts over weeks.
 2. **Sound design nuance (undecided):** the earlier user idea was a **3-state tap
    cycle** (vibration → vibration+sound → sound). What exists is a **2-state**
    per-mode toggle (vibration **or** sound). If both-at-once is wanted later, the
    `OutputMode` enum + cue dispatch need extending.
-3. **ACTV interruptions:** n/a now that quiet hours are gone. Plain light sleep
-   never interrupts ACTV (RAM is preserved) and auto-sleep while a cue runs is
-   blocked anyway. ACTV ends only at its 30:00 window or a mode change.
+3. **ACTV interruptions:** quiet hours are gone, and plain light sleep never
+   interrupts ACTV (RAM is preserved). ACTV ends only at its **60:00** window or a
+   mode change. Within SLEP it gets a fresh hour and is never cut by its own
+   expiry (SLEP's timeline takes over).
 4. **Morning charge behavior:** user planned to verify on-device that charging stops
    at 100% and resumes correctly (the `+` glyph / PMU behavior).
-5. **`REVIEW_PROMPT.md` — updated 2026-09-21 (`61e704f`).** It now matches the
-   current code (4 modes, trigger-count haptics, bell output, triple-tap edit).
-   Run it when a fresh independent audit is wanted.
-6. **Docs were stale, now synced (2026-09-21, `61e704f`):** `C1`/`C2`/`C3`/`C7`/`C8`/`D`
-   and `validation_results.md` match the code again. Keep them in step when
-   behavior changes.
+5. **`REVIEW_PROMPT.md` — updated 2026-10.** It matches the current code (4 modes
+   DHYN/ACTV/SLEP/STOP, period bars, SLEP, 3 s bell, glyph-pointer icons). Run it
+   when a fresh independent audit is wanted.
+6. **Docs synced 2026-10:** `C2`/`C3`/`D` and `validation_results.md` were
+   rewritten for the modes rework; `C1`/`C7`/`C8` were already consistent. Keep
+   them in step when behavior changes.
 7. **Empty docs:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes — decide
    whether to fill (a README pointing at `docs/` + `PROJECT_STATE.md` would help).
 8. **Untracked artifacts:** `.backup/` (whole dir) and the two new
