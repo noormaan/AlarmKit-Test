@@ -119,8 +119,9 @@ static const Glyph GLYPH_GT      = { 3, { 0x04, 0x02, 0x01, 0x02, 0x04 } };
 
 // --- Additional symbols (all 5x5) ---
 // DHYN mode icon, drawn from DHYN.svg (5x5 box grid; white cells = lit).
-// Keep the catalog's `*` char as its key (see MODES[] in screens.cpp).
 static const Glyph GLYPH_DHYN    = GLYPH5("#...#",".###.","#.#.#",".###.","#...#");
+// Legacy star: now used as the SLEP mode icon.
+static const Glyph GLYPH_STAR    = GLYPH5("#.#.#",".###.","..#..",".###.","#.#.#");
 static const Glyph GLYPH_HASH    = GLYPH5(".#.#.","#####",".#.#.","#####",".#.#.");
 static const Glyph GLYPH_PERCENT = GLYPH5("##..#","##.#.","..#..",".#.##","#..##");
 static const Glyph GLYPH_AMP     = GLYPH5(".##..","#..#.",".##..","#.#.#",".###.");

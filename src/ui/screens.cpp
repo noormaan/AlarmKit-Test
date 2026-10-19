@@ -98,7 +98,7 @@ void draw_home(Renderer &r, const HomeData &d)
     }
 
     // --- Mode indicator (right-aligned, box 45..49) ---
-    const Glyph *modeGlyph = ui_glyph(d.mode_glyph);
+    const Glyph *modeGlyph = d.mode_glyph;
     if (modeGlyph) {
         r.draw_glyph(modeGlyph, MODE_INDICATOR_X, BATTERY_TEXT_Y);
     }
@@ -169,7 +169,7 @@ void init_home(HomeState &s)
     s.last_weekday = -1;
     s.last_battery = -1;
     s.last_charging = false;
-    s.last_mode = '\0';
+    s.last_mode = nullptr;
 }
 
 // Redraw a single clock digit at (bx, CLOCK_Y): clear 10x10 region + draw.
@@ -286,7 +286,7 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
     // Mode indicator: redraw when it changes.
     if (d.mode_glyph != s.last_mode) {
         r.clear_region(MODE_INDICATOR_X, BATTERY_TEXT_Y, 5, 5);
-        const Glyph *g = ui_glyph(d.mode_glyph);
+        const Glyph *g = d.mode_glyph;
         if (g) {
             r.draw_glyph(g, MODE_INDICATOR_X, BATTERY_TEXT_Y);
         }
@@ -322,10 +322,10 @@ bool update_home(Renderer &r, const HomeData &d, HomeState &s)
 // Mode catalog (C3)
 // ---------------------------------------------------------------------------
 const ModeInfo MODES[WATCHFUL_NUM_MODES] = {
-    { "DHYN", '*' },
-    { "ACTV", '@' },
-    { "SLEP", '%' },
-    { "STOP", 'X' },
+    { "DHYN", &GLYPH_DHYN },   // new artwork, from DHYN.svg
+    { "ACTV", &GLYPH_AT },
+    { "SLEP", &GLYPH_STAR },   // the previous DHYN star
+    { "STOP", &GLYPH_X },
 };
 
 // ---------------------------------------------------------------------------
@@ -363,7 +363,7 @@ void draw_mode_selector(Renderer &r, int active, bool sound,
         int by = SEL_ROW_FIRST + i * SEL_ROW_PITCH;
 
         // Mode icon (5x5 UI glyph).
-        const Glyph *icon = ui_glyph(MODES[i].icon);
+        const Glyph *icon = MODES[i].icon;
         if (icon) {
             r.draw_glyph(icon, SEL_ICON_X, by);
         }

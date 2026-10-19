@@ -20,7 +20,7 @@ typedef struct {
     int weekday;       // 0..6 (Mon=0 .. Sun=6) -> 3-letter abbrev
     int battery_pct;   // 0..100
     bool charging;     // charging indicator shown
-    char mode_glyph;   // mode indicator char ('*' DHYN, '@' ACTV, '%' SLEP, 'X' STOP)
+    const Glyph *mode_glyph;   // mode indicator glyph (MODES[..].icon)
 } HomeData;
 
 // Day-of-week abbreviations (weekday 0=Mon ... 6=Sun), UI Font.
@@ -44,7 +44,7 @@ typedef struct {
     int last_weekday;
     int last_battery;
     bool last_charging;
-    char last_mode;
+    const Glyph *last_mode;
 } HomeState;
 
 void init_home(HomeState &s);
@@ -64,12 +64,12 @@ void draw_home_char_highlight(Renderer &r, const HomeData &d, int region,
 #define WATCHFUL_NUM_MODES 4
 
 typedef struct {
-    const char *name;    // selector name (<=5 chars)
-    char icon;           // UI-Font glyph char for the mode icon/indicator
+    const char *name;        // selector name (<=5 chars)
+    const Glyph *icon;       // UI-Font glyph for the mode icon/indicator
 } ModeInfo;
 
-// The 4 modes, in selector order: DHYN(*), ACTV(@), SLEP(%), STOP(X).
-// (GNRL(#) was removed 2026-10.)
+// The 4 modes, in selector order: DHYN (SVG icon), ACTV (@), SLEP (star),
+// STOP (X). (GNRL was removed 2026-10.)
 extern const ModeInfo MODES[WATCHFUL_NUM_MODES];
 
 // ---------------------------------------------------------------------------
