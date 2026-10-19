@@ -62,6 +62,24 @@ static void selector_bar(int cueMode, SelectorBar &bar, int &value)
     }
 }
 
+// ACTV is a CONTINUOUS cue that must be started explicitly (DHYN and the silent
+// modes need no such kick). Call whenever the cueing mode may have become ACTV:
+// mode selection, SLEP entry, and SLEP restore. The engine's mode must already
+// be set. Without this, SLEP entered from ACTV silenced it for the whole first
+// hour.
+static void ensure_actv_cue(int cueMode)
+{
+    if (cueMode != MODE_ACTV) {
+        return;
+    }
+    if (modeState.output() == OUTPUT_SND) {
+        sound.start(CUE_ACTV);
+    } else {
+        haptics.set_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
+        haptics.start(CUE_ACTV);
+    }
+}
+
 // Battery read throttle: battery % changes slowly; reading the PMU every
 // ~5s is plenty and avoids I2C churn each loop.
 #define BATTERY_READ_MS 5000UL
@@ -282,19 +300,12 @@ void loop()
                     changed = true;
                 }
                 if (changed) {
-                    // The mode switch / output change cuts any running pattern.
+                    // The mode switch / output change cuts any running pattern,
+                    // then restarts ACTV if it is (now) the cueing mode — which
+                    // also covers entering SLEP from ACTV.
                     haptics.stop();
                     sound.stop();
-                    if (modeState.active() == MODE_ACTV) {
-                        // ACTV runs CONTINUOUSLY from the moment it's selected,
-                        // on the chosen output, with the period step's gap.
-                        if (modeState.output() == OUTPUT_SND) {
-                            sound.start(CUE_ACTV);
-                        } else {
-                            haptics.set_gap_ms((uint32_t)modeState.actv_step() * 1000UL);
-                            haptics.start(CUE_ACTV);
-                        }
-                    }
+                    ensure_actv_cue(intervalEngine.mode());
                     screenChanged = true;      // redraw indicators
                 }
             }
@@ -355,6 +366,7 @@ void loop()
                 intervalEngine.set_mode(slepPrevMode);
                 haptics.stop();
                 sound.stop();
+                ensure_actv_cue(slepPrevMode);        // ACTV must be re-kicked
                 screenChanged = true;
                 Serial.printf("SLEP over -> mode %d\n", slepPrevMode);
             } else if (elapsed >= SLEP_ACTIVE_MIN && slepPhase != 2) {
