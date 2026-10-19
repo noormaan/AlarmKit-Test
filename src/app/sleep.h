@@ -31,6 +31,11 @@
 #define RELEASE_DELAY_MS  2000UL
 #define RELEASE_SETTLE_MS 50UL
 
+// While a continuous mode (ACTV) runs, the CPU must stay awake to drive the
+// motor, but the display isn't needed. The backlight is switched off, and lit
+// again for this long after a real touch so the user can navigate.
+#define SCREEN_OFF_GRACE_MS 10000UL
+
 class SleepController {
 public:
     // Called on every touch (restarts the idle timer).
@@ -65,13 +70,25 @@ public:
     //   false = woke by TIMER (display off; caller checks cues, re-sleeps)
     bool update(bool hapticRunning);
 
+    // Screen management for a continuous mode (ACTV) that keeps the CPU awake
+    // but doesn't need the display: darken the backlight, and light it again
+    // for SCREEN_OFF_GRACE_MS after each real touch (so the user can navigate
+    // to the selector) and after the mode ends. Only undoes darkening that IT
+    // did, so a timer-wake sleep still keeps the screen dark.
+    // `active` = a continuous screen-unneeded mode is running.
+    void update_screen_off(bool active);
+
 private:
     uint32_t lastTouchMs_ = 0;
+    uint32_t lastRealTouchMs_ = 0;  // last real touch (idle timer is refreshed
+                                    // every loop during a cue, so it can't be
+                                    // used for the screen-off grace)
     bool editActive_ = false;
     bool sleeping_ = false;
     bool wokeByTouch_ = false;
     bool woke_ = false;       // update() slept + woke this call
     bool displayOn_ = true;   // display backlight state
+    bool contScreenOff_ = false;  // WE darkened the screen for a continuous mode
 };
 
 #endif // WATCHFUL_SLEEP_H

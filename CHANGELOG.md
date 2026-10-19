@@ -12,6 +12,30 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-10-19 — ACTV: switch the backlight off for the session
+
+ACTV keeps the CPU awake for the whole session (it must drive the DRV2605 over
+I2C), so it can never light-sleep — and until now that meant the **screen stayed
+lit for the full 30 minutes** even though ACTV doesn't need it.
+
+- `src/app/sleep.{h,cpp}`: new `update_screen_off(active)`. While a continuous
+  screen-unneeded mode (ACTV) runs, the **backlight rail is switched off**; it
+  is re-lit for `SCREEN_OFF_GRACE_MS` (10 s, same as the idle delay) after each
+  real touch — so the user can still navigate to the selector — and when the
+  mode ends (expiry, mode switch, quiet hours).
+- Tracks `lastRealTouchMs_` separately, because a running cue refreshes the
+  normal idle timer every loop and would otherwise keep the screen lit forever.
+- Only undoes darkening it did itself (`contScreenOff_`), so a genuine
+  timer-wake sleep still keeps the screen dark.
+- `Watchful.ino`: calls it each loop with `modeState.active() == MODE_ACTV`
+  (applies to ACTV on either output).
+- Rationale: with ACTV unable to sleep, the backlight is the only power saving
+  left for the session — the motor keeps the CPU awake regardless.
+- Docs synced: `C3`, `C8`, `PROJECT_STATE`, this changelog.
+- Compiles clean: 44% flash / 44% DRAM. **Compiled; not yet flashed.**
+
+---
+
 ## 2026-10-19 — Haptics drive rework (closed-loop, explicit voltage, sleep fix)
 
 Targets the weak / inconsistent vibration ("dies down over time, sometimes

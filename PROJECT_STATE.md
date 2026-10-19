@@ -203,6 +203,11 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 - **Release-delay (~2 s)** before sleeping is required (low TP_INT would otherwise
   instant-wake → screen blink).
 - **Brightness locked at 10% (26/255)** awake and on wake.
+- **ACTV darkens the screen:** ACTV keeps the CPU awake to drive the motor for
+  the whole session (it can never light-sleep), so the **backlight is switched
+  off** while it runs — re-lit for `SCREEN_OFF_GRACE_MS` (10 s) after each touch
+  and when the mode ends. Implemented by `SleepController::update_screen_off()`;
+  it only undoes its own darkening, so a timer-wake sleep still stays dark.
 
 ### Edit mode
 - **Enter:** triple-tap *anywhere* on Home. **Select:** tap a character (its unlit
@@ -234,6 +239,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | `SLEEP_IDLE_MS` | 10000 | `sleep.h` |
 | `SLEEP_TIMER_US` | 30 s | `sleep.h` |
 | `RELEASE_DELAY_MS` | 2000 | `sleep.h` |
+| `SCREEN_OFF_GRACE_MS` | 10000 (ACTV screen-off re-light) | `sleep.h` |
 | `QUIET_HOURS_END` | 8 | `Watchful.ino` |
 | `RTC_READ_MS` | 250 | `Watchful.ino` |
 | `BATTERY_READ_MS` | 5000 | `Watchful.ino` |

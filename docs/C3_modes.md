@@ -79,7 +79,7 @@ Applies to: Watchful V1 hard-coded modes.
 - **Flow:** watch asleep → timer wakes CPU → CPU checks RTC → if cue due, runs the mode's cue → CPU re-sleeps with the timer again.
 - **GNRL:** CPU stays awake for the **full cue** — 10 triggers × (1 s effect + 1 s gap) ≈ **19 s**, plus the 2 s post-cue linger — because the CPU must drive the DRV2605 over I2C the whole time. A **touch can stop the cue** while the CPU is awake.
 - **DHYN:** CPU wakes only for the **~6 s cue** (3 triggers), plus linger, then re-sleeps. Naturally more power-efficient (less awake time).
-- **ACTV:** continuous trigger loop — the CPU stays awake driving the output for the whole 30-min session.
+- **ACTV:** continuous trigger loop — the CPU stays awake driving the output for the whole 30-min session, so it cannot sleep. The **backlight is switched off** for the session (the display isn't needed); it re-lights for ~10 s after a touch and when the mode ends.
 - **Touch during sleep with no cue happening:** just wakes the display (it does not stop anything — nothing is running). Touch only stops a cue while the CPU is awake and one is running.
 
 ## Output channel (vibration or bell)

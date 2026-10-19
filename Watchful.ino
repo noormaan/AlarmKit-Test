@@ -444,6 +444,13 @@ void loop()
     }
     screenChanged = false;
 
+    // ACTV keeps the CPU awake to drive the motor for the whole session, but
+    // the display isn't needed: darken the backlight while it runs (re-lit for
+    // a grace period after each touch, and when the mode ends). This is the
+    // only power saving available for ACTV — it can't sleep, or the vibration
+    // would stop.
+    sleepCtrl.update_screen_off(modeState.active() == MODE_ACTV);
+
     // Auto-sleep: 10s idle -> light sleep (timer + touch wake). Not while a
     // haptic pattern runs or during edit mode (C7).
     sleepCtrl.set_edit_active(editing);
