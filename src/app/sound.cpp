@@ -51,6 +51,8 @@ void Sound::start(CueType cue)
     instance.powerControl(POWER_SPEAK, true);
     delay(AMP_WAKE_MS);
 
+    // A new play picks up the latest volume setting.
+    volume_ = pendingVolume_;
     repeatsLeft_ = repeats;
     pos_ = 0;
     draining_ = false;
@@ -62,7 +64,9 @@ void Sound::set_volume(int pct)
 {
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
-    volume_ = pct;
+    // Pending: applied at the next play / repetition, so the bell already
+    // sounding keeps the volume it started with.
+    pendingVolume_ = pct;
 }
 
 void Sound::stop()
@@ -115,7 +119,10 @@ void Sound::update()
             draining_ = true;
             drainEndMs_ = now + AMP_DRAIN_MS;
         } else {
-            pos_ = 0;   // next repetition (or continuous loop)
+            // Next repetition (or continuous loop): pick up any pending volume
+            // change at the round boundary, never mid-strike.
+            volume_ = pendingVolume_;
+            pos_ = 0;
         }
     }
 }

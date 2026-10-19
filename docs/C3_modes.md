@@ -93,6 +93,9 @@ Applies to: Watchful V1 hard-coded modes.
   sound (C2 §4). Default **50%**, **not persisted**. The MAX98357A has no gain
   register, so the PCM is scaled in software as it is streamed
   (`Sound::set_volume()`); scaling only attenuates, so it cannot clip.
+  A change applies from the **next** play — and, for ACTV's continuous loop, the
+  **next repetition** — never mid-strike: a bell already sounding finishes at
+  the volume it started with.
 
 ## Quiet hours / charging
 

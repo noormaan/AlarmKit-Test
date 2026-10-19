@@ -12,6 +12,19 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-10-19 — Sound volume changes apply on the next round
+
+- `src/app/sound.{h,cpp}`: `set_volume()` is now **pending** — it does not touch
+  the audio already streaming. The value is picked up at the start of the next
+  play, and, for ACTV's continuous loop, at the next repetition. A bell already
+  sounding finishes at the volume it started with, instead of stepping mid-decay.
+- Implemented with `pendingVolume_` applied in `start()` and at the repetition
+  boundary in `update()`.
+- Docs synced: `C3`, `PROJECT_STATE`, this changelog.
+- Compiles clean: 44% flash / 44% DRAM. **Compiled; not yet flashed.**
+
+---
+
 ## 2026-10-19 — ACTV: switch the backlight off for the session
 
 ACTV keeps the CPU awake for the whole session (it must drive the DRV2605 over

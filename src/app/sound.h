@@ -32,9 +32,13 @@ public:
     // One-time setup: rail off, I2S TX retuned to the bell's format.
     void begin();
 
-    // Playback volume, 0..100 (%). The MAX98357A has no gain register, so the
-    // PCM is scaled in software as it is copied to the I2S ring. Applied to
-    // streamed audio immediately.
+    // Set the playback volume, 0..100 (%). The MAX98357A has no gain register,
+    // so the PCM is scaled in software as it is copied to the I2S ring.
+    //
+    // The value is PENDING: it takes effect at the start of the next play and,
+    // for a looping cue (ACTV), at the next repetition. A bell already sounding
+    // finishes at the volume it started with — changing it mid-strike would be
+    // audible as a step in the decay.
     void set_volume(int pct);
 
     // Start the cue's sound pattern (stops any running playback first).
@@ -55,7 +59,8 @@ private:
     uint32_t pos_ = 0;          // next mono sample index
     bool draining_ = false;     // last sample queued; wait out the DMA tail
     uint32_t drainEndMs_ = 0;
-    int volume_ = 100;          // 0..100; set from ModeState at boot
+    int volume_ = 100;          // volume the current play started with
+    int pendingVolume_ = 100;   // applied at the next play / repetition
 };
 
 #endif // WATCHFUL_SOUND_H

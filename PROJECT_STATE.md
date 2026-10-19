@@ -176,7 +176,9 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 - **Sound volume:** 0–100% in 10% steps, set by the Mode Selector's volume bar
   (shown only in audio mode). Default 50%, **not persisted**. The MAX98357A has
   no gain register, so `Sound` scales the PCM in software while streaming
-  (attenuate-only, so it cannot clip).
+  (attenuate-only, so it cannot clip). A change is **pending** until the next
+  play — and, for ACTV's loop, the next repetition — so a bell already sounding
+  finishes at the volume it started with.
 - **Sound patterns:** GNRL **1 bell** per 5-min cue (`a143a94`; note the build
   currently flashed to the watch still rings 3), DHYN 1 bell/min, ACTV continuous,
   STOP none.
