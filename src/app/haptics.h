@@ -45,6 +45,49 @@
 // into a near-sustained strong vibration.
 #define HAPTIC_BURST_PERIOD_MS 200UL
 
+// ---------------------------------------------------------------------------
+// DRV2605 drive configuration (written by Haptics::apply_config() at boot and
+// re-asserted after every power-cycle; see haptics.cpp).
+//
+// Voltage scale: ~21.3 mV per register step (TI DRV2605 datasheet).
+// ---------------------------------------------------------------------------
+
+// CONTROL3 (0x1D) baseline, written EXPLICITLY rather than read-modify-write:
+// 0x00 = ERM drive (LRA_DRIVE_MODE off), supply compensation ENABLED (bit 4
+// clear, so the drive does not simply follow the supply sag), RTP format off,
+// PWM output, LRA open-loop off. A failed I2C read would otherwise let a
+// garbage 0xFF be inherited. The loop-mode bit below is OR'd into this.
+#define HAPTIC_CONTROL3_BASE 0x00
+
+// ERM loop mode (CONTROL3 bit 5):
+//   0 = CLOSED-LOOP. The chip watches the motor's back-EMF and regulates the
+//       drive to RATED_VOLTAGE, so the buzz keeps the same strength as the
+//       battery sags or the motor warms. This is what fixes "sometimes strong,
+//       sometimes not".
+//   1 = OPEN-LOOP. The output follows the supply (what the library's useERM()
+//       selects, and TI's recommendation for ERM + ROM waveforms). Flip this
+//       to 1 if closed-loop behaves badly and we need to compare.
+#define HAPTIC_ERM_OPEN_LOOP 0
+
+// RATED_VOLTAGE (0x16) — the closed-loop target. 0x8D ≈ 3.0 V, a typical coin
+// ERM's rated voltage. (Ignored by the chip in open-loop, where OD_CLAMP sets
+// the drive instead.)
+#define HAPTIC_RATED_VOLTAGE 0x8D
+
+// OD_CLAMP (0x17) — ceiling on the drive voltage. In OPEN-LOOP this IS the
+// drive level; in closed-loop it caps the peaks (and must be >= RATED_VOLTAGE
+// or it would throttle the target). 0x99 ≈ 3.26 V gives headroom for the
+// overdrive kick. Raise in small steps; watch motor heat in long ACTV runs.
+#define HAPTIC_OD_CLAMP 0x99
+
+// OVERDRIVE (0x0D) — extra drive held at the clamp for the start of each
+// waveform, to break the ERM free of static friction. One step ≈ 5 ms, so 12
+// ≈ 60 ms. Without any overdrive this motor spins but does not vibrate.
+// Kept deliberately conservative: during ACTV the effect re-fires every
+// HAPTIC_BURST_PERIOD_MS, so a long kick puts the motor at the raised clamp for
+// a large duty cycle (heat). Raise in small steps only if it still feels weak.
+#define HAPTIC_OVERDRIVE 12
+
 class Haptics {
 public:
     // Start a cue pattern (non-blocking). Stops any running pattern first.
@@ -59,19 +102,33 @@ public:
     // Poll each loop; advances the pattern timing (non-blocking).
     void update();
 
-    // Calibrate the DRV2605 for the motor: switch to closed-loop smart-loop
-    // (which maintains CONSTANT vibration amplitude as the motor heats or the
-    // battery sags — fixing the "weakens after a few triggers" issue), run the
-    // chip's auto-calibration, and store the calibration results. Call once at
-    // boot and after every sleep wake (sleep power-cycles the chip).
+    // Configure and calibrate the DRV2605 for this motor: set the drive
+    // parameters (rated/clamp voltage, loop mode), run the chip's
+    // auto-calibration to measure the motor, and apply the working config.
+    // Call once at boot.
     void calibrate();
 
-    // Re-apply the stored calibration + closed-loop config after the DRV2605
-    // was power-cycled (e.g. after sleep). Returns true on success.
+    // Re-apply the drive configuration after the DRV2605 was power-cycled
+    // (light sleep switches its rail off, which clears every register).
+    // ALWAYS restores the working config — including the overdrive kick —
+    // even if boot calibration failed, so the motor can never silently end up
+    // un-driven. Returns true if the config was written.
     bool apply_calibration();
 
 private:
     void fire(bool on);
+
+    // Write the full drive configuration (rated/clamp voltage, loop mode, the
+    // calibration results when we have them, overdrive kick, INTTRIG mode and
+    // ROM library 1). Called at the end of calibrate() and again after every
+    // power-cycle, so a reset chip is always restored to a working state.
+    void apply_config();
+
+    // Effective ERM loop mode. Closed-loop regulates using the motor's
+    // back-EMF, so it NEEDS the auto-calibration results: if calibration
+    // failed we fall back to open-loop (which needs no feedback data) rather
+    // than let the chip regulate blind.
+    bool erm_open_loop() const { return HAPTIC_ERM_OPEN_LOOP || !calibrated_; }
 
     bool active_ = false;
     CueType cue_ = CUE_NONE;

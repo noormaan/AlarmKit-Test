@@ -25,15 +25,16 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 
 ## 2. Current status at a glance
 
-- **Branch:** `main`. 2026-09-21 commits: `a143a94` GNRL bell 1 ring, `61e704f`
-  specs synced to the code, the CHANGELOG/PROJECT_STATE handoff, `e160d65` STOP
-  no-timeout, and the **audio volume bar** (this commit). Prior: `fd4883b`
+- **Branch:** `main`. This session: `a143a94` GNRL bell 1 ring, `61e704f` specs
+  synced, `a811142` handoff docs, `e160d65` STOP no-timeout, `6e9b888` audio
+  volume bar, `d55f4a8` widened volume touch target, `08f5192` flash gotcha, and
+  the **haptics drive rework** (committed with this doc update). Prior: `fd4883b`
   (sound alerts).
-- **Working tree:** no uncommitted code — only the untracked artifacts below.
-- **On the device:** flashed **2026-09-28** with the current HEAD build
-  (`6e9b888`, 44% flash / 44% DRAM, hash-verified) — 1-ring GNRL, STOP with no
-  timeout, and the volume bar. (An earlier attempt that day flashed a stale
-  artifact and showed none of it — see the `--export-binaries` gotcha in §3.)
+- **Working tree:** clean (only the untracked artifacts below).
+- **On the device:** the last **flashed** build is `d55f4a8` (flashed
+  2026-09-28, hash-verified). The **haptics drive rework is compiled but NOT
+  flashed yet** — it is waiting on the watch (closed-loop, explicit
+  rated/clamp voltage, overdrive 12).
 - **Untracked artifacts** (not in git): `.backup/` (whole dir),
   `test_build/audio_validation/`, `test_build/effect_audition/`. Note:
   `test_build/hw_validation/hw_validation.ino` and
@@ -42,10 +43,11 @@ meditation prompt (DHYN), haptics-as-meditation-object (ACTV), and a mute (STOP)
 - **Empty files:** `README.md`, `DECISIONS.md`, `LICENSE` are 0 bytes.
 - **Toolchain is healthy:** clean compile, 44% flash, 44% DRAM.
 
-Next action is almost certainly: **verify the flashed build on-device** — GNRL
-rings once, **STOP stays stopped** until you switch mode, and the **volume bar**
-appears at the bottom of the Mode Selector (and steps the bell volume) once a
-mode is set to sound.
+Next action is almost certainly: **flash the compiled haptics build** and judge
+the vibration by feel — stronger and *consistent* (the point of closed-loop), and
+no motor heat during a long ACTV session. If it is still weak, raise
+`HAPTIC_OVERDRIVE` / `HAPTIC_OD_CLAMP` in small steps; if it behaves oddly, set
+`HAPTIC_ERM_OPEN_LOOP 1` to compare.
 
 ---
 
@@ -81,8 +83,9 @@ arduino-cli upload -p /dev/cu.usbmodem1101 \
 > ```
 > ls -la build/esp32.esp32.twatchs3/Watchful.ino.bin   # mtime must be "now"
 > ```
-> (Handy check: the exported `.bin` is exactly **246 bytes larger** than the
-> `Sketch uses N bytes` figure the compile prints.)
+> (The exported `.bin` is a few hundred bytes larger than the `Sketch uses N
+> bytes` figure — around +240 to +250, but **it is not constant** (observed +246
+> and +242), so don't check an exact delta. Check the mtime.)
 
 **Download-mode quirk:** upload sometimes fails with *"No serial data received"*
 (the chip didn't enter download mode). Fix: unplug USB → hold the internal
@@ -222,6 +225,10 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 | `HAPTIC_GAP_MS` | 1000 | `haptics.h` |
 | `HAPTIC_BURST_PERIOD_MS` | 200 (5 pulses/trigger) | `haptics.h` |
 | `HAPTIC_END_LINGER_MS` | 2000 | `haptics.h` |
+| `HAPTIC_ERM_OPEN_LOOP` | 0 (closed-loop; 1 = open-loop) | `haptics.h` |
+| `HAPTIC_RATED_VOLTAGE` | 0x8D (≈3.0 V, closed-loop target) | `haptics.h` |
+| `HAPTIC_OD_CLAMP` | 0x99 (≈3.26 V ceiling) | `haptics.h` |
+| `HAPTIC_OVERDRIVE` | 12 (≈60 ms kick at the clamp) | `haptics.h` |
 | `ACTV_DURATION_S` | 1800 | `interval.h` |
 | (STOP has no duration — it stays until you switch mode) | — | `interval.h` |
 | `SLEEP_IDLE_MS` | 10000 | `sleep.h` |
@@ -271,12 +278,36 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 - LVGL is pumped by the loop (`lv_timer_handler()`); `renderer.flush()` does not.
 
 **Haptics (the biggest saga)**
-- Effect 88 then 80 failed over time; final solution = **effect 16 (1000 ms Alert)
-  + boot auto-calibration (closed-loop) + overdrive boost + chained overdrive
+- Effect 88 then 80 failed over time; the working setup is **effect 16 (1000 ms
+  Alert) + boot auto-calibration + an explicit drive config + chained overdrive
   burst**. Without overdrive this ERM **spins but does not vibrate**.
+- **The drive config is explicit** (`HAPTIC_*` in `haptics.h`, written only by
+  `Haptics::apply_config()`): **closed-loop** (`HAPTIC_ERM_OPEN_LOOP 0`, so
+  strength holds as the battery sags / the motor warms), `RATED_VOLTAGE 0x8D`
+  (≈3.0 V), `OD_CLAMP 0x99` (≈3.26 V), `OVERDRIVE 12` (≈60 ms kick), and
+  `CONTROL3` from an explicit baseline (0x00 = ERM drive, supply compensation
+  on) rather than read-modify-write.
+  - **Open-loop fallback:** closed-loop regulates from the auto-calibration
+    data, so if boot calibration failed `erm_open_loop()` forces open-loop
+    rather than regulating blind.
+  - History: until 2026-10 the code **forced open-loop** and never set
+    RATED/OD_CLAMP (factory defaults), while the docs claimed "closed-loop" —
+    open-loop is what let the buzz follow the supply. Register knobs by loop
+    mode: open-loop → `OD_CLAMP` sets the drive; closed-loop → `RATED_VOLTAGE`
+    is the target and `OD_CLAMP` caps it. Flip `HAPTIC_ERM_OPEN_LOOP` to 1 to
+    compare (TI recommends open-loop for ERM + ROM waveforms).
+- **The PMU cannot reprioritize the motor.** `POWER_HAPTIC_DRIVER` = **BLDO2** =
+  the DRV2605 *enable* pin; the motor's drive comes from the chip's own output
+  stage off the 3V3 rail. So there is no power-management lever here — only the
+  registers above.
 - Trigger-count model (chip owns duration); don't go back to firmware-timed ON/OFF.
-- Re-apply calibration **only after a real sleep** (`woke()`), never every loop
-  (that writes MODE=0x00 ~50×/s and aborts a drive).
+- **Sleep power-cycles the chip** (the rail is switched off), which clears every
+  register — the library's init even zeroes OVERDRIVE. `apply_calibration()` now
+  **always** restores the config via `apply_config()`, calibration or not;
+  it previously bailed out when calibration had failed, silently dropping the
+  kick and leaving the motor "spinning but not vibrating". Still re-applied only
+  after a **real** sleep (`woke()`), never every loop (writing MODE=0x00 ~50×/s
+  aborts a drive).
 
 **Sleep / input**
 - Light sleep + **timer** wake only. **RTC-alarm wake does not work** (wake cause 0).

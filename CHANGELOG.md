@@ -12,6 +12,43 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-10-19 — Haptics drive rework (closed-loop, explicit voltage, sleep fix)
+
+Targets the weak / inconsistent vibration ("dies down over time, sometimes
+strong, sometimes not, better after charging").
+
+- **`src/app/haptics.{h,cpp}`** — the DRV2605 drive is configured explicitly
+  instead of inheriting chip defaults:
+  - **Closed-loop** (`HAPTIC_ERM_OPEN_LOOP 0`): the chip regulates to
+    RATED_VOLTAGE using the motor's back-EMF, so strength stays constant as the
+    battery sags or the motor warms. The code (and LilyGoLib's `useERM()`)
+    previously **forced open-loop** and the docs wrongly claimed closed-loop —
+    that is what let the buzz follow the supply.
+  - **`RATED_VOLTAGE 0x8D`** (≈3.0 V) and **`OD_CLAMP 0x99`** (≈3.26 V) are now
+    set; they had been left at factory defaults and never configured.
+  - **`OVERDRIVE` 8 → 12** (~60 ms kick), kept deliberately conservative because
+    ACTV re-fires every 200 ms (heat).
+  - **`CONTROL3` written from an explicit baseline** (0x00 = ERM drive, supply
+    compensation on) instead of read-modify-write: a failed I2C read could
+    otherwise have written 0xDF (LRA drive mode on an ERM, supply compensation
+    off).
+  - New **`apply_config()`** is the single source of truth for the drive
+    registers. `calibrate()` now sets the drive inputs *before* auto-cal, and
+    **`apply_calibration()` always restores the config** — it used to return
+    early when boot calibration had failed, silently dropping the overdrive kick
+    after the first sleep (the motor then "spins but does not vibrate").
+  - **Open-loop fallback:** closed-loop regulates from the auto-calibration
+    data, so if boot calibration fails the code forces open-loop rather than
+    regulating blind.
+- Recorded: `POWER_HAPTIC_DRIVER` (BLDO2) is only the DRV2605 *enable* pin, so
+  the PMU cannot "prioritize" the motor — the registers above are the only lever.
+- Docs synced: `C3`, `PROJECT_STATE` (flash-check correction in §3, constants in
+  §6, lessons in §8), this changelog.
+- Compiles clean: 44% flash / 44% DRAM. **Compiled; not yet flashed** (waiting
+  for the watch to be connected).
+
+---
+
 ## 2026-09-28 — Widen the volume bar's touch target
 
 - `VOL_TAP_PAD_BOXES = 2` (`src/ui/screens.{h,cpp}`): the **drawn** volume bar is

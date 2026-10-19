@@ -5,15 +5,17 @@
  * its own 1-second duration. The firmware only fires the trigger, waits a
  * fixed gap, and counts triggers per cue. No firmware-timed ON phase.
  *
- * CALIBRATION (2026-08-11, deep-analysis fix): the driver ships in ERM
- * OPEN-LOOP mode (LilyGoLib initImpl sets ERM_OPEN_LOOP) with no calibration.
- * In open-loop, the chip applies a fixed voltage and does NOT compensate as
- * the motor heats up or the battery sags — so after a few sustained triggers
- * the motor's vibration weakens, recovering only when it cools (power-cycle).
- * Fix: run the chip's auto-calibration and use CLOSED-LOOP smart-loop mode,
- * which monitors the motor's back-EMF and maintains CONSTANT vibration
- * amplitude. Calibration results are stored and re-applied after sleep
- * power-cycles the chip.
+ * DRIVE CONFIG (reworked 2026-10): LilyGoLib's initImpl() leaves the driver in
+ * ERM OPEN-LOOP with factory-default voltages and no calibration. Open-loop
+ * means the output simply follows the supply, so the buzz weakens as the
+ * battery sags or the motor warms — "sometimes strong, sometimes not". We
+ * instead auto-calibrate the motor and drive it CLOSED-LOOP (the chip regulates
+ * to a constant amplitude using the motor's back-EMF), with RATED_VOLTAGE /
+ * OD_CLAMP / OVERDRIVE configured explicitly (HAPTIC_* in haptics.h).
+ *
+ * The whole configuration is written by apply_config(), which runs at boot and
+ * is re-applied after every sleep power-cycle (light sleep switches the driver
+ * rail off, clearing its registers — the library's init even zeroes OVERDRIVE).
  */
 
 #include "haptics.h"
@@ -88,75 +90,101 @@ void Haptics::fire(bool on)
     }
 }
 
+void Haptics::apply_config()
+{
+    // Drive voltage. In CLOSED-LOOP, RATED_VOLTAGE is the target the chip
+    // regulates to and OD_CLAMP caps it; in OPEN-LOOP, OD_CLAMP alone sets the
+    // drive level. Both come from the HAPTIC_* constants (haptics.h), so the
+    // motor drive is configured here rather than inherited from chip defaults.
+    drv_write_reg(DRV2605_REG_RATEDV, HAPTIC_RATED_VOLTAGE);
+    drv_write_reg(DRV2605_REG_CLAMPV, HAPTIC_OD_CLAMP);
+
+    // The auto-calibration results measured for THIS motor. Only meaningful
+    // when calibration succeeded; without them the chip still drives (below).
+    if (calibrated_) {
+        drv_write_reg(DRV2605_REG_AUTOCALCOMP, calComp_);
+        drv_write_reg(DRV2605_REG_AUTOCALEMP, calBemf_);
+        drv_write_reg(DRV2605_REG_FEEDBACK, calFeedback_);
+        drv_write_reg(DRV2605_REG_CONTROL1, calControl1_);
+        drv_write_reg(DRV2605_REG_CONTROL2, calControl2_);
+    }
+
+    // ERM loop mode (CONTROL3 bit 5 = ERM_OPEN_LOOP). Closed-loop keeps the
+    // buzz at a constant strength as the battery sags / the motor warms, but it
+    // regulates from the auto-calibration data — if that failed, erm_open_loop()
+    // falls back to open-loop. The register is written from an explicit
+    // baseline (haptics.h) rather than read-modify-write, so a failed I2C read
+    // can't leave garbage behind.
+    calControl3_ = (uint8_t)(HAPTIC_CONTROL3_BASE |
+                             (erm_open_loop() ? 0x20 : 0x00));
+    drv_write_reg(DRV2605_REG_CONTROL3, calControl3_);
+
+    // Overdrive kick (without it this motor spins but does not vibrate) and
+    // INTTRIG playback from ROM library 1.
+    drv_write_reg(DRV2605_REG_OVERDRIVE, HAPTIC_OVERDRIVE);
+    drv_write_reg(DRV2605_REG_MODE, 0x00);      // internal trigger, out of standby
+    drv_write_reg(DRV2605_REG_LIBRARY, 0x01);   // ROM library 1
+}
+
 void Haptics::calibrate()
 {
-    // TI DRV2605 auto-calibration procedure (datasheet 7.5.6):
-    // 1. out of standby, mode = auto-calibration (0x07).
+    // Set the drive inputs BEFORE calibrating: the chip calibrates around
+    // RATED_VOLTAGE / OD_CLAMP (previously these were left at the factory
+    // defaults and never configured for this motor), and auto-cal runs with
+    // the intended loop mode.
+    calControl3_ = (uint8_t)(HAPTIC_CONTROL3_BASE |
+                             (HAPTIC_ERM_OPEN_LOOP ? 0x20 : 0x00));
+    drv_write_reg(DRV2605_REG_RATEDV, HAPTIC_RATED_VOLTAGE);
+    drv_write_reg(DRV2605_REG_CLAMPV, HAPTIC_OD_CLAMP);
+    drv_write_reg(DRV2605_REG_CONTROL3, calControl3_);
+
+    // TI DRV2605 auto-calibration procedure (datasheet 7.5.6): ERM mode
+    // (N_ERM_LRA=0, set by the library's useERM), mode = auto-calibration
+    // (0x07), then GO = 1.
     drv_write_reg(DRV2605_REG_MODE, 0x07);
-    // 2. Input parameters for auto-cal: ERM mode (N_ERM_LRA=0), brake factor
-    //    2, loop gain 2, BEMF gain 2 (defaults are valid for most actuators).
-    //    Rated voltage + clamp: use sensible full-scale values for a 3.3V-fed
-    //    ERM. RATED_VOLTAGE 0x3F default, OD_CLAMP 0x89 default — the chip
-    //    calibrates around these.
-    // 3. Set GO to start calibration.
     drv_write_reg(DRV2605_REG_GO, 0x01);
-    // 4. Wait for GO to self-clear (calibration complete). Datasheet: up to
-    //    ~1.2s worst case (AUTO_CAL_TIME). Poll with a timeout.
+
+    // Wait for GO to self-clear (calibration complete). Datasheet: up to
+    // ~1.2s worst case (AUTO_CAL_TIME). Poll with a timeout.
     uint32_t start = millis();
     while (drv_read_reg(DRV2605_REG_GO) & 0x01) {
         if (millis() - start > 1500) break;   // safety timeout
         delay(10);
     }
-    // 5. Check DIAG_RESULT (status bit 3): 0 = passed, 1 = failed.
-    uint8_t status = drv_read_reg(DRV2605_REG_STATUS);
-    bool ok = !(status & 0x08);
 
-    // Store the calibration results + control registers so we can re-apply
-    // them after the chip is power-cycled (sleep turns off the haptic rail).
-    calRatedV_  = drv_read_reg(DRV2605_REG_RATEDV);
-    calClamp_   = drv_read_reg(DRV2605_REG_CLAMPV);
-    calComp_    = drv_read_reg(DRV2605_REG_AUTOCALCOMP);
-    calBemf_    = drv_read_reg(DRV2605_REG_AUTOCALEMP);
+    // DIAG_RESULT (status bit 3): 0 = passed, 1 = failed.
+    uint8_t status = drv_read_reg(DRV2605_REG_STATUS);
+    calibrated_ = !(status & 0x08);
+
+    // Store the results (measured for this motor) so they can be re-applied
+    // after every power-cycle.
+    calRatedV_   = drv_read_reg(DRV2605_REG_RATEDV);
+    calClamp_    = drv_read_reg(DRV2605_REG_CLAMPV);
+    calComp_     = drv_read_reg(DRV2605_REG_AUTOCALCOMP);
+    calBemf_     = drv_read_reg(DRV2605_REG_AUTOCALEMP);
     calFeedback_ = drv_read_reg(DRV2605_REG_FEEDBACK);
     calControl1_ = drv_read_reg(DRV2605_REG_CONTROL1);
     calControl2_ = drv_read_reg(DRV2605_REG_CONTROL2);
-    calControl3_ = drv_read_reg(DRV2605_REG_CONTROL3);
+    // CONTROL3 is NOT read back: it is the value we set explicitly above, and
+    // a failed read (0xFF) would otherwise poison the config we re-apply.
 
-    if (ok) {
-        calibrated_ = true;
-        Serial.printf("DRV2605 calibrated: RATED=%02X CLAMP=%02X COMP=%02X BEMF=%02X\n",
-                      calRatedV_, calClamp_, calComp_, calBemf_);
-    } else {
-        Serial.println("DRV2605 calibration FAILED (DIAG_RESULT=1)");
-    }
+    Serial.printf("DRV2605 %s: RATED=%02X CLAMP=%02X COMP=%02X BEMF=%02X loop=%s\n",
+                  calibrated_ ? "calibrated" : "calibration FAILED (DIAG_RESULT=1)",
+                  calRatedV_, calClamp_, calComp_, calBemf_,
+                  erm_open_loop() ? "open" : "closed");
 
-    // Keep OPEN-LOOP (datasheet: recommended for ERM + ROM libraries) but
-    // apply a startup overdrive boost so each trigger punches instead of
-    // ramping weakly. Overdrive time offset (0x0D) adds boost at waveform
-    // start; a modest value (e.g. 8 x 5ms = 40ms) helps the motor spin up.
-    drv_write_reg(DRV2605_REG_OVERDRIVE, 8);
-    calControl3_ = drv_read_reg(DRV2605_REG_CONTROL3) | 0x20;  // keep ERM open-loop
-    drv_write_reg(DRV2605_REG_CONTROL3, calControl3_);
-
-    // Re-arm the waveform for INTTRIG playback.
-    drv_write_reg(DRV2605_REG_MODE, 0x00);   // internal trigger, out of standby
-    drv_write_reg(DRV2605_REG_LIBRARY, 0x01); // library 1
+    // Apply the working configuration (voltage, loop mode, results, kick).
+    apply_config();
 }
 
 bool Haptics::apply_calibration()
 {
-    if (!calibrated_) return false;
-    drv_write_reg(DRV2605_REG_RATEDV, calRatedV_);
-    drv_write_reg(DRV2605_REG_CLAMPV, calClamp_);
-    drv_write_reg(DRV2605_REG_AUTOCALCOMP, calComp_);
-    drv_write_reg(DRV2605_REG_AUTOCALEMP, calBemf_);
-    drv_write_reg(DRV2605_REG_FEEDBACK, calFeedback_);
-    drv_write_reg(DRV2605_REG_CONTROL1, calControl1_);
-    drv_write_reg(DRV2605_REG_CONTROL2, calControl2_);
-    drv_write_reg(DRV2605_REG_CONTROL3, calControl3_);   // keep ERM open-loop
-    drv_write_reg(DRV2605_REG_OVERDRIVE, 8);             // startup boost
-    drv_write_reg(DRV2605_REG_MODE, 0x00);   // internal trigger, out of standby
-    drv_write_reg(DRV2605_REG_LIBRARY, 0x01);
+    // ALWAYS restore the working configuration, calibration or not. Light
+    // sleep switches the haptic rail off, which clears the chip's registers
+    // (the library's init zeroes OVERDRIVE). Returning early when
+    // !calibrated_ used to drop the overdrive kick after the first sleep and
+    // leave the motor "spinning but not vibrating" with no error.
+    apply_config();
     return true;
 }
 
