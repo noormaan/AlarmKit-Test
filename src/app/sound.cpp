@@ -12,6 +12,11 @@
 // Bell format (must match bell_pcm.h).
 #define SAMPLE_RATE 48000
 
+// Play only the first 3 s of the bell (the source is 6.21 s). Fade the last
+// 20 ms to zero so the truncation doesn't click.
+#define BELL_PLAY_SAMPLES  ((uint32_t)(SAMPLE_RATE * 3))
+#define BELL_FADE_SAMPLES  960UL   // 20 ms at 48 kHz
+
 // Stereo frames written per update(). ~21ms at 48kHz — larger than the loop
 // period so the I2S DMA ring never underruns between calls. write() blocks
 // until the data is queued, which self-paces playback to real time.
@@ -112,16 +117,23 @@ void Sound::update()
     }
 
     uint32_t frames = CHUNK_FRAMES;
-    if (pos_ + frames > BELL_PCM_SAMPLES) {
-        frames = BELL_PCM_SAMPLES - pos_;
+    if (pos_ + frames > BELL_PLAY_SAMPLES) {
+        frames = BELL_PLAY_SAMPLES - pos_;
     }
 
     // Mono PCM -> interleaved stereo (both slots), so the amp sees the full
     // amplitude regardless of its channel-select configuration, scaled by the
     // current volume (the amp has no gain register). volume_ <= 100, so this
     // only attenuates — no clipping.
+    const uint32_t fadeStart = BELL_PLAY_SAMPLES - BELL_FADE_SAMPLES;
     for (uint32_t i = 0; i < frames; i++) {
-        int32_t v = ((int32_t)BELL_PCM[pos_ + i] * volume_) / 100;
+        uint32_t idx = pos_ + i;
+        int32_t v = ((int32_t)BELL_PCM[idx] * volume_) / 100;
+        if (idx >= fadeStart) {
+            // Linear fade to zero over the last BELL_FADE_SAMPLES.
+            uint32_t into = idx - fadeStart;
+            v = v * (int32_t)(BELL_FADE_SAMPLES - into) / (int32_t)BELL_FADE_SAMPLES;
+        }
         stereoBuf[i * 2]     = (int16_t)v;
         stereoBuf[i * 2 + 1] = (int16_t)v;
     }
@@ -129,7 +141,7 @@ void Sound::update()
     instance.player.write((const uint8_t *)stereoBuf, frames * 4);
     pos_ += frames;
 
-    if (pos_ >= BELL_PCM_SAMPLES) {
+    if (pos_ >= BELL_PLAY_SAMPLES) {
         if (repeatsLeft_ > 0) {
             repeatsLeft_--;
         }
