@@ -12,6 +12,16 @@ the commit dates (`git log --date=short`).
 
 ---
 
+## 2026-10-19 — DHYN: one trigger per cue (was three)
+
+- `src/app/haptics.cpp`: `DHYN_TRIGGERS` 3 → **1**. Each DHYN cue is now a single
+  ~1 s effect (with its 5-pulse overdrive burst) instead of three in a row; the
+  cue cadence (every N minutes) is unchanged. The sound output was already a
+  single 3 s bell, so both outputs now match.
+- Compiled clean: 44% flash / 44% DRAM.
+
+---
+
 ## 2026-10-19 — Bell trimmed to its first 3 seconds
 
 - `src/app/sound.cpp`: playback stops at **3.0 s** (144,000 samples) instead of

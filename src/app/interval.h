@@ -6,7 +6,7 @@
  * needs. The haptics driver consumes the cue.
  *
  * Schedule (trigger-count model 2026-08-11; GNRL removed 2026-10):
- *   DHYN: every N minute marks (N = the DHYN period step, 1..10) -> 3 triggers.
+ *   DHYN: every N minute marks (N = the DHYN period step, 1..10) -> 1 trigger.
  *   ACTV: continuous trigger loop (haptics started on selection); auto-returns
  *         to STOP after 60:00.
  *   SLEP: not run by this engine. The app keeps the PREVIOUS mode running for
@@ -27,7 +27,7 @@
 // The haptic cue a mode needs right now.
 enum CueType {
     CUE_NONE = 0,
-    CUE_DHYN,         // 3 triggers, once per DHYN period
+    CUE_DHYN,         // 1 trigger, once per DHYN period
     CUE_ACTV,         // continuous trigger loop
 };
 

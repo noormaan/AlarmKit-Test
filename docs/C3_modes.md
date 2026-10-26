@@ -14,8 +14,8 @@ Applies to: Watchful V1 hard-coded modes.
 
 - **Haptic strength: full motor strength for ALL patterns.** The vibration must be clearly noticeable. There is no reduced-strength distinction between modes — only the duration/timing pattern differs.
 - Cues are scheduled against the watch's clock (time source = RTC / C7).
-- **Trigger-count model (2026-08-11).** The firmware does not time an ON/OFF phase. It fires the DRV2605 effect and the chip owns the duration. One **trigger** = effect 16 (1000 ms Alert, self-terminating) followed by a gap. A cue is a **count** of triggers: **DHYN 3**, **ACTV unbounded**.
-- **Gap = the mode's period step.** For DHYN it is 1 s between triggers (the step sets the *minutes between cues*). For ACTV the step sets the gap **between pulses**, in seconds.
+- **Trigger-count model (2026-08-11).** The firmware does not time an ON/OFF phase. It fires the DRV2605 effect and the chip owns the duration. One **trigger** = effect 16 (1000 ms Alert, self-terminating) followed by a gap. A cue is a **count** of triggers: **DHYN 1**, **ACTV unbounded**.
+- **The period step drives the cadence.** DHYN fires a single trigger and the step sets the *minutes between cues*. For ACTV the step sets the gap **between pulses**, in seconds.
 - **Sustained feel — overdrive burst (2026-08-12).** Within each trigger's 1 s window the effect is re-fired every `HAPTIC_BURST_PERIOD_MS = 200 ms` — 5 boosted pulses per trigger. Each re-fire re-applies the DRV2605 overdrive boost. **Without overdrive this ERM spins but does not vibrate** (static friction).
 - **Drive configuration (2026-10).** Closed-loop: the chip regulates to `RATED_VOLTAGE` (≈3.0 V) using the motor's back-EMF, capped by `OD_CLAMP` (≈3.26 V), with a ~60 ms overdrive kick. This keeps strength constant as the battery sags or the motor warms. If boot auto-calibration fails it falls back to open-loop. All of it lives in the `HAPTIC_*` constants and is re-applied after every sleep power-cycle (see `PROJECT_STATE.md`).
 - **Post-cue linger.** After a bounded cue's last trigger the watch stays awake `HAPTIC_END_LINGER_MS = 2000` so the tail finishes before auto-sleep.
@@ -29,7 +29,7 @@ Applies to: Watchful V1 hard-coded modes.
 | **Selector name** | `DHYN` | `ACTV` | `SLEP` | `STOP` |
 | **Icon** | SVG artwork (`GLYPH_DHYN`) | `@` | star (`GLYPH_STAR`) | `X` |
 | **Purpose** | Sitting meditation — bring focus back when it drifts | Haptics as the object of meditation | Wind down: keep the current mode while falling asleep, go silent during sleep, resume on waking | Pause all output |
-| **Pattern** | 3 triggers per cue | Continuous 1 s pulses | inherits the previous mode, then silence | none |
+| **Pattern** | 1 trigger per cue | Continuous 1 s pulses | inherits the previous mode, then silence | none |
 | **Period** | cue every **N minutes** (step 1–10, default **1**) | pulse every 1 s + **N-second gap** (step 1–10, default **10**) | 1 h inherit → 8 h silent → resume | no timeout |
 | **Auto-return** | — | **DHYN** after **60:00** | restores the previous mode after 9 h | — |
 | **Output** | vibration or bell | vibration or bell | inherits the previous mode's | none |
@@ -39,7 +39,7 @@ Order on the selector: **DHYN, ACTV, SLEP, STOP** (STOP last).
 ## DHYN — behavior
 
 - **Purpose:** active sitting meditation — the every-cue feedback pulls drifting focus back.
-- **Every N minutes** (the period step; N = 1–10, default 1): fire **3 triggers** of the effect, self-ending. Cues fire on minute marks divisible by N (step 1 → every minute).
+- **Every N minutes** (the period step; N = 1–10, default 1): fire **1 trigger** of the effect (a single ~1 s buzz with its 5-pulse overdrive burst), self-ending. Cues fire on minute marks divisible by N (step 1 → every minute).
 - **Sound output:** **one bell** per cue — the first **3 s** of the bell asset, with a 20 ms fade-out.
 - **Period bar:** the Mode Selector's bottom bar shows the step (1–10, filled N × 10%). Tapping left/right steps it; a change applies at the next period.
 - The step and output are in-memory only — a reboot returns to 1 min / vibration.
@@ -77,7 +77,7 @@ Order on the selector: **DHYN, ACTV, SLEP, STOP** (STOP last).
 ## Cues while asleep (timer wake loop — VERIFIED)
 
 - The watch sleeps in light sleep with an **ESP32 timer wake** (every 30 s). On each wake it checks the RTC and fires a due cue on the active channel with the display off, then re-sleeps. (RTC-alarm wake does **not** work — wake cause 0.)
-- **DHYN:** CPU wakes for the ~6 s cue (3 triggers) plus linger, then re-sleeps.
+- **DHYN:** CPU wakes for the ~3 s cue (1 trigger) plus linger, then re-sleeps.
 - **ACTV:** cannot sleep — the CPU must drive the output for the whole 60-min session (hence the screen-off saving above).
 - **SLEP's silent 8 h:** behaves like STOP — the watch sleeps normally and only the timer wake runs, so the 9 h timeline still advances.
 - Touch during sleep with no cue running just wakes the display.

@@ -67,7 +67,7 @@ static uint8_t drv_read_reg(uint8_t reg)
 }
 
 // Trigger counts per cue (user spec). GNRL was removed 2026-10.
-static const int DHYN_TRIGGERS = 3;    // 3 triggers per cue
+static const int DHYN_TRIGGERS = 1;    // 1 trigger per cue
 // ACTV: continuous (maxTriggers_ = 0 = unbounded).
 
 void Haptics::fire(bool on)

@@ -7,7 +7,7 @@
  * only fires the trigger and waits a fixed gap, counting triggers per cue.
  *
  * Patterns (GNRL removed 2026-10):
- *   DHYN : 3 triggers per cue; the cue repeats every DHYN period (1..10 min)
+ *   DHYN : 1 trigger per cue; the cue repeats every DHYN period (1..10 min)
  *   ACTV : continuous trigger loop (unbounded; 60-min timed mode)
  *
  * The driver can be stopped immediately (touch, mode switch).

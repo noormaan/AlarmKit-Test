@@ -174,7 +174,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 ### Modes and timings
 | Mode | Icon | Interval | Pattern | Auto-return |
 |---|---|---|---|---|
-| **DHYN** | new SVG | every **N min** (step 1–10, default 1) | **3 triggers** (effect 16 + burst) | — |
+| **DHYN** | new SVG | every **N min** (step 1–10, default 1) | **1 trigger** (effect 16 + burst) | — |
 | **ACTV** | `@` | continuous; **N-second gap** (step 1–10, default 10) | 1 s effect + gap, looped | **DHYN** after **60:00** |
 | **SLEP** | star | inherits the previous mode for 1 h, then 8 h silent | inherits, then none | resumes the previous mode after 9 h |
 | **STOP** | `X` | — | none | **none** — stays until you switch mode |
@@ -236,7 +236,7 @@ REVIEW_PROMPT.md             Read-only independent-audit prompt. Updated to matc
 
 | Constant | Value | File |
 |---|---|---|
-| `DHYN_TRIGGERS` | 3 | `haptics.cpp` |
+| `DHYN_TRIGGERS` | 1 | `haptics.cpp` |
 | `HAPTIC_EFFECT` | 16 | `haptics.h` |
 | `HAPTIC_EFFECT_MS` | 1000 | `haptics.h` |
 | `HAPTIC_GAP_MS` | 1000 | `haptics.h` |
