@@ -1,0 +1,74 @@
+name: Build Watchful Prototype IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "test_build/watchful_prototype/**"
+      - ".github/workflows/build-watchful-prototype.yml"
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app || true
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE_26" ]; then
+            sudo xcode-select -s "$XCODE_26/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        working-directory: test_build/watchful_prototype
+        run: xcodegen generate
+
+      - name: Build unsigned arm64 app
+        working-directory: test_build/watchful_prototype
+        run: |
+          rm -rf build_out
+          xcodebuild \
+            -project Watchful.xcodeproj \
+            -scheme Watchful \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build_out" \
+            build
+
+      - name: Package IPA
+        working-directory: test_build/watchful_prototype
+        run: |
+          rm -rf ipa_stage Watchful.ipa
+          mkdir -p ipa_stage/Payload
+          cp -R build_out/Watchful.app ipa_stage/Payload/
+          xattr -cr ipa_stage/Payload/Watchful.app
+          echo "=== App bundle contents ==="
+          find ipa_stage/Payload/Watchful.app -maxdepth 3
+          cd ipa_stage
+          zip -qry ../Watchful.ipa Payload
+          ls -lh ../Watchful.ipa
+
+      - name: Upload Watchful.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Watchful-IPA
+          path: test_build/watchful_prototype/Watchful.ipa
+          retention-days: 14

@@ -1,0 +1,63 @@
+name: Watchful
+options:
+  bundleIdPrefix: com.smitjadav
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+targets:
+  Watchful:
+    type: application
+    platform: iOS
+    sources:
+      - path: Watchful
+        excludes:
+          - Info.plist
+      - path: Shared
+    info:
+      path: Watchful/Info.plist
+      properties:
+        CFBundleDisplayName: Watchful
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "2"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        NSAlarmKitUsageDescription: "Watchful uses system alarms for Zen awareness cues."
+        NSSupportsLiveActivities: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    dependencies:
+      - target: WatchfulWidgetExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smitjadav.watchful.prototype
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: NO
+
+  WatchfulWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WatchfulWidget
+        excludes:
+          - Info.plist
+      - path: Shared
+    info:
+      path: WatchfulWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Watchful Zen Widget
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "2"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smitjadav.watchful.prototype.widget
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        SKIP_INSTALL: YES

@@ -1,0 +1,331 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
+
+    @StateObject private var engine = SessionEngine()
+    @StateObject private var zen = ZenManager()
+    @ObservedObject private var controlRouter = ZenControlRouter.shared
+
+    @State private var hours = 0
+    @State private var minutes = 1
+    @State private var seconds = 0
+    @State private var showWhyNote = false
+
+    private var interval: TimeInterval {
+        TimeInterval(hours * 3600 + minutes * 60 + seconds)
+    }
+
+    /// Derived locally from the engine's cycle start, so no engine publishes per tick.
+    /// One cycle is the 1 s cue plus the interval, so the next cue is due `cycle` after
+    /// the current cue began.
+    private var secondsUntilNextCue: Int {
+        guard let start = engine.cycleStart else { return 0 }
+        let elapsed = Date().timeIntervalSince(start)
+        let remaining = max(0, Cue.duration + engine.currentInterval - elapsed)
+        return Int(remaining.rounded(.up))
+    }
+
+    private var anySheetPresented: Bool {
+        showWhyNote || controlRouter.showQuickControls
+    }
+
+    var body: some View {
+        ZStack {
+            if engine.isDimmed {
+                BlackoutView { engine.noteInteraction() }
+                    .transition(.opacity)
+            } else {
+                mainContent
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: engine.isDimmed)
+        // Hides the whole status bar (clock, battery, Wi-Fi) along with the UI during the
+        // blackout, so the screen goes genuinely dark rather than leaving lit pixels along
+        // the top edge — which also matters on OLED.
+        .statusBarHidden(engine.isDimmed)
+        .persistentSystemOverlays(engine.isDimmed ? .hidden : .automatic)
+        .sheet(isPresented: $showWhyNote) {
+            whySheet
+        }
+        .sheet(isPresented: $controlRouter.showQuickControls) {
+            zenQuickControlSheet
+        }
+        .onChange(of: anySheetPresented) { _, isShowing in
+            if isShowing {
+                engine.noteInteraction()
+                engine.setBlackoutPaused(true)
+            } else {
+                engine.setBlackoutPaused(false)
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await zen.refreshOnForeground() }
+            }
+        }
+    }
+
+    // MARK: - Main UI
+
+    private var mainContent: some View {
+        NavigationStack {
+            Form {
+                if !engine.isSupported {
+                    Section {
+                        Label("This device does not support haptics.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                // MARK: Zazen (Sitting Mode)
+                Section {
+                    DurationSelector(hours: $hours, minutes: $minutes, seconds: $seconds)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                        .disabled(engine.state != .idle)
+
+                    if engine.state == .running || engine.state == .paused {
+                        LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
+                        LabeledContent("Cues played", value: "\(engine.cueCount)")
+                        if engine.state == .running {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                LabeledContent("Next cue", value: "\(secondsUntilNextCue)s")
+                            }
+                        }
+                        if let notice = engine.missedCueNotice {
+                            Text(notice)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    // Two distinct buttons rather than one that swaps role: changing a
+                    // Button's role rebuilds it, which can swallow the first tap.
+                    if engine.state == .idle {
+                        Button {
+                            zen.pauseForZazen()
+                            engine.start(interval: interval)
+                        } label: {
+                            Text("Start Zazen")
+                                .frame(maxWidth: .infinity)
+                                .font(.headline)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(interval == 0)
+                    } else {
+                        Button(role: .destructive) {
+                            engine.stop()
+                            Task { await zen.resumeFromZazen() }
+                        } label: {
+                            Text("Stop Zazen")
+                                .frame(maxWidth: .infinity)
+                                .font(.headline)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                } header: {
+                    Text("Zazen")
+                } footer: {
+                    Button {
+                        showWhyNote = true
+                    } label: {
+                        Label("Why keep the screen on?", systemImage: "info.circle")
+                            .font(.footnote)
+                    }
+                }
+
+                // MARK: Zen (Daily Mode)
+                Section {
+                    Toggle("Zen", isOn: Binding(
+                        get: { zen.isEnabled },
+                        set: { newValue in
+                            Task { await zen.setEnabled(newValue) }
+                        }
+                    ))
+
+                    if zen.isEnabled {
+                        LabeledContent("Status", value: zen.statusSummary)
+                    }
+
+                    Picker("Interval", selection: $zen.intervalMinutes) {
+                        ForEach(ZenManager.intervalOptions, id: \.self) { mins in
+                            Text("\(mins) min").tag(mins)
+                        }
+                    }
+                    .onChange(of: zen.intervalMinutes) { _, _ in
+                        Task { await zen.applySettingsChange() }
+                    }
+
+                    DatePicker(
+                        "From",
+                        selection: Binding(
+                            get: { zen.startTimeDate },
+                            set: { newDate in
+                                zen.startTimeDate = newDate
+                                Task { await zen.applySettingsChange() }
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    DatePicker(
+                        "To",
+                        selection: Binding(
+                            get: { zen.endTimeDate },
+                            set: { newDate in
+                                zen.endTimeDate = newDate
+                                Task { await zen.applySettingsChange() }
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    Picker("Cue", selection: $zen.soundMode) {
+                        ForEach(ZenSoundMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .onChange(of: zen.soundMode) { _, _ in
+                        Task { await zen.applySettingsChange() }
+                    }
+
+                    Button {
+                        controlRouter.showQuickControls = true
+                    } label: {
+                        Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
+                    }
+
+                    if let error = zen.errorNotice {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Zen")
+                } footer: {
+                    Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Watchful Zen\" to Control Center for quick pause controls.")
+                }
+            }
+            .navigationTitle("Watchful")
+        }
+    }
+
+    // MARK: - Zen Quick Control Sheet (opened from Control Center or Zen section)
+
+    private var zenQuickControlSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Current Status", value: zen.statusSummary)
+                }
+
+                Section("Pause Zen") {
+                    Button {
+                        Task {
+                            await zen.pause(hours: 1)
+                            controlRouter.showQuickControls = false
+                        }
+                    } label: {
+                        Label("Pause for 1 Hour", systemImage: "clock")
+                    }
+
+                    Button {
+                        Task {
+                            await zen.pause(hours: 2)
+                            controlRouter.showQuickControls = false
+                        }
+                    } label: {
+                        Label("Pause for 2 Hours", systemImage: "clock")
+                    }
+
+                    Button {
+                        Task {
+                            await zen.pause(hours: 3)
+                            controlRouter.showQuickControls = false
+                        }
+                    } label: {
+                        Label("Pause for 3 Hours", systemImage: "clock")
+                    }
+                }
+
+                Section {
+                    if !zen.isEnabled || zen.isTemporarilyPaused {
+                        Button {
+                            Task {
+                                await zen.resumeNow()
+                                controlRouter.showQuickControls = false
+                            }
+                        } label: {
+                            Label("Resume Zen Now", systemImage: "play.circle")
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        Task {
+                            await zen.turnOff()
+                            controlRouter.showQuickControls = false
+                        }
+                    } label: {
+                        Label("Turn Off Zen", systemImage: "bell.slash")
+                    }
+                }
+            }
+            .navigationTitle("Zen Controls")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        controlRouter.showQuickControls = false
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    // MARK: - Info Sheet
+
+    private var whySheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Haptics need the app on screen")
+                        .font(.headline)
+                    Text("""
+                    On iPhone, custom haptics stop as soon as the app leaves the screen. If you lock \
+                    the phone or switch apps during Zazen, cues will not fire.
+
+                    That is why Watchful keeps the screen awake during Zazen, and blacks it out after \
+                    10 seconds of no touch instead. On OLED iPhones those black pixels are genuinely off, \
+                    so the session stays cheap.
+
+                    Tap the screen any time to bring the controls back.
+                    """)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                .padding()
+            }
+            .navigationTitle("About Zazen")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showWhyNote = false }
+                }
+            }
+        }
+    }
+}
+
+/// Pure black, and any tap anywhere restores the UI.
+private struct BlackoutView: View {
+    let onTap: () -> Void
+
+    var body: some View {
+        Color.black
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+    }
+}
