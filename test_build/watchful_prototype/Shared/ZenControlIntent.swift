@@ -1,5 +1,32 @@
+import AlarmKit
 import AppIntents
 import Foundation
+
+// MARK: - AlarmKit Stop Handler (resets the 3-miss auto-pause window)
+
+public struct AwareStopIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Aware"
+    public static var description = IntentDescription("Acknowledges a Zen cue and keeps the regular interval running.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = false
+
+    @Parameter(title: "Alarm ID")
+    public var alarmID: String
+
+    public init() {
+        self.alarmID = ""
+    }
+
+    public init(alarmID: String) {
+        self.alarmID = alarmID
+    }
+
+    public func perform() async throws -> some IntentResult {
+        let uuid = UUID(uuidString: alarmID)
+        await ZenManager.shared.handleUserAcknowledged(stoppedAlarmID: uuid)
+        return .result()
+    }
+}
 
 // MARK: - Option 1: Control Center Silent Tap-to-Cycle
 // Cycles: On -> Pause 1h -> Pause 2h -> Pause 3h -> Off -> On (never opens the app).

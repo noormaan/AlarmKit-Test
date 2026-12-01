@@ -293,6 +293,18 @@ public final class ZenManager: ObservableObject {
         reloadControlCenter()
     }
 
+    /// Called silently in the background when the user taps "Aware" on a ringing Zen alarm.
+    /// Resets the 3-alarm auto-pause window so regular intervals continue seamlessly.
+    public func handleUserAcknowledged(stoppedAlarmID: UUID?) async {
+        guard isEnabled, !pausedForZazen else { return }
+        if let pausedUntil, pausedUntil <= Date() {
+            self.pausedUntil = nil
+            self.pausedHoursSelection = 0
+        }
+        await reconcileSchedule(excluding: stoppedAlarmID)
+        reloadControlCenter()
+    }
+
     private func reloadControlCenter() {
         ControlCenter.shared.reloadControls(ofKind: zenControlWidgetKind)
     }
@@ -324,8 +336,8 @@ public final class ZenManager: ObservableObject {
         }
     }
 
-    private func reconcileSchedule() async {
-        cancelAllScheduledAlarms()
+    private func reconcileSchedule(excluding excludedID: UUID? = nil) async {
+        cancelAllScheduledAlarms(excluding: excludedID)
 
         guard isEnabled, !pausedForZazen else { return }
         guard await ensureAuthorized() else {
@@ -373,7 +385,7 @@ public final class ZenManager: ObservableObject {
             let config = AlarmManager.AlarmConfiguration.alarm(
                 schedule: .fixed(fireDate),
                 attributes: attributes,
-                stopIntent: nil,
+                stopIntent: AwareStopIntent(alarmID: id.uuidString),
                 secondaryIntent: nil,
                 sound: soundMode.alertSound
             )
@@ -393,12 +405,15 @@ public final class ZenManager: ObservableObject {
         nextFireDate = newIDs.isEmpty ? nil : fireDates.first
     }
 
-    private func cancelAllScheduledAlarms() {
+    private func cancelAllScheduledAlarms(excluding excludedID: UUID? = nil) {
         var idsToCancel = Set(loadScheduledIDs())
         if let systemAlarms = try? manager.alarms {
             for alarm in systemAlarms {
                 idsToCancel.insert(alarm.id)
             }
+        }
+        if let excludedID {
+            idsToCancel.remove(excludedID)
         }
         for id in idsToCancel {
             try? manager.cancel(id: id)
@@ -408,8 +423,11 @@ public final class ZenManager: ObservableObject {
         nextFireDate = nil
     }
 
-    // MARK: - Window Calculation
+    // MARK: - Window Calculation (3-alarm burst + 1-hour auto-pause pattern)
 
+    /// Schedules alarms in rounds of 3, separated by a 1-hour quiet rest if the user
+    /// doesn't acknowledge any of the 3. Whenever the user taps "Aware", `AwareStopIntent`
+    /// resets the schedule from `now` so regular intervals continue uninterrupted.
     private func computeUpcomingFireDates(
         now: Date,
         earliestAllowed: Date,
@@ -418,24 +436,30 @@ public final class ZenManager: ObservableObject {
         let cal = Calendar.current
         let todayStart = cal.startOfDay(for: now)
         let stepSeconds = TimeInterval(max(5, intervalMinutes) * 60)
-        var results: [Date] = []
+        // 1 hour quiet rest after 3 consecutive unacknowledged cues.
+        let restAfterBurstSeconds: TimeInterval = intervalMinutes < 60 ? 3600 : (stepSeconds + 3600)
+
+        // First collect candidate grid slots inside the user's daily timeframe.
+        var gridSlots: [Date] = []
+        let candidateCap = maxCount * 4
 
         if startMinutesOfDay < endMinutesOfDay {
-            for dayOffset in 0...3 {
+            for dayOffset in 0...7 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart) else { continue }
                 let windowStart = day.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
                 let windowEnd = day.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
                 var cursor = windowStart
                 while cursor <= windowEnd {
                     if cursor >= earliestAllowed {
-                        results.append(cursor)
-                        if results.count >= maxCount { return results }
+                        gridSlots.append(cursor)
+                        if gridSlots.count >= candidateCap { break }
                     }
                     cursor = cursor.addingTimeInterval(stepSeconds)
                 }
+                if gridSlots.count >= candidateCap { break }
             }
         } else if startMinutesOfDay > endMinutesOfDay {
-            for dayOffset in -1...2 {
+            for dayOffset in -1...6 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart),
                       let nextDay = cal.date(byAdding: .day, value: 1, to: day) else { continue }
                 let windowStart = day.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
@@ -443,20 +467,38 @@ public final class ZenManager: ObservableObject {
                 var cursor = windowStart
                 while cursor <= windowEnd {
                     if cursor >= earliestAllowed {
-                        results.append(cursor)
-                        if results.count >= maxCount { return results }
+                        gridSlots.append(cursor)
+                        if gridSlots.count >= candidateCap { break }
                     }
                     cursor = cursor.addingTimeInterval(stepSeconds)
                 }
+                if gridSlots.count >= candidateCap { break }
             }
         } else {
             var cursor = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
             while cursor < earliestAllowed {
                 cursor = cursor.addingTimeInterval(stepSeconds)
             }
-            for _ in 0..<maxCount {
-                results.append(cursor)
+            for _ in 0..<candidateCap {
+                gridSlots.append(cursor)
                 cursor = cursor.addingTimeInterval(stepSeconds)
+            }
+        }
+
+        // Apply the 3-alarms-then-1-hour-rest rule across the grid slots.
+        var results: [Date] = []
+        var burstCount = 0
+        var nextAllowedDate = earliestAllowed
+
+        for slot in gridSlots {
+            guard slot >= nextAllowedDate else { continue }
+            results.append(slot)
+            if results.count >= maxCount { break }
+
+            burstCount += 1
+            if burstCount >= 3 {
+                burstCount = 0
+                nextAllowedDate = slot.addingTimeInterval(restAfterBurstSeconds)
             }
         }
 
