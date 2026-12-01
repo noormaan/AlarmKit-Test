@@ -124,8 +124,6 @@ struct ContentView: View {
                         }
                         .buttonStyle(.borderless)
                     }
-                } header: {
-                    Text("Zazen")
                 } footer: {
                     Button {
                         showWhyNote = true
@@ -201,8 +199,6 @@ struct ContentView: View {
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }
-                } header: {
-                    Text("Zen")
                 } footer: {
                     Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Watchful Zen\" to Control Center for quick pause controls.")
                 }
