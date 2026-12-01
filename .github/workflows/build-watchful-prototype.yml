@@ -7,13 +7,9 @@ on:
       - "test_build/watchful_prototype/**"
       - ".github/workflows/build-watchful-prototype.yml"
 
-concurrency:
-  group: build-watchful-prototype
-  cancel-in-progress: true
-
 jobs:
   build-ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
