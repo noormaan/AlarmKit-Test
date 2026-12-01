@@ -27,7 +27,7 @@ struct ContentView: View {
 
                 VStack(spacing: 12) {
                     Button {
-                        Task { await scheduleFixedAlarm(useBell: false, seconds: 10) }
+                        Task { await scheduleFixedAlarm(soundChoice: .defaultSound, seconds: 10) }
                     } label: {
                         Text("Alarm in 10s — Default Sound")
                             .frame(maxWidth: .infinity)
@@ -36,7 +36,7 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent)
 
                     Button {
-                        Task { await scheduleFixedAlarm(useBell: true, seconds: 10) }
+                        Task { await scheduleFixedAlarm(soundChoice: .bell, seconds: 10) }
                     } label: {
                         Text("Alarm in 10s — Watchful Bell")
                             .frame(maxWidth: .infinity)
@@ -44,6 +44,16 @@ struct ContentView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.indigo)
+
+                    Button {
+                        Task { await scheduleFixedAlarm(soundChoice: .silent, seconds: 10) }
+                    } label: {
+                        Text("Alarm in 10s — Silent (Haptic Only)")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.teal)
 
                     Button {
                         Task { await scheduleTimer(seconds: 10) }
@@ -145,13 +155,35 @@ struct ContentView: View {
         )
     }
 
-    private func scheduleFixedAlarm(useBell: Bool, seconds: TimeInterval) async {
+    private enum SoundChoice {
+        case defaultSound
+        case bell
+        case silent
+
+        var alertSound: AlertConfiguration.AlertSound {
+            switch self {
+            case .defaultSound: return .default
+            case .bell: return .named("bell.caf")
+            case .silent: return .named("silence.caf")
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .defaultSound: return "Default Alarm"
+            case .bell: return "Watchful Bell"
+            case .silent: return "Silent (Haptic Only)"
+            }
+        }
+    }
+
+    private func scheduleFixedAlarm(soundChoice: SoundChoice, seconds: TimeInterval) async {
         guard await ensureAuthorized() else { return }
 
         let id = UUID()
         let fireDate = Date().addingTimeInterval(seconds)
-        let sound: AlertConfiguration.AlertSound = useBell ? .named("bell.caf") : .default
-        let label = useBell ? "Watchful Bell" : "Default Alarm"
+        let sound = soundChoice.alertSound
+        let label = soundChoice.label
         let attributes = makeAttributes(label: label)
 
         let config = AlarmManager.AlarmConfiguration.alarm(
