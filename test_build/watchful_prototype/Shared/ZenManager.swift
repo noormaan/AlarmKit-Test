@@ -28,6 +28,20 @@ public enum ZenSoundMode: String, CaseIterable, Identifiable {
     }
 }
 
+public struct ZenLockScreenSnapshot: Sendable {
+    public let status: String
+    public let subtitle: String
+    public let isInactive: Bool
+    public let nextRefreshDate: Date?
+
+    public init(status: String, subtitle: String, isInactive: Bool, nextRefreshDate: Date? = nil) {
+        self.status = status
+        self.subtitle = subtitle
+        self.isInactive = isInactive
+        self.nextRefreshDate = nextRefreshDate
+    }
+}
+
 public struct ZenControlSnapshot: Sendable {
     public let title: String
     public let symbol: String
@@ -192,6 +206,71 @@ public final class ZenManager: ObservableObject {
         return ZenControlSnapshot(title: "Zen · Off", symbol: "bell.slash")
     }
 
+    /// Reads upcoming Zen alarm fire dates directly from AlarmManager (works in the
+    /// Widget Extension even without App Groups) to build timeline entries for the
+    /// 2-slot Lock Screen widget (`accessoryRectangular`).
+    public func upcomingAlarmDatesFromSystem(after referenceDate: Date = Date()) -> [Date] {
+        guard let alarms = try? manager.alarms else { return [] }
+        var dates: [Date] = []
+        for alarm in alarms {
+            if let schedule = alarm.schedule, case .fixed(let fireDate) = schedule, fireDate > referenceDate {
+                dates.append(fireDate)
+            }
+        }
+        return dates.sorted()
+    }
+
+    public func lockScreenSnapshot(at date: Date = Date(), upcomingDates: [Date]? = nil) -> ZenLockScreenSnapshot {
+        let futureDates = (upcomingDates ?? upcomingAlarmDatesFromSystem(after: date)).filter { $0 > date }
+
+        if pausedForZazen {
+            return ZenLockScreenSnapshot(
+                status: "Paused",
+                subtitle: "Paused for Zazen",
+                isInactive: false
+            )
+        }
+
+        if let pausedUntil, pausedUntil > date {
+            return ZenLockScreenSnapshot(
+                status: "Paused",
+                subtitle: "Paused till \(formattedTime(pausedUntil))",
+                isInactive: false,
+                nextRefreshDate: pausedUntil
+            )
+        }
+
+        guard let nextFire = futureDates.first else {
+            return ZenLockScreenSnapshot(
+                status: "Inactive",
+                subtitle: "Tap to enable Zen",
+                isInactive: true
+            )
+        }
+
+        // If the gap to the next scheduled cue is >= 55 min while the next two cues are
+        // closer together, we're in a manual or auto-pause window.
+        let secondsUntilNext = nextFire.timeIntervalSince(date)
+        if futureDates.count >= 2 {
+            let gapBetweenCues = futureDates[1].timeIntervalSince(nextFire)
+            if secondsUntilNext >= 55 * 60 && secondsUntilNext > gapBetweenCues + 15 * 60 {
+                return ZenLockScreenSnapshot(
+                    status: "Paused",
+                    subtitle: "Paused till \(formattedTime(nextFire))",
+                    isInactive: false,
+                    nextRefreshDate: nextFire
+                )
+            }
+        }
+
+        return ZenLockScreenSnapshot(
+            status: "Active",
+            subtitle: "Next cue at \(formattedTime(nextFire))",
+            isInactive: false,
+            nextRefreshDate: nextFire
+        )
+    }
+
     // MARK: - User Actions
 
     public func setEnabled(_ enabled: Bool) async {
@@ -307,6 +386,7 @@ public final class ZenManager: ObservableObject {
 
     private func reloadControlCenter() {
         ControlCenter.shared.reloadControls(ofKind: zenControlWidgetKind)
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: - AlarmKit Scheduling

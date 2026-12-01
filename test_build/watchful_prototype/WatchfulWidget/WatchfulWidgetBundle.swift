@@ -6,6 +6,7 @@ import WidgetKit
 struct WatchfulWidgetBundle: WidgetBundle {
     var body: some Widget {
         WatchfulAlarmLiveActivity()
+        ZenLockScreenWidget()
         ZenControlWidget()
     }
 }
@@ -49,6 +50,114 @@ struct WatchfulAlarmLiveActivity: Widget {
                 Image(systemName: "bell.fill")
             }
         }
+    }
+}
+
+// MARK: - Lock Screen Widget (2 of 4 slots: accessoryRectangular)
+
+struct ZenStatusEntry: TimelineEntry {
+    let date: Date
+    let snapshot: ZenLockScreenSnapshot
+}
+
+struct ZenStatusTimelineProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ZenStatusEntry {
+        ZenStatusEntry(
+            date: Date(),
+            snapshot: ZenLockScreenSnapshot(
+                status: "Active",
+                subtitle: "Next cue at 7:15 PM",
+                isInactive: false
+            )
+        )
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (ZenStatusEntry) -> Void) {
+        if context.isPreview {
+            completion(placeholder(in: context))
+            return
+        }
+        Task { @MainActor in
+            let now = Date()
+            let snapshot = ZenManager.shared.lockScreenSnapshot(at: now)
+            completion(ZenStatusEntry(date: now, snapshot: snapshot))
+        }
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<ZenStatusEntry>) -> Void) {
+        Task { @MainActor in
+            let now = Date()
+            let upcoming = ZenManager.shared.upcomingAlarmDatesFromSystem(after: now)
+            var entries: [ZenStatusEntry] = [
+                ZenStatusEntry(
+                    date: now,
+                    snapshot: ZenManager.shared.lockScreenSnapshot(at: now, upcomingDates: upcoming)
+                )
+            ]
+
+            // Add timeline transitions right after each upcoming alarm so the next cue
+            // time updates automatically on the Lock Screen without waking the app.
+            for fireDate in upcoming.prefix(16) {
+                let afterFire = fireDate.addingTimeInterval(2)
+                entries.append(
+                    ZenStatusEntry(
+                        date: afterFire,
+                        snapshot: ZenManager.shared.lockScreenSnapshot(at: afterFire, upcomingDates: upcoming)
+                    )
+                )
+            }
+
+            completion(Timeline(entries: entries, policy: .atEnd))
+        }
+    }
+}
+
+struct ZenLockScreenWidgetView: View {
+    let entry: ZenStatusEntry
+
+    var body: some View {
+        Group {
+            if entry.snapshot.isInactive {
+                Button(intent: ResumeZenIntent()) {
+                    labelContent
+                }
+                .buttonStyle(.plain)
+            } else {
+                labelContent
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .containerBackground(for: .widget) {
+            Color.clear
+        }
+    }
+
+    private var labelContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(entry.snapshot.status)
+                .font(.system(size: 24, weight: .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Text(entry.snapshot.subtitle)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ZenLockScreenWidget: Widget {
+    let kind: String = "com.smitjadav.watchful.zenLockScreen"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: ZenStatusTimelineProvider()) { entry in
+            ZenLockScreenWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Zen Status")
+        .description("Shows whether Zen is Active, Paused, or Inactive on your Lock Screen.")
+        .supportedFamilies([.accessoryRectangular])
     }
 }
 
