@@ -19,7 +19,7 @@ targets:
       properties:
         CFBundleDisplayName: Watchful
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "2"
+        CFBundleVersion: "3"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSAlarmKitUsageDescription: "Watchful uses system alarms for Zen awareness cues."
@@ -50,7 +50,7 @@ targets:
       properties:
         CFBundleDisplayName: Watchful Zen Widget
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "2"
+        CFBundleVersion: "3"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

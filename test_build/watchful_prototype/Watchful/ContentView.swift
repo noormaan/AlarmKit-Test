@@ -4,13 +4,13 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var engine = SessionEngine()
-    @StateObject private var zen = ZenManager()
-    @ObservedObject private var controlRouter = ZenControlRouter.shared
+    @ObservedObject private var zen = ZenManager.shared
 
     @State private var hours = 0
     @State private var minutes = 1
     @State private var seconds = 0
     @State private var showWhyNote = false
+    @State private var showZenQuickControls = false
 
     private var interval: TimeInterval {
         TimeInterval(hours * 3600 + minutes * 60 + seconds)
@@ -27,7 +27,7 @@ struct ContentView: View {
     }
 
     private var anySheetPresented: Bool {
-        showWhyNote || controlRouter.showQuickControls
+        showWhyNote || showZenQuickControls
     }
 
     var body: some View {
@@ -49,7 +49,7 @@ struct ContentView: View {
         .sheet(isPresented: $showWhyNote) {
             whySheet
         }
-        .sheet(isPresented: $controlRouter.showQuickControls) {
+        .sheet(isPresented: $showZenQuickControls) {
             zenQuickControlSheet
         }
         .onChange(of: anySheetPresented) { _, isShowing in
@@ -191,7 +191,7 @@ struct ContentView: View {
                     }
 
                     Button {
-                        controlRouter.showQuickControls = true
+                        showZenQuickControls = true
                     } label: {
                         Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
                     }
@@ -224,7 +224,7 @@ struct ContentView: View {
                     Button {
                         Task {
                             await zen.pause(hours: 1)
-                            controlRouter.showQuickControls = false
+                            showZenQuickControls = false
                         }
                     } label: {
                         Label("Pause for 1 Hour", systemImage: "clock")
@@ -233,7 +233,7 @@ struct ContentView: View {
                     Button {
                         Task {
                             await zen.pause(hours: 2)
-                            controlRouter.showQuickControls = false
+                            showZenQuickControls = false
                         }
                     } label: {
                         Label("Pause for 2 Hours", systemImage: "clock")
@@ -242,7 +242,7 @@ struct ContentView: View {
                     Button {
                         Task {
                             await zen.pause(hours: 3)
-                            controlRouter.showQuickControls = false
+                            showZenQuickControls = false
                         }
                     } label: {
                         Label("Pause for 3 Hours", systemImage: "clock")
@@ -254,7 +254,7 @@ struct ContentView: View {
                         Button {
                             Task {
                                 await zen.resumeNow()
-                                controlRouter.showQuickControls = false
+                                showZenQuickControls = false
                             }
                         } label: {
                             Label("Resume Zen Now", systemImage: "play.circle")
@@ -264,7 +264,7 @@ struct ContentView: View {
                     Button(role: .destructive) {
                         Task {
                             await zen.turnOff()
-                            controlRouter.showQuickControls = false
+                            showZenQuickControls = false
                         }
                     } label: {
                         Label("Turn Off Zen", systemImage: "bell.slash")
@@ -276,7 +276,7 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") {
-                        controlRouter.showQuickControls = false
+                        showZenQuickControls = false
                     }
                 }
             }

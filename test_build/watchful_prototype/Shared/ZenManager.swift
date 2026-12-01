@@ -3,21 +3,24 @@ import AlarmKit
 import Combine
 import Foundation
 import SwiftUI
+import WidgetKit
 
-enum ZenSoundMode: String, CaseIterable, Identifiable {
+public let zenControlWidgetKind = "com.smitjadav.watchful.zenControl"
+
+public enum ZenSoundMode: String, CaseIterable, Identifiable {
     case silent
     case bell
 
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var title: String {
+    public var title: String {
         switch self {
         case .silent: return "Haptic only"
         case .bell: return "Watchful Bell"
         }
     }
 
-    var alertSound: AlertConfiguration.AlertSound {
+    public var alertSound: AlertConfiguration.AlertSound {
         switch self {
         case .silent: return .named("silence.caf")
         case .bell: return .named("bell.caf")
@@ -25,37 +28,48 @@ enum ZenSoundMode: String, CaseIterable, Identifiable {
     }
 }
 
+public struct ZenControlSnapshot: Sendable {
+    public let title: String
+    public let symbol: String
+
+    public init(title: String, symbol: String) {
+        self.title = title
+        self.symbol = symbol
+    }
+}
+
 /// Manages Zen mode: AlarmKit alarms at a fixed 5–120 min interval inside the user's
-/// active daily window, with support for temporary pauses (1h / 2h / 3h) and automatic
-/// pausing while Zazen is running.
+/// active daily window, with support for temporary pauses (1h / 2h / 3h), silent
+/// Control Center cycling, Shortcuts actions, and automatic pausing while Zazen runs.
 @MainActor
-final class ZenManager: ObservableObject {
-    static let intervalOptions: [Int] = Array(stride(from: 5, through: 120, by: 5))
+public final class ZenManager: ObservableObject {
+    public static let shared = ZenManager()
+    public static let intervalOptions: [Int] = Array(stride(from: 5, through: 120, by: 5))
     private static let maxScheduledBatch = 64
 
-    @Published var isEnabled: Bool {
+    @Published public var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
     }
 
-    @Published var intervalMinutes: Int {
+    @Published public var intervalMinutes: Int {
         didSet { defaults.set(intervalMinutes, forKey: Keys.intervalMinutes) }
     }
 
     /// Minutes since midnight (0...1439)
-    @Published var startMinutesOfDay: Int {
+    @Published public var startMinutesOfDay: Int {
         didSet { defaults.set(startMinutesOfDay, forKey: Keys.startMinutesOfDay) }
     }
 
     /// Minutes since midnight (0...1439)
-    @Published var endMinutesOfDay: Int {
+    @Published public var endMinutesOfDay: Int {
         didSet { defaults.set(endMinutesOfDay, forKey: Keys.endMinutesOfDay) }
     }
 
-    @Published var soundMode: ZenSoundMode {
+    @Published public var soundMode: ZenSoundMode {
         didSet { defaults.set(soundMode.rawValue, forKey: Keys.soundMode) }
     }
 
-    @Published private(set) var pausedUntil: Date? {
+    @Published public private(set) var pausedUntil: Date? {
         didSet {
             if let pausedUntil {
                 defaults.set(pausedUntil.timeIntervalSince1970, forKey: Keys.pausedUntil)
@@ -65,10 +79,14 @@ final class ZenManager: ObservableObject {
         }
     }
 
-    @Published private(set) var pausedForZazen: Bool = false
-    @Published private(set) var nextFireDate: Date?
-    @Published private(set) var scheduledCount: Int = 0
-    @Published private(set) var errorNotice: String?
+    @Published public private(set) var pausedHoursSelection: Int {
+        didSet { defaults.set(pausedHoursSelection, forKey: Keys.pausedHoursSelection) }
+    }
+
+    @Published public private(set) var pausedForZazen: Bool = false
+    @Published public private(set) var nextFireDate: Date?
+    @Published public private(set) var scheduledCount: Int = 0
+    @Published public private(set) var errorNotice: String?
 
     private let manager = AlarmManager.shared
     private let defaults = UserDefaults.standard
@@ -80,10 +98,11 @@ final class ZenManager: ObservableObject {
         static let endMinutesOfDay = "zen.endMinutesOfDay"
         static let soundMode = "zen.soundMode"
         static let pausedUntil = "zen.pausedUntil"
+        static let pausedHoursSelection = "zen.pausedHoursSelection"
         static let scheduledIDs = "zen.scheduledIDs"
     }
 
-    init() {
+    private init() {
         let d = UserDefaults.standard
         self.isEnabled = d.bool(forKey: Keys.isEnabled)
 
@@ -110,30 +129,37 @@ final class ZenManager: ObservableObject {
 
         if d.object(forKey: Keys.pausedUntil) != nil {
             let date = Date(timeIntervalSince1970: d.double(forKey: Keys.pausedUntil))
-            self.pausedUntil = date > Date() ? date : nil
+            if date > Date() {
+                self.pausedUntil = date
+                self.pausedHoursSelection = d.integer(forKey: Keys.pausedHoursSelection)
+            } else {
+                self.pausedUntil = nil
+                self.pausedHoursSelection = 0
+            }
         } else {
             self.pausedUntil = nil
+            self.pausedHoursSelection = 0
         }
     }
 
     // MARK: - DatePicker bindings
 
-    var startTimeDate: Date {
+    public var startTimeDate: Date {
         get { dateFromMinutesOfDay(startMinutesOfDay) }
         set { startMinutesOfDay = minutesOfDay(from: newValue) }
     }
 
-    var endTimeDate: Date {
+    public var endTimeDate: Date {
         get { dateFromMinutesOfDay(endMinutesOfDay) }
         set { endMinutesOfDay = minutesOfDay(from: newValue) }
     }
 
-    var isTemporarilyPaused: Bool {
+    public var isTemporarilyPaused: Bool {
         guard let pausedUntil else { return false }
         return pausedUntil > Date()
     }
 
-    var statusSummary: String {
+    public var statusSummary: String {
         if !isEnabled {
             return "Off"
         }
@@ -149,64 +175,126 @@ final class ZenManager: ObservableObject {
         return "Active"
     }
 
+    /// Snapshot for the Control Center tile. Uses AlarmManager directly as well so
+    /// the widget extension can reflect On vs Off even without App Groups.
+    public func controlSnapshot() -> ZenControlSnapshot {
+        let now = Date()
+        if let pausedUntil, pausedUntil > now {
+            let h = pausedHoursSelection > 0 ? pausedHoursSelection : max(1, Int(ceil(pausedUntil.timeIntervalSince(now) / 3600)))
+            return ZenControlSnapshot(title: "Zen · \(h)h", symbol: "moon.zzz.fill")
+        }
+        if isEnabled {
+            return ZenControlSnapshot(title: "Zen · On", symbol: "bell.and.waves.left.and.right")
+        }
+        if let alarms = try? manager.alarms, !alarms.isEmpty {
+            return ZenControlSnapshot(title: "Zen · On", symbol: "bell.and.waves.left.and.right")
+        }
+        return ZenControlSnapshot(title: "Zen · Off", symbol: "bell.slash")
+    }
+
     // MARK: - User Actions
 
-    func setEnabled(_ enabled: Bool) async {
+    public func setEnabled(_ enabled: Bool) async {
         errorNotice = nil
         isEnabled = enabled
-        if !enabled {
-            pausedUntil = nil
-            cancelAllScheduledAlarms()
-            return
-        }
         pausedUntil = nil
-        await reconcileSchedule()
+        pausedHoursSelection = 0
+        if !enabled {
+            cancelAllScheduledAlarms()
+        } else {
+            await reconcileSchedule()
+        }
+        reloadControlCenter()
     }
 
-    func pause(hours: Int) async {
+    public func pause(hours: Int) async {
         errorNotice = nil
         isEnabled = true
+        pausedHoursSelection = hours
         pausedUntil = Date().addingTimeInterval(TimeInterval(hours * 3600))
         await reconcileSchedule()
+        reloadControlCenter()
     }
 
-    func resumeNow() async {
+    public func resumeNow() async {
         errorNotice = nil
         isEnabled = true
         pausedUntil = nil
+        pausedHoursSelection = 0
         await reconcileSchedule()
+        reloadControlCenter()
     }
 
-    func turnOff() async {
+    public func turnOff() async {
         errorNotice = nil
         isEnabled = false
         pausedUntil = nil
+        pausedHoursSelection = 0
         cancelAllScheduledAlarms()
+        reloadControlCenter()
     }
 
-    func pauseForZazen() {
+    /// Silent Control Center tap cycle: On -> Pause 1h -> Pause 2h -> Pause 3h -> Off -> On
+    @discardableResult
+    public func cycleState() async -> String {
+        let now = Date()
+        if !isEnabled {
+            await resumeNow()
+            return "Zen On"
+        }
+        if let pausedUntil, pausedUntil > now {
+            switch pausedHoursSelection {
+            case 1:
+                await pause(hours: 2)
+                return "Zen Paused 2h"
+            case 2:
+                await pause(hours: 3)
+                return "Zen Paused 3h"
+            default:
+                await turnOff()
+                return "Zen Off"
+            }
+        } else {
+            await pause(hours: 1)
+            return "Zen Paused 1h"
+        }
+    }
+
+    public func pauseForZazen() {
         pausedForZazen = true
         cancelAllScheduledAlarms()
+        reloadControlCenter()
     }
 
-    func resumeFromZazen() async {
+    public func resumeFromZazen() async {
         pausedForZazen = false
         if isEnabled {
             await reconcileSchedule()
         }
+        reloadControlCenter()
     }
 
-    func applySettingsChange() async {
+    public func applySettingsChange() async {
         guard isEnabled else { return }
         await reconcileSchedule()
+        reloadControlCenter()
     }
 
-    func refreshOnForeground() async {
+    public func refreshOnForeground() async {
         if let pausedUntil, pausedUntil <= Date() {
             self.pausedUntil = nil
+            self.pausedHoursSelection = 0
         }
-        guard isEnabled, !pausedForZazen else { return }
+        guard isEnabled, !pausedForZazen else {
+            reloadControlCenter()
+            return
+        }
         await reconcileSchedule()
+        reloadControlCenter()
+    }
+
+    private func reloadControlCenter() {
+        ControlCenter.shared.reloadControls(ofKind: zenControlWidgetKind)
     }
 
     // MARK: - AlarmKit Scheduling
@@ -248,6 +336,7 @@ final class ZenManager: ObservableObject {
         let now = Date()
         if let pausedUntil, pausedUntil <= now {
             self.pausedUntil = nil
+            self.pausedHoursSelection = 0
         }
 
         let earliest = max(now.addingTimeInterval(5), pausedUntil ?? now)
@@ -292,7 +381,6 @@ final class ZenManager: ObservableObject {
                 _ = try await manager.schedule(id: id, configuration: config)
                 newIDs.append(id)
             } catch {
-                // Stop gracefully if we hit iOS's internal alarm cap, keeping already-scheduled slots.
                 if newIDs.isEmpty {
                     errorNotice = "Could not schedule Zen alarms: \(error.localizedDescription)"
                 }
@@ -333,7 +421,6 @@ final class ZenManager: ObservableObject {
         var results: [Date] = []
 
         if startMinutesOfDay < endMinutesOfDay {
-            // Standard daytime window (e.g., 07:00 – 22:00)
             for dayOffset in 0...3 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart) else { continue }
                 let windowStart = day.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
@@ -348,7 +435,6 @@ final class ZenManager: ObservableObject {
                 }
             }
         } else if startMinutesOfDay > endMinutesOfDay {
-            // Overnight window (e.g., 22:00 – 07:00)
             for dayOffset in -1...2 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart),
                       let nextDay = cal.date(byAdding: .day, value: 1, to: day) else { continue }
@@ -364,7 +450,6 @@ final class ZenManager: ObservableObject {
                 }
             }
         } else {
-            // Equal start & end = 24-hour continuous window
             var cursor = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
             while cursor < earliestAllowed {
                 cursor = cursor.addingTimeInterval(stepSeconds)

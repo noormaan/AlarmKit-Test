@@ -52,16 +52,31 @@ struct WatchfulAlarmLiveActivity: Widget {
     }
 }
 
-// MARK: - Control Center Button
+// MARK: - Control Center Silent Tap-to-Cycle Button
+
+struct ZenControlValueProvider: ControlValueProvider {
+    var previewValue: ZenControlSnapshot {
+        ZenControlSnapshot(title: "Zen · On", symbol: "bell.and.waves.left.and.right")
+    }
+
+    func currentValue() async throws -> ZenControlSnapshot {
+        await MainActor.run {
+            ZenManager.shared.controlSnapshot()
+        }
+    }
+}
 
 struct ZenControlWidget: ControlWidget {
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "com.smitjadav.watchful.zenControl") {
-            ControlWidgetButton(action: OpenZenControlsIntent()) {
-                Label("Zen", systemImage: "bell.and.waves.left.and.right")
+        StaticControlConfiguration(
+            kind: zenControlWidgetKind,
+            provider: ZenControlValueProvider()
+        ) { snapshot in
+            ControlWidgetButton(action: CycleZenStateIntent()) {
+                Label(snapshot.title, systemImage: snapshot.symbol)
             }
         }
         .displayName("Watchful Zen")
-        .description("Turn off or pause Zen mode for 1, 2, or 3 hours.")
+        .description("Tap to cycle Zen: On → 1h → 2h → 3h → Off without opening the app.")
     }
 }

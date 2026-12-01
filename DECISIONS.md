@@ -18,9 +18,11 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
   - Cue: **Haptic only** (`silence.caf`, default) or **Watchful Bell** (`bell.caf`).
   - Alarm prompt: Title **`I am Awareness`**, dismiss button **`Aware`**.
   - Automatic handoff: starting Zazen pauses Zen; stopping Zazen resumes Zen.
-- **Control Center control (`Watchful Zen`):** A `ControlWidget` living inside the same AlarmKit widget extension (zero extra sideload slots). Tapping it opens Watchful directly to a quick sheet with **Pause 1h / 2h / 3h**, **Turn Off Zen**, and **Resume**.
+- **Control Center & Shortcuts (`Watchful Zen`):**
+  - Built-in Control Center tile (`ControlWidget`) silently cycles **On → Pause 1h → Pause 2h → Pause 3h → Off → On** without opening the app.
+  - Five silent background `AppIntent`s (`Turn Off Zen`, `Pause Zen for 1/2/3 Hours`, `Resume Zen`) let an Apple Shortcut ("Choose from Menu") in Control Center present a Focus-style inline menu without opening Watchful.
 
-**Why.** Third-party iOS Control Center widgets cannot open inline system popups like Apple's Focus button, and free Apple ID sideloading breaks App Group entitlements. Using an `AppIntent` with `openAppWhenRun = true` routes cleanly into the main app process with zero App Groups required. Pausing for 1–3 hours schedules upcoming Zen alarms starting at `pausedUntil`, so Zen resumes automatically without reopening the app.
+**Why.** Third-party iOS Control Center widgets cannot open inline system popups like Apple's Focus button. Combining a silent tap-to-cycle Control Center tile with silent Shortcuts actions gives both zero-setup Control Center control and a Focus-style menu without ever launching the app. Pausing for 1–3 hours schedules upcoming Zen alarms starting at `pausedUntil`, so Zen resumes automatically without reopening the app.
 
 ---
 
