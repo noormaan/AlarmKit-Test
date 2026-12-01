@@ -13,10 +13,6 @@ targets:
       - path: Watchful
         excludes:
           - Info.plist
-          - AppIcon.icon
-      - path: Watchful/AppIcon.icon
-        type: folder
-        buildPhase: resources
       - path: Shared
     info:
       path: Watchful/Info.plist
