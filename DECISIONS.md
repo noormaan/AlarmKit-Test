@@ -16,6 +16,7 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
   - Interval: **5 to 120 minutes** in 5-minute steps.
   - Daily timeframe: morning start time to night end time (silent outside).
   - Cue: **Haptic only** (`silence.caf`, default) or **Watchful Bell** (`bell.caf`).
+  - Alarm prompt: Title **`I am Awareness`**, dismiss button **`Aware`**.
   - Automatic handoff: starting Zazen pauses Zen; stopping Zazen resumes Zen.
 - **Control Center control (`Watchful Zen`):** A `ControlWidget` living inside the same AlarmKit widget extension (zero extra sideload slots). Tapping it opens Watchful directly to a quick sheet with **Pause 1h / 2h / 3h**, **Turn Off Zen**, and **Resume**.
 
