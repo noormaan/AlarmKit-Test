@@ -31,14 +31,15 @@ public enum ZenSoundMode: String, CaseIterable, Identifiable {
 public struct ZenLockScreenSnapshot: Sendable {
     public let status: String
     public let subtitle: String
-    public let isInactive: Bool
-    public let nextRefreshDate: Date?
+    public let isActive: Bool
+    /// Number of lit ticks out of 12 (0...12) when `isActive` is true.
+    public let completedTicks: Int
 
-    public init(status: String, subtitle: String, isInactive: Bool, nextRefreshDate: Date? = nil) {
+    public init(status: String, subtitle: String, isActive: Bool, completedTicks: Int = 0) {
         self.status = status
         self.subtitle = subtitle
-        self.isInactive = isInactive
-        self.nextRefreshDate = nextRefreshDate
+        self.isActive = isActive
+        self.completedTicks = completedTicks
     }
 }
 
@@ -220,14 +221,34 @@ public final class ZenManager: ObservableObject {
         return dates.sorted()
     }
 
+    public func inferredIntervalSeconds(from upcomingDates: [Date]) -> TimeInterval {
+        if upcomingDates.count >= 2 {
+            // Find the smallest consecutive gap between scheduled alarms (filters out
+            // 1-hour auto-pause gaps and overnight sleep gaps).
+            var minGap: TimeInterval = .greatestFiniteMagnitude
+            for i in 0..<(upcomingDates.count - 1) {
+                let gap = upcomingDates[i + 1].timeIntervalSince(upcomingDates[i])
+                if gap >= 5 * 60 && gap < minGap {
+                    minGap = gap
+                }
+            }
+            if minGap <= 120 * 60 {
+                return minGap
+            }
+        }
+        return TimeInterval(max(5, intervalMinutes) * 60)
+    }
+
     public func lockScreenSnapshot(at date: Date = Date(), upcomingDates: [Date]? = nil) -> ZenLockScreenSnapshot {
-        let futureDates = (upcomingDates ?? upcomingAlarmDatesFromSystem(after: date)).filter { $0 > date }
+        let allUpcoming = upcomingDates ?? upcomingAlarmDatesFromSystem(after: date)
+        let futureDates = allUpcoming.filter { $0 > date }
 
         if pausedForZazen {
             return ZenLockScreenSnapshot(
                 status: "Paused",
                 subtitle: "Paused for Zazen",
-                isInactive: false
+                isActive: false,
+                completedTicks: 0
             )
         }
 
@@ -235,39 +256,43 @@ public final class ZenManager: ObservableObject {
             return ZenLockScreenSnapshot(
                 status: "Paused",
                 subtitle: "Paused till \(formattedTime(pausedUntil))",
-                isInactive: false,
-                nextRefreshDate: pausedUntil
+                isActive: false,
+                completedTicks: 0
             )
         }
 
         guard let nextFire = futureDates.first else {
             return ZenLockScreenSnapshot(
                 status: "Inactive",
-                subtitle: "Tap to enable Zen",
-                isInactive: true
+                subtitle: "No cues scheduled",
+                isActive: false,
+                completedTicks: 0
             )
         }
 
-        // If the gap to the next scheduled cue is >= 55 min while the next two cues are
-        // closer together, we're in a manual or auto-pause window.
+        let intervalSec = inferredIntervalSeconds(from: allUpcoming)
         let secondsUntilNext = nextFire.timeIntervalSince(date)
-        if futureDates.count >= 2 {
-            let gapBetweenCues = futureDates[1].timeIntervalSince(nextFire)
-            if secondsUntilNext >= 55 * 60 && secondsUntilNext > gapBetweenCues + 15 * 60 {
-                return ZenLockScreenSnapshot(
-                    status: "Paused",
-                    subtitle: "Paused till \(formattedTime(nextFire))",
-                    isInactive: false,
-                    nextRefreshDate: nextFire
-                )
-            }
+
+        // If the next cue is well beyond one regular interval (manual pause, 3-miss 1h rest,
+        // or outside daily timeframe), show Paused with static translucent ring.
+        if secondsUntilNext > intervalSec + 15 * 60 {
+            return ZenLockScreenSnapshot(
+                status: "Paused",
+                subtitle: "Paused till \(formattedTime(nextFire))",
+                isActive: false,
+                completedTicks: 0
+            )
         }
+
+        let cycleStart = nextFire.addingTimeInterval(-intervalSec)
+        let progress = max(0.0, min(1.0, date.timeIntervalSince(cycleStart) / intervalSec))
+        let ticks = min(12, max(0, Int((progress * 12.0).rounded(.down))))
 
         return ZenLockScreenSnapshot(
             status: "Active",
             subtitle: "Next cue at \(formattedTime(nextFire))",
-            isInactive: false,
-            nextRefreshDate: nextFire
+            isActive: true,
+            completedTicks: ticks
         )
     }
 
