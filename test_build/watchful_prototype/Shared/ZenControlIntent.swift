@@ -30,8 +30,11 @@ public struct AwareStopIntent: LiveActivityIntent {
 
 // MARK: - Option 1: Control Center Silent Tap-to-Cycle
 // Cycles: On -> Pause 1h -> Pause 2h -> Pause 3h -> Off -> On (never opens the app).
+// Conforming to `LiveActivityIntent` tells iOS to execute `perform()` inside the main
+// Watchful app process in the background (with full AlarmManager + UserDefaults access)
+// instead of inside the isolated Widget Extension process.
 
-public struct CycleZenStateIntent: AppIntent {
+public struct CycleZenStateIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Cycle Zen Mode"
     public static var description = IntentDescription("Cycles Zen between On, Pause 1h, Pause 2h, Pause 3h, and Off without opening Watchful.")
     public static var openAppWhenRun: Bool = false
@@ -45,11 +48,10 @@ public struct CycleZenStateIntent: AppIntent {
     }
 }
 
-// MARK: - Option 3: Silent Background Actions for Apple Shortcuts
-// All run silently in the background (`openAppWhenRun = false`) so a "Choose from Menu"
-// Shortcut in Control Center works like Focus mode without opening Watchful.
+// MARK: - Option 3: Silent Background Actions for Apple Shortcuts & Lock Screen Widget
+// All run silently in the background (`openAppWhenRun = false`) inside the main app process.
 
-public struct TurnOffZenIntent: AppIntent {
+public struct TurnOffZenIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Turn Off Zen"
     public static var description = IntentDescription("Turns off Watchful Zen mode silently.")
     public static var openAppWhenRun: Bool = false
@@ -63,7 +65,7 @@ public struct TurnOffZenIntent: AppIntent {
     }
 }
 
-public struct PauseZen1HourIntent: AppIntent {
+public struct PauseZen1HourIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Pause Zen for 1 Hour"
     public static var description = IntentDescription("Pauses Watchful Zen mode for 1 hour.")
     public static var openAppWhenRun: Bool = false
@@ -77,7 +79,7 @@ public struct PauseZen1HourIntent: AppIntent {
     }
 }
 
-public struct PauseZen2HoursIntent: AppIntent {
+public struct PauseZen2HoursIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Pause Zen for 2 Hours"
     public static var description = IntentDescription("Pauses Watchful Zen mode for 2 hours.")
     public static var openAppWhenRun: Bool = false
@@ -91,7 +93,7 @@ public struct PauseZen2HoursIntent: AppIntent {
     }
 }
 
-public struct PauseZen3HoursIntent: AppIntent {
+public struct PauseZen3HoursIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Pause Zen for 3 Hours"
     public static var description = IntentDescription("Pauses Watchful Zen mode for 3 hours.")
     public static var openAppWhenRun: Bool = false
@@ -105,7 +107,7 @@ public struct PauseZen3HoursIntent: AppIntent {
     }
 }
 
-public struct ResumeZenIntent: AppIntent {
+public struct ResumeZenIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Resume Zen"
     public static var description = IntentDescription("Resumes Watchful Zen mode immediately.")
     public static var openAppWhenRun: Bool = false
