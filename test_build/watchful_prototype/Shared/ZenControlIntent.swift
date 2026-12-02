@@ -120,3 +120,89 @@ public struct ResumeZenIntent: LiveActivityIntent {
         return .result()
     }
 }
+
+// MARK: - Silent Background Interval Actions for Apple Shortcuts (5–30 min)
+
+public struct SetZenInterval5MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Set Zen Interval to 5 Min"
+    public static var description = IntentDescription("Sets Watchful Zen cue interval to 5 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.setInterval(minutes: 5)
+        return .result()
+    }
+}
+
+public struct SetZenInterval10MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Set Zen Interval to 10 Min"
+    public static var description = IntentDescription("Sets Watchful Zen cue interval to 10 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.setInterval(minutes: 10)
+        return .result()
+    }
+}
+
+public struct SetZenInterval15MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Set Zen Interval to 15 Min"
+    public static var description = IntentDescription("Sets Watchful Zen cue interval to 15 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.setInterval(minutes: 15)
+        return .result()
+    }
+}
+
+public struct SetZenInterval20MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Set Zen Interval to 20 Min"
+    public static var description = IntentDescription("Sets Watchful Zen cue interval to 20 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.setInterval(minutes: 20)
+        return .result()
+    }
+}
+
+public struct SetZenInterval25MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Set Zen Interval to 25 Min"
+    public static var description = IntentDescription("Sets Watchful Zen cue interval to 25 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.setInterval(minutes: 25)
+        return .result()
+    }
+}
+
+public struct SetZenInterval30MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Set Zen Interval to 30 Min"
+    public static var description = IntentDescription("Sets Watchful Zen cue interval to 30 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.setInterval(minutes: 30)
+        return .result()
+    }
+}

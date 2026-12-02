@@ -384,6 +384,15 @@ public final class ZenManager: ObservableObject {
         reloadControlCenter()
     }
 
+    public func setInterval(minutes: Int) async {
+        guard Self.intervalOptions.contains(minutes) else { return }
+        intervalMinutes = minutes
+        if isEnabled {
+            await reconcileSchedule()
+        }
+        reloadControlCenter()
+    }
+
     public func refreshOnForeground() async {
         if let pausedUntil, pausedUntil <= Date() {
             self.pausedUntil = nil
