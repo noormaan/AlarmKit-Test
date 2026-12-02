@@ -20,7 +20,7 @@ struct WatchfulAlarmLiveActivity: Widget {
                 Image(systemName: "bell.fill")
                     .foregroundStyle(.white)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.metadata?.label ?? "Be Awareness")
+                    Text(context.attributes.metadata?.label ?? "Be Aware Now")
                         .font(.headline)
                         .foregroundStyle(.white)
                     Text("Watchful")
@@ -38,7 +38,7 @@ struct WatchfulAlarmLiveActivity: Widget {
                     Image(systemName: "bell.fill")
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.metadata?.label ?? "Be Awareness")
+                    Text(context.attributes.metadata?.label ?? "Be Aware Now")
                         .font(.headline)
                 }
             } compactLeading: {

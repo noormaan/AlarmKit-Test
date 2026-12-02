@@ -484,12 +484,12 @@ public final class ZenManager: ObservableObject {
             systemImageName: "circle.inset.filled"
         )
         let alert = AlarmPresentation.Alert(
-            title: "Be Awareness",
+            title: "Be Aware Now",
             stopButton: stopButton
         )
         let attributes = AlarmAttributes(
             presentation: AlarmPresentation(alert: alert),
-            metadata: WatchfulAlarmMetadata(label: "Be Awareness"),
+            metadata: WatchfulAlarmMetadata(label: "Be Aware Now"),
             tintColor: .white
         )
 
