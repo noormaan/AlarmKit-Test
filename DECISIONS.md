@@ -16,7 +16,7 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
   - Interval: **5 to 120 minutes** in 5-minute steps.
   - Daily timeframe: morning start time to night end time (silent outside).
   - Cue: **Haptic only** (`silence.caf`, default) or **Watchful Bell** (`bell.caf`).
-  - Alarm prompt: Title **`I am Awareness`**, dismiss button **`Aware`**.
+  - Alarm prompt: Title **`Be Awareness`**, dismiss button **`Aware`**.
   - Unattended-phone protection: Zen schedules in **3-alarm rounds** separated by a **1-hour quiet pause** (repeating inside the daily window). Tapping **`Aware`** runs a background `LiveActivityIntent` (`AwareStopIntent`) that resets the 3-alarm counter immediately — so normal intervals run continuously while the user is with the phone, and if left unattended, Zen automatically rests 1 hour after every 3 missed cues instead of buzzing nonstop.
   - Automatic handoff: starting Zazen pauses Zen; stopping Zazen resumes Zen.
 - **Control Center & Shortcuts (`Watchful Zen`):**
