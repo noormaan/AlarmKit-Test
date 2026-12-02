@@ -160,14 +160,14 @@ struct ZenLockScreenWidgetView: View {
     var body: some View {
         HStack(spacing: 8) {
             WatchfulRadialRing(
-                size: 42,
+                size: 48,
                 completedTicks: entry.snapshot.completedTicks,
                 isActive: entry.snapshot.isActive
             )
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(entry.snapshot.status)
-                    .font(.system(size: 26, weight: .regular))
+                    .font(.system(size: 24, weight: .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(entry.snapshot.subtitle)
