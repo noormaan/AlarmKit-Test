@@ -490,7 +490,7 @@ public final class ZenManager: ObservableObject {
         let attributes = AlarmAttributes(
             presentation: AlarmPresentation(alert: alert),
             metadata: WatchfulAlarmMetadata(label: "Be Aware Now"),
-            tintColor: .white
+            tintColor: .orange
         )
 
         var newIDs: [UUID] = []
