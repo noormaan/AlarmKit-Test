@@ -118,19 +118,53 @@ struct ZenStatusTimelineProvider: TimelineProvider {
     }
 }
 
+// MARK: - Static 12-Tick Interval Dial (48pt ring, 2x6pt ticks, 18pt Medium number)
+
+struct KeisakuIntervalDial: View {
+    let intervalMinutes: Int
+    let isActive: Bool
+
+    var body: some View {
+        let diameter: CGFloat = 48
+        let tickW: CGFloat = 2
+        let tickH: CGFloat = 6
+        let offsetFromCenter: CGFloat = (diameter / 2) - (tickH / 2)
+
+        ZStack {
+            ForEach(0..<12, id: \.self) { index in
+                Capsule()
+                    .fill(.primary)
+                    .opacity(isActive ? 0.92 : 0.28)
+                    .frame(width: tickW, height: tickH)
+                    .offset(y: -offsetFromCenter)
+                    .rotationEffect(.degrees(Double(index) * 30.0))
+            }
+
+            Text("\(intervalMinutes)")
+                .font(.system(size: 18, weight: .medium).monospacedDigit())
+                .foregroundStyle(.primary)
+                .opacity(isActive ? 1.0 : 0.38)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(width: diameter - (tickH * 2) - 4)
+        }
+        .frame(width: diameter, height: diameter)
+    }
+}
+
 struct ZenLockScreenWidgetView: View {
     let entry: ZenStatusEntry
 
     var body: some View {
-        HStack(spacing: 12) {
-            Capsule()
-                .fill(.primary)
-                .opacity(entry.snapshot.isActive ? 1.0 : 0.30)
-                .frame(width: 4, height: 44)
+        HStack(spacing: 10) {
+            KeisakuIntervalDial(
+                intervalMinutes: entry.snapshot.intervalMinutes,
+                isActive: entry.snapshot.isActive
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.snapshot.status)
-                    .font(.system(size: 30, weight: .regular))
+                    .font(.system(size: 24, weight: .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(entry.snapshot.subtitle)
