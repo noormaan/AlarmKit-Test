@@ -93,9 +93,15 @@ struct ZenStatusTimelineProvider: TimelineProvider {
         Task { @MainActor in
             let now = Date()
             let upcoming = ZenManager.shared.upcomingAlarmDatesFromSystem(after: now)
+            let intervalSec = ZenManager.shared.inferredIntervalSeconds(from: upcoming)
 
             var entryDates: [Date] = [now]
             for fireDate in upcoming.prefix(16) {
+                // Transition smoothly from Paused -> Active when a pause window ends.
+                let activeTransition = fireDate.addingTimeInterval(-intervalSec)
+                if activeTransition > now {
+                    entryDates.append(activeTransition)
+                }
                 entryDates.append(fireDate.addingTimeInterval(2))
             }
 

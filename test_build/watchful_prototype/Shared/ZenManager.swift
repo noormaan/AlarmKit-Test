@@ -37,14 +37,11 @@ public struct ZenLockScreenSnapshot: Sendable {
     public let status: String
     public let subtitle: String
     public let isActive: Bool
-    /// Number of lit ticks out of 12 (0...12) when `isActive` is true.
-    public let completedTicks: Int
 
-    public init(status: String, subtitle: String, isActive: Bool, completedTicks: Int = 0) {
+    public init(status: String, subtitle: String, isActive: Bool) {
         self.status = status
         self.subtitle = subtitle
         self.isActive = isActive
-        self.completedTicks = completedTicks
     }
 }
 
@@ -110,6 +107,14 @@ public final class ZenManager: ObservableObject {
 
     private let manager = AlarmManager.shared
     private let defaults = UserDefaults.standard
+    private var scheduleGeneration: Int = 0
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return formatter
+    }()
 
     private enum Keys {
         static let isEnabled = "zen.isEnabled"
@@ -252,8 +257,7 @@ public final class ZenManager: ObservableObject {
             return ZenLockScreenSnapshot(
                 status: "Paused",
                 subtitle: "Paused for Zazen",
-                isActive: false,
-                completedTicks: 0
+                isActive: false
             )
         }
 
@@ -261,8 +265,7 @@ public final class ZenManager: ObservableObject {
             return ZenLockScreenSnapshot(
                 status: "Paused",
                 subtitle: "Paused till \(formattedTime(pausedUntil))",
-                isActive: false,
-                completedTicks: 0
+                isActive: false
             )
         }
 
@@ -270,8 +273,7 @@ public final class ZenManager: ObservableObject {
             return ZenLockScreenSnapshot(
                 status: "Inactive",
                 subtitle: "No cues scheduled",
-                isActive: false,
-                completedTicks: 0
+                isActive: false
             )
         }
 
@@ -279,25 +281,19 @@ public final class ZenManager: ObservableObject {
         let secondsUntilNext = nextFire.timeIntervalSince(date)
 
         // If the next cue is well beyond one regular interval (manual pause, 3-miss 1h rest,
-        // or outside daily timeframe), show Paused with static translucent ring.
+        // or outside daily timeframe), show Paused with translucent stick.
         if secondsUntilNext > intervalSec + 15 * 60 {
             return ZenLockScreenSnapshot(
                 status: "Paused",
                 subtitle: "Paused till \(formattedTime(nextFire))",
-                isActive: false,
-                completedTicks: 0
+                isActive: false
             )
         }
-
-        let cycleStart = nextFire.addingTimeInterval(-intervalSec)
-        let progress = max(0.0, min(1.0, date.timeIntervalSince(cycleStart) / intervalSec))
-        let ticks = min(12, max(0, Int((progress * 12.0).rounded(.down))))
 
         return ZenLockScreenSnapshot(
             status: "Active",
             subtitle: "Next cue at \(formattedTime(nextFire))",
-            isActive: true,
-            completedTicks: ticks
+            isActive: true
         )
     }
 
@@ -309,6 +305,7 @@ public final class ZenManager: ObservableObject {
         pausedUntil = nil
         pausedHoursSelection = 0
         if !enabled {
+            scheduleGeneration += 1
             cancelAllScheduledAlarms()
         } else {
             await reconcileSchedule()
@@ -339,6 +336,7 @@ public final class ZenManager: ObservableObject {
         isEnabled = false
         pausedUntil = nil
         pausedHoursSelection = 0
+        scheduleGeneration += 1
         cancelAllScheduledAlarms()
         reloadControlCenter()
     }
@@ -371,6 +369,7 @@ public final class ZenManager: ObservableObject {
 
     public func pauseForZazen() {
         pausedForZazen = true
+        scheduleGeneration += 1
         cancelAllScheduledAlarms()
         reloadControlCenter()
     }
@@ -456,6 +455,9 @@ public final class ZenManager: ObservableObject {
     }
 
     private func reconcileSchedule(excluding excludedID: UUID? = nil) async {
+        scheduleGeneration += 1
+        let generation = scheduleGeneration
+
         cancelAllScheduledAlarms(excluding: excludedID)
 
         guard isEnabled, !pausedForZazen else { return }
@@ -463,6 +465,7 @@ public final class ZenManager: ObservableObject {
             isEnabled = false
             return
         }
+        guard generation == scheduleGeneration else { return }
 
         let now = Date()
         if let pausedUntil, pausedUntil <= now {
@@ -500,6 +503,10 @@ public final class ZenManager: ObservableObject {
 
         var newIDs: [UUID] = []
         for fireDate in fireDates {
+            guard generation == scheduleGeneration else {
+                for id in newIDs { try? manager.cancel(id: id) }
+                return
+            }
             let id = UUID()
             let config = AlarmManager.AlarmConfiguration.alarm(
                 schedule: .fixed(fireDate),
@@ -517,6 +524,11 @@ public final class ZenManager: ObservableObject {
                 }
                 break
             }
+        }
+
+        guard generation == scheduleGeneration else {
+            for id in newIDs { try? manager.cancel(id: id) }
+            return
         }
 
         saveScheduledIDs(newIDs)
@@ -638,10 +650,7 @@ public final class ZenManager: ObservableObject {
     }
 
     private func formattedTime(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.dateStyle = .none
-        return formatter.string(from: date)
+        Self.timeFormatter.string(from: date)
     }
 
     private func loadScheduledIDs() -> [UUID] {
