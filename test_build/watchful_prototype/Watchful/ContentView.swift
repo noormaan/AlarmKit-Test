@@ -75,7 +75,7 @@ struct ContentView: View {
                 if !engine.isSupported {
                     Section {
                         Label("This device does not support haptics.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.keisakuAccent)
                     }
                 }
 
@@ -108,21 +108,35 @@ struct ContentView: View {
                             engine.start(interval: interval)
                         } label: {
                             Text("Start Zazen")
-                                .frame(maxWidth: .infinity)
                                 .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    Color.keisakuAccent.opacity(interval == 0 ? 0.35 : 1.0),
+                                    in: RoundedRectangle(cornerRadius: 12)
+                                )
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
                         .disabled(interval == 0)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     } else {
-                        Button(role: .destructive) {
+                        Button {
                             engine.stop()
                             Task { await zen.resumeFromZazen() }
                         } label: {
                             Text("Stop Zazen")
-                                .frame(maxWidth: .infinity)
                                 .font(.headline)
+                                .foregroundStyle(Color.keisakuAccent)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(Color.keisakuAccent, lineWidth: 1.5)
+                                )
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     }
                 } footer: {
                     Button {
@@ -197,7 +211,7 @@ struct ContentView: View {
                     if let error = zen.errorNotice {
                         Text(error)
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.keisakuAccent)
                     }
                 } footer: {
                     Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
@@ -257,13 +271,14 @@ struct ContentView: View {
                         }
                     }
 
-                    Button(role: .destructive) {
+                    Button {
                         Task {
                             await zen.turnOff()
                             showZenQuickControls = false
                         }
                     } label: {
                         Label("Turn Off Zen", systemImage: "bell.slash")
+                            .foregroundStyle(Color.keisakuAccent)
                     }
                 }
             }
