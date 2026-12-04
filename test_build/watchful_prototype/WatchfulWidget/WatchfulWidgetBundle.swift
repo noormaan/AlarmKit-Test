@@ -125,7 +125,7 @@ struct KeisakuIntervalDial: View {
     let isActive: Bool
 
     var body: some View {
-        let diameter: CGFloat = 48
+        let diameter: CGFloat = 52
         let tickW: CGFloat = 2
         let tickH: CGFloat = 6
         let offsetFromCenter: CGFloat = (diameter / 2) - (tickH / 2)
@@ -164,7 +164,7 @@ struct ZenLockScreenWidgetView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.snapshot.status)
-                    .font(.system(size: 24, weight: .regular))
+                    .font(.system(size: 26, weight: .regular))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(entry.snapshot.subtitle)
