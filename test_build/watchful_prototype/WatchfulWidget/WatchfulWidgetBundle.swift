@@ -116,16 +116,24 @@ struct ZenLockScreenWidgetView: View {
     let entry: ZenStatusEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(entry.snapshot.status)
-                .font(.system(size: 24, weight: .regular))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(entry.snapshot.subtitle)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+        HStack(spacing: 12) {
+            Capsule()
+                .fill(.primary)
+                .opacity(entry.snapshot.isActive ? 1.0 : 0.30)
+                .frame(width: 4, height: 44)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.snapshot.status)
+                    .font(.system(size: 30, weight: .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(entry.snapshot.subtitle)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .containerBackground(for: .widget) {
