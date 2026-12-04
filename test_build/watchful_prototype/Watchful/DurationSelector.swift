@@ -37,11 +37,6 @@ struct DurationSelector: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("INTERVAL")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
             HStack(spacing: 0) {
                 Wheel(title: "HH", range: 0..<24, value: $hours)
                 Wheel(title: "MM", range: 0..<60, value: $minutes)
