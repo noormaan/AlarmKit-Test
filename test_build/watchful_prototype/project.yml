@@ -17,12 +17,12 @@ targets:
     info:
       path: Watchful/Info.plist
       properties:
-        CFBundleDisplayName: Watchful
+        CFBundleDisplayName: Keisaku
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "12"
+        CFBundleVersion: "13"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
-        NSAlarmKitUsageDescription: "Watchful uses system alarms for Zen awareness cues."
+        NSAlarmKitUsageDescription: "Keisaku uses system alarms for Zen awareness cues."
         NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -48,9 +48,9 @@ targets:
     info:
       path: WatchfulWidget/Info.plist
       properties:
-        CFBundleDisplayName: Watchful Zen Widget
+        CFBundleDisplayName: Keisaku Zen Widget
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "12"
+        CFBundleVersion: "13"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

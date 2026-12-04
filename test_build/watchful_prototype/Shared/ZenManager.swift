@@ -7,6 +7,11 @@ import WidgetKit
 
 public let zenControlWidgetKind = "com.smitjadav.watchful.zenControl"
 
+public extension Color {
+    /// Keisaku brand accent: HSB (39.06°, 100%, 100%) = #FFA600.
+    static let keisakuAccent = Color(red: 1.0, green: 166.0 / 255.0, blue: 0.0)
+}
+
 public enum ZenSoundMode: String, CaseIterable, Identifiable {
     case silent
     case bell
@@ -16,7 +21,7 @@ public enum ZenSoundMode: String, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .silent: return "Haptic only"
-        case .bell: return "Watchful Bell"
+        case .bell: return "Keisaku Bell"
         }
     }
 
@@ -480,17 +485,17 @@ public final class ZenManager: ObservableObject {
 
         let stopButton = AlarmButton(
             text: "Aware",
-            textColor: .white,
+            textColor: .black,
             systemImageName: "circle.inset.filled"
         )
         let alert = AlarmPresentation.Alert(
-            title: "Be Aware Now",
+            title: "Be Conscious",
             stopButton: stopButton
         )
         let attributes = AlarmAttributes(
             presentation: AlarmPresentation(alert: alert),
-            metadata: WatchfulAlarmMetadata(label: "Be Aware Now"),
-            tintColor: .orange
+            metadata: WatchfulAlarmMetadata(label: "Be Conscious"),
+            tintColor: .white
         )
 
         var newIDs: [UUID] = []

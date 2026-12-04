@@ -8,6 +8,16 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
 
 ---
 
+## 2026-12-04 — Renamed to Keisaku, #FFA600 accent, "Be Conscious", text-only Lock Screen widget
+
+**Decided.**
+- Product name changed from **Watchful** to **Keisaku** (bundle ID kept as `com.smitjadav.watchful.prototype` for prototype continuity on Sideloadly).
+- New minimalist vertical-bar logo (`App_Icon.svg`) and brand accent colour **HSB (39.06°, 100%, 100%) / `#FFA600`** on pure black.
+- Zen alarm prompt title changed to **`Be Conscious`**; Lock Screen widget simplified to text-only (`Active` / `Paused` / `Inactive`).
+- DND during Zazen: iOS does not allow third-party apps to toggle Do Not Disturb / Focus programmatically; handled via a Shortcuts Personal Automation on the user's device.
+
+---
+
 ## 2026-12-01 — Mode names locked: Zazen & Zen, plus Control Center quick-pause
 
 **Decided.**

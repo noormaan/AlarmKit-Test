@@ -6,6 +6,7 @@ struct WatchfulApp: App {
         WindowGroup {
             ContentView()
                 .preferredColorScheme(.dark)
+                .tint(.keisakuAccent)
         }
     }
 }

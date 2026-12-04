@@ -200,10 +200,10 @@ struct ContentView: View {
                             .foregroundStyle(.orange)
                     }
                 } footer: {
-                    Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Watchful Zen\" to Control Center for quick pause controls.")
+                    Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
                 }
             }
-            .navigationTitle("Watchful")
+            .navigationTitle("Keisaku")
         }
     }
 
@@ -292,7 +292,7 @@ struct ContentView: View {
                     On iPhone, custom haptics stop as soon as the app leaves the screen. If you lock \
                     the phone or switch apps during Zazen, cues will not fire.
 
-                    That is why Watchful keeps the screen awake during Zazen, and blacks it out after \
+                    That is why Keisaku keeps the screen awake during Zazen, and blacks it out after \
                     10 seconds of no touch instead. On OLED iPhones those black pixels are genuinely off, \
                     so the session stays cheap.
 

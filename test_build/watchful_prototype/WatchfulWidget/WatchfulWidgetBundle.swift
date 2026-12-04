@@ -18,14 +18,14 @@ struct WatchfulAlarmLiveActivity: Widget {
         ActivityConfiguration(for: AlarmAttributes<WatchfulAlarmMetadata>.self) { context in
             HStack {
                 Image(systemName: "bell.fill")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.keisakuAccent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.metadata?.label ?? "Be Aware Now")
+                    Text(context.attributes.metadata?.label ?? "Be Conscious")
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("Watchful")
+                    Text("Keisaku")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.7))
                 }
                 Spacer()
             }
@@ -36,54 +36,29 @@ struct WatchfulAlarmLiveActivity: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: "bell.fill")
+                        .foregroundStyle(Color.keisakuAccent)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.metadata?.label ?? "Be Aware Now")
+                    Text(context.attributes.metadata?.label ?? "Be Conscious")
                         .font(.headline)
+                        .foregroundStyle(.white)
                 }
             } compactLeading: {
                 Image(systemName: "bell.fill")
+                    .foregroundStyle(Color.keisakuAccent)
             } compactTrailing: {
-                Text("Z")
+                Text("K")
                     .font(.caption2)
+                    .foregroundStyle(.white)
             } minimal: {
                 Image(systemName: "bell.fill")
+                    .foregroundStyle(Color.keisakuAccent)
             }
         }
     }
 }
 
-// MARK: - 12-Tick Radial Watchful Ring (exact proportions from App_Icon.svg)
-
-struct WatchfulRadialRing: View {
-    let size: CGFloat
-    let completedTicks: Int
-    let isActive: Bool
-
-    var body: some View {
-        // App_Icon.svg normalized to tight outer diameter (~700 units):
-        // capsule width = 50, capsule length = 166.7, outer edge = 347.6 from center.
-        let scale = size / 700.0
-        let capsuleW = 50.0 * scale
-        let capsuleH = 166.7 * scale
-        let centerOffset = (347.6 - 166.7 / 2.0) * scale
-
-        ZStack {
-            ForEach(0..<12, id: \.self) { index in
-                let isLit = isActive && index < completedTicks
-                Capsule()
-                    .fill(.primary)
-                    .opacity(isLit ? 1.0 : 0.26)
-                    .frame(width: capsuleW, height: capsuleH)
-                    .offset(y: -centerOffset)
-                    .rotationEffect(.degrees(Double(index) * 30.0))
-            }
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-// MARK: - Lock Screen Widget (2 of 4 slots: accessoryRectangular)
+// MARK: - Lock Screen Widget (2 of 4 slots: accessoryRectangular, text-only)
 
 struct ZenStatusEntry: TimelineEntry {
     let date: Date
@@ -97,8 +72,7 @@ struct ZenStatusTimelineProvider: TimelineProvider {
             snapshot: ZenLockScreenSnapshot(
                 status: "Active",
                 subtitle: "Next cue at 7:15 PM",
-                isActive: true,
-                completedTicks: 7
+                isActive: true
             )
         )
     }
@@ -119,25 +93,9 @@ struct ZenStatusTimelineProvider: TimelineProvider {
         Task { @MainActor in
             let now = Date()
             let upcoming = ZenManager.shared.upcomingAlarmDatesFromSystem(after: now)
-            let intervalSec = ZenManager.shared.inferredIntervalSeconds(from: upcoming)
 
             var entryDates: [Date] = [now]
-
-            // Pre-schedule 12 ticking steps across the next 3 cues so the ring ticks
-            // clockwise cleanly on the Lock Screen without waking the app.
-            for fireDate in upcoming.prefix(3) {
-                let cycleStart = fireDate.addingTimeInterval(-intervalSec)
-                for step in 0...12 {
-                    let tickDate = cycleStart.addingTimeInterval((Double(step) / 12.0) * intervalSec)
-                    if tickDate > now && tickDate < fireDate {
-                        entryDates.append(tickDate)
-                    }
-                }
-                entryDates.append(fireDate.addingTimeInterval(2))
-            }
-
-            // Also include transitions for subsequent cues beyond the first 3.
-            for fireDate in upcoming.dropFirst(3).prefix(10) {
+            for fireDate in upcoming.prefix(16) {
                 entryDates.append(fireDate.addingTimeInterval(2))
             }
 
@@ -158,25 +116,16 @@ struct ZenLockScreenWidgetView: View {
     let entry: ZenStatusEntry
 
     var body: some View {
-        HStack(spacing: 8) {
-            WatchfulRadialRing(
-                size: 48,
-                completedTicks: entry.snapshot.completedTicks,
-                isActive: entry.snapshot.isActive
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.snapshot.status)
-                    .font(.system(size: 24, weight: .regular))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(entry.snapshot.subtitle)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.snapshot.status)
+                .font(.system(size: 24, weight: .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(entry.snapshot.subtitle)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .containerBackground(for: .widget) {
@@ -193,7 +142,7 @@ struct ZenLockScreenWidget: Widget {
             ZenLockScreenWidgetView(entry: entry)
         }
         .configurationDisplayName("Zen Status")
-        .description("Shows Zen status and a 12-tick cue progress ring on your Lock Screen.")
+        .description("Shows whether Keisaku Zen is Active, Paused, or Inactive on your Lock Screen.")
         .supportedFamilies([.accessoryRectangular])
     }
 }
@@ -222,7 +171,7 @@ struct ZenControlWidget: ControlWidget {
                 Label(snapshot.title, systemImage: snapshot.symbol)
             }
         }
-        .displayName("Watchful Zen")
-        .description("Tap to cycle Zen: On → 1h → 2h → 3h → Off without opening the app.")
+        .displayName("Keisaku Zen")
+        .description("Tap to cycle Zen: On → 1h → 2h → 3h → Off without opening Keisaku.")
     }
 }
