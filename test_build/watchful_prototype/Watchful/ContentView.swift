@@ -111,17 +111,17 @@ struct ContentView: View {
                                 .font(.headline)
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                                .padding(.vertical, 13)
                                 .background(
                                     Color.keisakuAccent.opacity(interval == 0 ? 0.35 : 1.0),
-                                    in: RoundedRectangle(cornerRadius: 12)
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 )
                         }
                         .buttonStyle(.plain)
-                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .disabled(interval == 0)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
+                        .listRowSeparator(.hidden)
                     } else {
                         Button {
                             engine.stop()
@@ -131,16 +131,16 @@ struct ContentView: View {
                                 .font(.headline)
                                 .foregroundStyle(Color.keisakuAccent)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
+                                .padding(.vertical, 13)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 12)
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .stroke(Color.keisakuAccent, lineWidth: 1.5)
                                 )
                         }
                         .buttonStyle(.plain)
-                        .contentShape(RoundedRectangle(cornerRadius: 12))
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.clear)
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
+                        .listRowSeparator(.hidden)
                     }
                 } footer: {
                     Button {
