@@ -23,7 +23,6 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSAlarmKitUsageDescription: "Keisaku uses system alarms for Zen awareness cues."
-        NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     dependencies:

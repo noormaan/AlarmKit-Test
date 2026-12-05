@@ -5,60 +5,12 @@ import WidgetKit
 @main
 struct WatchfulWidgetBundle: WidgetBundle {
     var body: some Widget {
-        WatchfulAlarmLiveActivity()
         ZenLockScreenWidget()
         ZenControlWidget()
     }
 }
 
-// MARK: - AlarmKit Live Activity (required for Zen alarms)
-
-struct WatchfulAlarmLiveActivity: Widget {
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: AlarmAttributes<WatchfulAlarmMetadata>.self) { context in
-            HStack {
-                Image(systemName: "bell.fill")
-                    .foregroundStyle(Color.keisakuAccent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.metadata?.label ?? "Be Conscious")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    Text("Keisaku")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                Spacer()
-            }
-            .padding()
-            .activityBackgroundTint(.black)
-            .activitySystemActionForegroundColor(.white)
-        } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "bell.fill")
-                        .foregroundStyle(Color.keisakuAccent)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.metadata?.label ?? "Be Conscious")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                }
-            } compactLeading: {
-                Image(systemName: "bell.fill")
-                    .foregroundStyle(Color.keisakuAccent)
-            } compactTrailing: {
-                Text("K")
-                    .font(.caption2)
-                    .foregroundStyle(.white)
-            } minimal: {
-                Image(systemName: "bell.fill")
-                    .foregroundStyle(Color.keisakuAccent)
-            }
-        }
-    }
-}
-
-// MARK: - Lock Screen Widget (2 of 4 slots: accessoryRectangular, text-only)
+// MARK: - Lock Screen Widget (2 of 4 slots: accessoryRectangular)
 
 struct ZenStatusEntry: TimelineEntry {
     let date: Date
