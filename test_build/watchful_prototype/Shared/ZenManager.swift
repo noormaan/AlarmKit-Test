@@ -293,9 +293,9 @@ public final class ZenManager: ObservableObject {
 
         let secondsUntilNext = nextFire.timeIntervalSince(date)
 
-        // If the next cue is well beyond one regular interval (manual pause, 3-miss 1h rest,
+        // If the next cue is beyond one regular interval (manual pause, 3-miss 1h rest,
         // or outside daily timeframe), show Paused with translucent dial.
-        if secondsUntilNext > intervalSec + 15 * 60 {
+        if secondsUntilNext > intervalSec + 10 * 60 {
             return ZenLockScreenSnapshot(
                 status: "Paused",
                 subtitle: "Paused till \(formattedTime(nextFire))",
@@ -328,13 +328,17 @@ public final class ZenManager: ObservableObject {
         reloadControlCenter()
     }
 
-    public func pause(hours: Int) async {
+    public func pause(minutes: Int) async {
         errorNotice = nil
         isEnabled = true
-        pausedHoursSelection = hours
-        pausedUntil = Date().addingTimeInterval(TimeInterval(hours * 3600))
+        pausedHoursSelection = max(1, Int((Double(minutes) / 60.0).rounded()))
+        pausedUntil = Date().addingTimeInterval(TimeInterval(minutes * 60))
         await reconcileSchedule()
         reloadControlCenter()
+    }
+
+    public func pause(hours: Int) async {
+        await pause(minutes: hours * 60)
     }
 
     public func resumeNow() async {

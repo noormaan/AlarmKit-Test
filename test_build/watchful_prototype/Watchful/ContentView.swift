@@ -235,31 +235,15 @@ struct ContentView: View {
                 }
 
                 Section("Pause Zen") {
-                    Button {
-                        Task {
-                            await zen.pause(hours: 1)
-                            showZenQuickControls = false
+                    ForEach([15, 30, 60, 120, 180], id: \.self) { mins in
+                        Button {
+                            Task {
+                                await zen.pause(minutes: mins)
+                                showZenQuickControls = false
+                            }
+                        } label: {
+                            Label("Pause for \(mins) Min", systemImage: "clock")
                         }
-                    } label: {
-                        Label("Pause for 1 Hour", systemImage: "clock")
-                    }
-
-                    Button {
-                        Task {
-                            await zen.pause(hours: 2)
-                            showZenQuickControls = false
-                        }
-                    } label: {
-                        Label("Pause for 2 Hours", systemImage: "clock")
-                    }
-
-                    Button {
-                        Task {
-                            await zen.pause(hours: 3)
-                            showZenQuickControls = false
-                        }
-                    } label: {
-                        Label("Pause for 3 Hours", systemImage: "clock")
                     }
                 }
 

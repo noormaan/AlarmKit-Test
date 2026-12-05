@@ -65,44 +65,72 @@ public struct TurnOffZenIntent: LiveActivityIntent {
     }
 }
 
-public struct PauseZen1HourIntent: LiveActivityIntent {
-    public static var title: LocalizedStringResource = "Pause Zen for 1 Hour"
-    public static var description = IntentDescription("Pauses Keisaku Zen mode for 1 hour.")
+public struct PauseZen15MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Pause Zen for 15 Min"
+    public static var description = IntentDescription("Pauses Keisaku Zen mode for 15 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        await ZenManager.shared.pause(hours: 1)
+        await ZenManager.shared.pause(minutes: 15)
         return .result()
     }
 }
 
-public struct PauseZen2HoursIntent: LiveActivityIntent {
-    public static var title: LocalizedStringResource = "Pause Zen for 2 Hours"
-    public static var description = IntentDescription("Pauses Keisaku Zen mode for 2 hours.")
+public struct PauseZen30MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Pause Zen for 30 Min"
+    public static var description = IntentDescription("Pauses Keisaku Zen mode for 30 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        await ZenManager.shared.pause(hours: 2)
+        await ZenManager.shared.pause(minutes: 30)
         return .result()
     }
 }
 
-public struct PauseZen3HoursIntent: LiveActivityIntent {
-    public static var title: LocalizedStringResource = "Pause Zen for 3 Hours"
-    public static var description = IntentDescription("Pauses Keisaku Zen mode for 3 hours.")
+public struct PauseZen60MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Pause Zen for 60 Min"
+    public static var description = IntentDescription("Pauses Keisaku Zen mode for 60 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        await ZenManager.shared.pause(hours: 3)
+        await ZenManager.shared.pause(minutes: 60)
+        return .result()
+    }
+}
+
+public struct PauseZen120MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Pause Zen for 120 Min"
+    public static var description = IntentDescription("Pauses Keisaku Zen mode for 120 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.pause(minutes: 120)
+        return .result()
+    }
+}
+
+public struct PauseZen180MinIntent: LiveActivityIntent {
+    public static var title: LocalizedStringResource = "Pause Zen for 180 Min"
+    public static var description = IntentDescription("Pauses Keisaku Zen mode for 180 minutes.")
+    public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        await ZenManager.shared.pause(minutes: 180)
         return .result()
     }
 }
