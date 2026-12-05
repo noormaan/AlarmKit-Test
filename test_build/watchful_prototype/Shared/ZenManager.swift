@@ -507,7 +507,7 @@ public final class ZenManager: ObservableObject {
 
         let stopButton = AlarmButton(
             text: "Aware",
-            textColor: .black,
+            textColor: .white,
             systemImageName: "circle.inset.filled"
         )
         let alert = AlarmPresentation.Alert(
@@ -517,7 +517,7 @@ public final class ZenManager: ObservableObject {
         let attributes = AlarmAttributes(
             presentation: AlarmPresentation(alert: alert),
             metadata: WatchfulAlarmMetadata(label: "Be Conscious"),
-            tintColor: .white
+            tintColor: .keisakuAccent
         )
 
         var newIDs: [UUID] = []
