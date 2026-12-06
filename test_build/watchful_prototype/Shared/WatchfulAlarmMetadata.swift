@@ -4,7 +4,7 @@ import AlarmKit
 public struct WatchfulAlarmMetadata: AlarmMetadata, Sendable {
     public var label: String
 
-    public init(label: String = "Be Conscious") {
+    public init(label: String = "Now") {
         self.label = label
     }
 }
