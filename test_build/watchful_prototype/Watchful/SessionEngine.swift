@@ -37,6 +37,9 @@ final class SessionEngine: ObservableObject {
     /// and made them stop responding mid-scroll.
     private(set) var cycleStart: Date?
     private(set) var currentInterval: TimeInterval = 60
+    private(set) var currentIntensity: Float = Float(Cue.defaultIntensity)
+    private(set) var currentSharpness: Float = Float(Cue.defaultSharpness)
+    private(set) var currentCueDuration: TimeInterval = Cue.defaultDuration
 
     private let player = HapticPlayer()
     private var cueTimer: Timer?
@@ -47,7 +50,7 @@ final class SessionEngine: ObservableObject {
     var isSupported: Bool { player.isSupported }
 
     /// The whole cycle: the cue's own duration plus the user's interval.
-    private var cycle: TimeInterval { Cue.duration + currentInterval }
+    private var cycle: TimeInterval { currentCueDuration + currentInterval }
 
     init() {
         observeAppLifecycle()
@@ -63,10 +66,18 @@ final class SessionEngine: ObservableObject {
 
     // MARK: - Control
 
-    func start(interval: TimeInterval) {
+    func start(
+        interval: TimeInterval,
+        intensity: Double,
+        sharpness: Double,
+        duration: TimeInterval
+    ) {
         guard state == .idle else { return }
 
         currentInterval = max(1, interval)
+        currentIntensity = Float(intensity)
+        currentSharpness = Float(sharpness)
+        currentCueDuration = max(0.1, duration)
         cueCount = 0
         missedCueNotice = nil
         state = .running
@@ -75,6 +86,16 @@ final class SessionEngine: ObservableObject {
         scheduleBlackout()
         startCueTimer()
         fireCue()
+    }
+
+    /// Plays a one-off sample haptic so the user can feel slider adjustments immediately.
+    func previewCue(intensity: Double, sharpness: Double, duration: TimeInterval) {
+        guard state == .idle else { return }
+        player.play(
+            intensity: Float(intensity),
+            sharpness: Float(sharpness),
+            duration: max(0.1, duration)
+        )
     }
 
     func stop() {
@@ -134,7 +155,11 @@ final class SessionEngine: ObservableObject {
 
         cueCount += 1
         cycleStart = Date()
-        player.play()
+        player.play(
+            intensity: currentIntensity,
+            sharpness: currentSharpness,
+            duration: currentCueDuration
+        )
     }
 
     // MARK: - Blackout

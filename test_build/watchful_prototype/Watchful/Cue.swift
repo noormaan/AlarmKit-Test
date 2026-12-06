@@ -1,21 +1,29 @@
 import CoreHaptics
+import Foundation
 
-/// The single cue: one steady hum, 1 second long.
-///
-/// `duration` is the contract the session engine schedules against — one cycle is the cue
-/// plus the user's interval — so it must match the pattern built here.
+/// The single cue: one steady hum with user-tunable intensity, sharpness, and duration.
 enum Cue {
-    static let duration: TimeInterval = 1.0
+    static let defaultIntensity: Double = 0.80
+    static let defaultSharpness: Double = 0.50
+    static let defaultDuration: TimeInterval = 1.0
 
-    static func makePattern() throws -> CHHapticPattern {
+    static func makePattern(
+        intensity: Float,
+        sharpness: Float,
+        duration: TimeInterval
+    ) throws -> CHHapticPattern {
+        let clampedIntensity = max(0.05, min(1.0, intensity))
+        let clampedSharpness = max(0.0, min(1.0, sharpness))
+        let clampedDuration = max(0.1, min(5.0, duration))
+
         let hum = CHHapticEvent(
             eventType: .hapticContinuous,
             parameters: [
-                .init(parameterID: .hapticIntensity, value: 0.80),
-                .init(parameterID: .hapticSharpness, value: 0.50)
+                .init(parameterID: .hapticIntensity, value: clampedIntensity),
+                .init(parameterID: .hapticSharpness, value: clampedSharpness)
             ],
             relativeTime: 0,
-            duration: duration
+            duration: clampedDuration
         )
         return try CHHapticPattern(events: [hum], parameters: [])
     }

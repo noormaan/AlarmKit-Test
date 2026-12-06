@@ -22,14 +22,18 @@ final class HapticPlayer {
 
     /// Plays the cue. Silent no-op on hardware without haptics, so callers do not have to
     /// special-case it.
-    func play() {
+    func play(intensity: Float, sharpness: Float, duration: TimeInterval) {
         guard isSupported else { return }
 
         ensureEngine()
         guard let engine else { return }
 
         do {
-            let hapticPattern = try Cue.makePattern()
+            let hapticPattern = try Cue.makePattern(
+                intensity: intensity,
+                sharpness: sharpness,
+                duration: duration
+            )
             let newPlayer = try engine.makePlayer(with: hapticPattern)
             player = newPlayer
             try newPlayer.start(atTime: CHHapticTimeImmediate)

@@ -9,6 +9,9 @@ struct ContentView: View {
     @State private var hours = 0
     @State private var minutes = 1
     @State private var seconds = 0
+    @AppStorage("zazen.intensity") private var zazenIntensity: Double = Cue.defaultIntensity
+    @AppStorage("zazen.sharpness") private var zazenSharpness: Double = Cue.defaultSharpness
+    @AppStorage("zazen.duration") private var zazenDuration: Double = Cue.defaultDuration
     @State private var showWhyNote = false
     @State private var showZenQuickControls = false
 
@@ -17,12 +20,12 @@ struct ContentView: View {
     }
 
     /// Derived locally from the engine's cycle start, so no engine publishes per tick.
-    /// One cycle is the 1 s cue plus the interval, so the next cue is due `cycle` after
+    /// One cycle is the cue duration plus the interval, so the next cue is due `cycle` after
     /// the current cue began.
     private var secondsUntilNextCue: Int {
         guard let start = engine.cycleStart else { return 0 }
         let elapsed = Date().timeIntervalSince(start)
-        let remaining = max(0, Cue.duration + engine.currentInterval - elapsed)
+        let remaining = max(0, engine.currentCueDuration + engine.currentInterval - elapsed)
         return Int(remaining.rounded(.up))
     }
 
@@ -100,12 +103,74 @@ struct ContentView: View {
                         }
                     }
 
+                    // Haptic tuning sliders (saved automatically)
+                    VStack(spacing: 12) {
+                        VStack(spacing: 4) {
+                            HStack {
+                                Text("Intensity")
+                                Spacer()
+                                Text("\(Int((zazenIntensity * 100).rounded()))%")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .font(.subheadline)
+                            Slider(value: $zazenIntensity, in: 0.10...1.00, step: 0.05)
+                        }
+
+                        VStack(spacing: 4) {
+                            HStack {
+                                Text("Sharpness")
+                                Spacer()
+                                Text("\(Int((zazenSharpness * 100).rounded()))%")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .font(.subheadline)
+                            Slider(value: $zazenSharpness, in: 0.00...1.00, step: 0.05)
+                        }
+
+                        VStack(spacing: 4) {
+                            HStack {
+                                Text("Duration")
+                                Spacer()
+                                Text(String(format: "%.1fs", zazenDuration))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .font(.subheadline)
+                            Slider(value: $zazenDuration, in: 0.2...3.0, step: 0.1)
+                        }
+
+                        if engine.state == .idle {
+                            Button {
+                                engine.previewCue(
+                                    intensity: zazenIntensity,
+                                    sharpness: zazenSharpness,
+                                    duration: zazenDuration
+                                )
+                            } label: {
+                                Label("Test Haptic", systemImage: "waveform")
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderless)
+                            .padding(.top, 2)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .disabled(engine.state != .idle)
+
                     // Two distinct buttons rather than one that swaps role: changing a
                     // Button's role rebuilds it, which can swallow the first tap.
                     if engine.state == .idle {
                         Button {
                             zen.pauseForZazen()
-                            engine.start(interval: interval)
+                            engine.start(
+                                interval: interval,
+                                intensity: zazenIntensity,
+                                sharpness: zazenSharpness,
+                                duration: zazenDuration
+                            )
                         } label: {
                             Text("Start Zazen")
                                 .font(.headline)
