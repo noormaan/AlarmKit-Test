@@ -63,6 +63,9 @@ struct ContentView: View {
                 engine.setBlackoutPaused(false)
             }
         }
+        .onAppear {
+            zazenDuration = min(3.0, max(1.0, zazenDuration.rounded()))
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await zen.refreshOnForeground() }
@@ -133,12 +136,12 @@ struct ContentView: View {
                             HStack {
                                 Text("Duration")
                                 Spacer()
-                                Text(String(format: "%.1fs", zazenDuration))
+                                Text("\(Int(zazenDuration.rounded()))s")
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                             }
                             .font(.subheadline)
-                            Slider(value: $zazenDuration, in: 0.2...3.0, step: 0.1)
+                            Slider(value: $zazenDuration, in: 1.0...3.0, step: 1.0)
                         }
 
                         if engine.state == .idle {

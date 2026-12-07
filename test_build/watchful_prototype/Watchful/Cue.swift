@@ -3,7 +3,7 @@ import Foundation
 
 /// The single cue: one steady hum with user-tunable intensity, sharpness, and duration.
 enum Cue {
-    static let defaultIntensity: Double = 0.80
+    static let defaultIntensity: Double = 1.00
     static let defaultSharpness: Double = 0.50
     static let defaultDuration: TimeInterval = 1.0
 
