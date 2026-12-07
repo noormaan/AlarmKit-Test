@@ -410,7 +410,7 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Zen", isOn: Binding(
+                    Toggle(zen.isEnabled ? "Active" : "Inactive", isOn: Binding(
                         get: { zen.isEnabled },
                         set: { newValue in
                             Task { await zen.setEnabled(newValue) }
