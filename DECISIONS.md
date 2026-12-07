@@ -15,6 +15,7 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
 - New minimalist vertical-bar logo (`App_Icon.svg`) and brand accent colour **HSB (39.06°, 100%, 100%) / `#FFA600`** on pure black.
 - Zen alarm prompt title changed to **`Conscious Now`**; Lock Screen widget simplified to text-only (`Active` / `Paused` / `Inactive`).
 - Off-hours Zen resume: explicitly tapping **Resume Zen** (or enabling Zen) outside `From–To` now activates immediately — early morning bridges straight into `From`, and late night stays active for **+1 hour** (repeatable if resumed again).
+- Navigation split into 2 bottom tabs (**Zazen** and **Zen**). Zazen now has independent **Interval** and **Object** toggles; when both run together, Object plays at **50% intensity** so 100% Interval cues stand out clearly. Object Mode supports **1–10 cues** (`0–100%`), **Sharp** (silent gaps) and **Smooth** (continuous Core Haptics `CHHapticParameterCurve`), plus saved reorderable patterns with mini block-chart icons and overwrite-by-name.
 - DND during Zazen: iOS does not allow third-party apps to toggle Do Not Disturb / Focus programmatically; handled via a Shortcuts Personal Automation on the user's device.
 
 ---

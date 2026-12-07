@@ -1,45 +1,56 @@
-import Foundation
 import Combine
+import Foundation
 import UIKit
 
-/// Runs a haptic session: plays the cue at a fixed interval, and blacks the
-/// screen out after 10 s of no interaction.
-///
-/// **Cycle timing.** One cycle = the 1 s cue plus the user's interval, so cue *n+1* begins
-/// `interval + 1 s` after cue *n* began. Because that is a constant, it is driven by a
-/// single repeating timer. An earlier version chained each cue off the previous cue's
-/// completion callback; that was fragile, because any code path that cancelled the
-/// callback silently ended the schedule while the UI still claimed to be running.
-///
-/// **Screen awake.** The screen is held awake for the whole session via
-/// `isIdleTimerDisabled`. Without it the phone auto-locks, iOS suspends the app, and
-/// haptics stop — they cannot fire in the background. The blackout is a power
-/// optimisation layered on top, not a replacement for this.
-/// `@MainActor` because every piece of state here drives SwiftUI, and all the `UIApplication`
-/// properties it touches (notably `isIdleTimerDisabled`) are main-actor isolated.
+/// Configuration captured at the start of a Zazen session.
+struct ZazenSessionConfig {
+    var intervalEnabled: Bool
+    var intervalSeconds: TimeInterval
+    var intervalCueDuration: TimeInterval
+    var intervalIntensity: Double
+    var intervalSharpness: Double
+
+    var objectEnabled: Bool
+    var objectCues: [Int]
+    var objectCueDuration: TimeInterval
+    var objectCueGap: TimeInterval
+    var objectIsSmooth: Bool
+
+    /// When both Interval and Object run together, Object scales to 50% intensity so
+    /// 100% Interval cues stand out clearly.
+    var objectIntensityScale: Float {
+        intervalEnabled ? 0.50 : 1.00
+    }
+
+    var objectLoopDuration: TimeInterval {
+        max(0.2, Double(objectCues.count) * (max(0.1, objectCueDuration) + max(0.1, objectCueGap)))
+    }
+}
+
+/// Runs a Zazen haptic session (Interval, Object, or both together), holds the screen
+/// awake via `isIdleTimerDisabled`, and blacks it out after 10 s of no touch.
 @MainActor
 final class SessionEngine: ObservableObject {
     enum State {
         case idle
         case running
-        case paused   // app is in the background; cues cannot fire
+        case paused   // app is in the background; haptics cannot fire
     }
 
     @Published private(set) var state: State = .idle
     @Published private(set) var isDimmed = false
     @Published private(set) var cueCount = 0
-
-    /// Set when a session was interrupted, so the UI can be honest about what was missed.
     @Published private(set) var missedCueNotice: String?
 
-    /// Read by the status view to derive its own countdown. Deliberately *not* `@Published`:
-    /// a per-second engine-wide publish rebuilt the whole form — wheel pickers included —
-    /// and made them stop responding mid-scroll.
+    /// Read by views to derive countdown / playhead without per-frame engine publishes.
     private(set) var cycleStart: Date?
-    private(set) var currentInterval: TimeInterval = 60
-    private(set) var currentIntensity: Float = Float(Cue.defaultIntensity)
-    private(set) var currentSharpness: Float = Float(Cue.defaultSharpness)
-    private(set) var currentCueDuration: TimeInterval = Cue.defaultDuration
+    private(set) var objectLoopStart: Date?
+    private(set) var activeConfig: ZazenSessionConfig?
+
+    var currentInterval: TimeInterval { activeConfig?.intervalSeconds ?? 60 }
+    var currentCueDuration: TimeInterval { activeConfig?.intervalCueDuration ?? Cue.defaultDuration }
+    var isIntervalActive: Bool { activeConfig?.intervalEnabled ?? false }
+    var isObjectActive: Bool { activeConfig?.objectEnabled ?? false }
 
     private let player = HapticPlayer()
     private var cueTimer: Timer?
@@ -49,7 +60,6 @@ final class SessionEngine: ObservableObject {
 
     var isSupported: Bool { player.isSupported }
 
-    /// The whole cycle: the cue's own duration plus the user's interval.
     private var cycle: TimeInterval { currentCueDuration + currentInterval }
 
     init() {
@@ -60,42 +70,26 @@ final class SessionEngine: ObservableObject {
         stateObservers.forEach(NotificationCenter.default.removeObserver)
         cueTimer?.invalidate()
         blackoutTimer?.invalidate()
-        // No `UIApplication` access here on purpose: `deinit` is not guaranteed to run on
-        // the main thread. Every path that ends a session restores the idle timer instead.
     }
 
     // MARK: - Control
 
-    func start(
-        interval: TimeInterval,
-        intensity: Double,
-        sharpness: Double,
-        duration: TimeInterval
-    ) {
+    func start(config: ZazenSessionConfig) {
         guard state == .idle else { return }
+        guard config.intervalEnabled || config.objectEnabled else { return }
 
-        currentInterval = max(1, interval)
-        currentIntensity = Float(intensity)
-        currentSharpness = Float(sharpness)
-        currentCueDuration = max(0.1, duration)
+        var normalized = config
+        normalized.intervalSeconds = max(1, config.intervalSeconds)
+        normalized.intervalCueDuration = max(0.1, config.intervalCueDuration)
+
+        activeConfig = normalized
         cueCount = 0
         missedCueNotice = nil
         state = .running
 
         setScreenAwake(true)
         scheduleBlackout()
-        startCueTimer()
-        fireCue()
-    }
-
-    /// Plays a one-off sample haptic so the user can feel slider adjustments immediately.
-    func previewCue(intensity: Double, sharpness: Double, duration: TimeInterval) {
-        guard state == .idle else { return }
-        player.play(
-            intensity: Float(intensity),
-            sharpness: Float(sharpness),
-            duration: max(0.1, duration)
-        )
+        beginPlayback(for: normalized)
     }
 
     func stop() {
@@ -105,11 +99,22 @@ final class SessionEngine: ObservableObject {
         isDimmed = false
         missedCueNotice = nil
         cycleStart = nil
+        objectLoopStart = nil
+        activeConfig = nil
         blackoutPaused = false
         setScreenAwake(false)
     }
 
-    /// Any touch cancels the blackout and restarts its timer.
+    /// Plays a one-off sample haptic so the user can feel Duration adjustments immediately.
+    func previewCue(intensity: Double, sharpness: Double, duration: TimeInterval) {
+        guard state == .idle else { return }
+        player.play(
+            intensity: Float(intensity),
+            sharpness: Float(sharpness),
+            duration: max(0.1, duration)
+        )
+    }
+
     func noteInteraction() {
         if isDimmed {
             isDimmed = false
@@ -120,7 +125,6 @@ final class SessionEngine: ObservableObject {
         }
     }
 
-    /// Suppresses the blackout while a sheet covers the screen, so it cannot dim behind it.
     func setBlackoutPaused(_ paused: Bool) {
         blackoutPaused = paused
         if paused {
@@ -131,34 +135,49 @@ final class SessionEngine: ObservableObject {
         }
     }
 
+    private func beginPlayback(for config: ZazenSessionConfig) {
+        if config.objectEnabled {
+            objectLoopStart = Date()
+            player.startObjectLoop(
+                cues: config.objectCues,
+                duration: config.objectCueDuration,
+                gap: config.objectCueGap,
+                isSmooth: config.objectIsSmooth,
+                intensityScale: config.objectIntensityScale
+            )
+        }
+        if config.intervalEnabled {
+            startCueTimer()
+            fireIntervalCue()
+        }
+    }
+
     private func clearTimers() {
         cueTimer?.invalidate(); cueTimer = nil
         blackoutTimer?.invalidate(); blackoutTimer = nil
     }
 
-    // MARK: - Cue scheduling
+    // MARK: - Interval Cue Scheduling
 
     private func startCueTimer() {
         cueTimer?.invalidate()
         let timer = Timer(timeInterval: cycle, repeats: true) { [weak self] _ in
-            // Timers on the main run loop already fire on main; hopping through the actor
-            // keeps that guarantee explicit rather than assumed.
             guard let self else { return }
-            Task { @MainActor in self.fireCue() }
+            Task { @MainActor in self.fireIntervalCue() }
         }
         RunLoop.main.add(timer, forMode: .common)
         cueTimer = timer
     }
 
-    private func fireCue() {
-        guard state == .running else { return }
+    private func fireIntervalCue() {
+        guard state == .running, let config = activeConfig, config.intervalEnabled else { return }
 
         cueCount += 1
         cycleStart = Date()
         player.play(
-            intensity: currentIntensity,
-            sharpness: currentSharpness,
-            duration: currentCueDuration
+            intensity: Float(config.intervalIntensity),
+            sharpness: Float(config.intervalSharpness),
+            duration: config.intervalCueDuration
         )
     }
 
@@ -171,8 +190,6 @@ final class SessionEngine: ObservableObject {
             Task { @MainActor in
                 guard self.state == .running else { return }
                 self.isDimmed = true
-                // Pure black on an OLED iPhone means those pixels are genuinely off, which
-                // is the real saving here (unlike the watch's always-on IPS backlight).
                 self.setScreenAwake(true)
             }
         }
@@ -182,7 +199,6 @@ final class SessionEngine: ObservableObject {
 
     // MARK: - Keep awake
 
-    /// Idempotent so repeated calls do not thrash the property.
     private func setScreenAwake(_ awake: Bool) {
         guard UIApplication.shared.isIdleTimerDisabled != awake else { return }
         UIApplication.shared.isIdleTimerDisabled = awake
@@ -193,10 +209,6 @@ final class SessionEngine: ObservableObject {
     private func observeAppLifecycle() {
         let center = NotificationCenter.default
 
-        // `willResignActive` fires for Control Centre, the notification shade and incoming
-        // call banners as well as for real backgrounding. The in-flight cue may be cut
-        // by those, so it is stopped — but the cue timer keeps running, otherwise merely
-        // dismissing Control Centre would end the session.
         let resign = center.addObserver(
             forName: UIApplication.willResignActiveNotification,
             object: nil, queue: .main
@@ -205,7 +217,6 @@ final class SessionEngine: ObservableObject {
             Task { @MainActor in self.player.stopPattern() }
         }
 
-        // The genuine "now in the background" signal. Cues cannot fire from here on.
         let background = center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil, queue: .main
@@ -218,7 +229,11 @@ final class SessionEngine: ObservableObject {
                 self.player.stop()
                 self.isDimmed = false
                 self.setScreenAwake(false)
-                self.missedCueNotice = "Paused after \(self.cueCount) cue(s) — iPhone stops haptics when the app is not on screen."
+                if self.isIntervalActive {
+                    self.missedCueNotice = "Paused after \(self.cueCount) cue(s) — iPhone stops haptics when the app is not on screen."
+                } else {
+                    self.missedCueNotice = "Paused — iPhone stops haptics when the app is not on screen."
+                }
             }
         }
 
@@ -228,15 +243,13 @@ final class SessionEngine: ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                guard self.state == .paused else { return }
+                guard self.state == .paused, let config = self.activeConfig else { return }
 
-                // The haptic engine is dead after suspension; rebuild it before the next cue.
                 self.player.restart()
                 self.state = .running
                 self.setScreenAwake(true)
                 self.scheduleBlackout()
-                self.startCueTimer()
-                self.fireCue()
+                self.beginPlayback(for: config)
             }
         }
 

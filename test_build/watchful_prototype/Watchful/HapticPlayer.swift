@@ -1,18 +1,16 @@
 import CoreHaptics
 import Foundation
 
-/// Owns the `CHHapticEngine` and plays the cue.
+/// Owns the `CHHapticEngine` and plays both Interval cues and looping Object patterns.
 ///
 /// The system tears the engine down whenever the app leaves the foreground, so it is
-/// rebuilt lazily before each play. That is also why haptics only work while the app is on
-/// screen. Playback is fire-and-forget: the session's repeating timer decides *when* the
-/// next cue happens, so nothing here needs to report completion.
-/// `@MainActor` because it is driven entirely from the main-actor `SessionEngine`; keeping
-/// it on the same actor removes any need for cross-thread state juggling.
+/// rebuilt lazily before each play. Both players share the same engine so Interval (100%)
+/// and Object (50% when paired) can run cleanly together.
 @MainActor
 final class HapticPlayer {
     private var engine: CHHapticEngine?
-    private var player: CHHapticPatternPlayer?
+    private var intervalPlayer: CHHapticPatternPlayer?
+    private var objectPlayer: CHHapticAdvancedPatternPlayer?
     private(set) var isSupported = false
     private(set) var lastError: String?
 
@@ -20,8 +18,7 @@ final class HapticPlayer {
         isSupported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
     }
 
-    /// Plays the cue. Silent no-op on hardware without haptics, so callers do not have to
-    /// special-case it.
+    /// Plays a one-shot Interval cue.
     func play(intensity: Float, sharpness: Float, duration: TimeInterval) {
         guard isSupported else { return }
 
@@ -35,7 +32,7 @@ final class HapticPlayer {
                 duration: duration
             )
             let newPlayer = try engine.makePlayer(with: hapticPattern)
-            player = newPlayer
+            intervalPlayer = newPlayer
             try newPlayer.start(atTime: CHHapticTimeImmediate)
             lastError = nil
         } catch {
@@ -43,24 +40,64 @@ final class HapticPlayer {
         }
     }
 
-    /// Stops only the cue currently playing, leaving the engine alive.
-    /// Used on `willResignActive`, where the app may be back in a second.
-    func stopPattern() {
-        try? player?.cancel()
-        player = nil
+    /// Starts a hardware-looped Object pattern (`CHHapticAdvancedPatternPlayer.loopEnabled = true`).
+    func startObjectLoop(
+        cues: [Int],
+        duration: TimeInterval,
+        gap: TimeInterval,
+        isSmooth: Bool,
+        intensityScale: Float
+    ) {
+        guard isSupported else { return }
+        stopObjectLoop()
+
+        ensureEngine()
+        guard let engine else { return }
+
+        do {
+            guard let pattern = try Cue.makeObjectLoopPattern(
+                cues: cues,
+                duration: duration,
+                gap: gap,
+                isSmooth: isSmooth,
+                intensityScale: intensityScale
+            ) else {
+                return
+            }
+            let totalLoop = Double(cues.count) * (max(0.1, duration) + max(0.1, gap))
+            let advPlayer = try engine.makeAdvancedPlayer(with: pattern)
+            advPlayer.loopEnabled = true
+            advPlayer.loopEnd = totalLoop
+            objectPlayer = advPlayer
+            try advPlayer.start(atTime: CHHapticTimeImmediate)
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
-    /// Stops everything, for when a session ends.
+    func stopObjectLoop() {
+        try? objectPlayer?.stop(atTime: CHHapticTimeImmediate)
+        objectPlayer = nil
+    }
+
+    /// Stops only the in-flight interval cue, leaving the engine alive.
+    func stopPattern() {
+        try? intervalPlayer?.cancel()
+        intervalPlayer = nil
+    }
+
+    /// Stops both Interval and Object players when a session ends or backgrounds.
     func stop() {
         stopPattern()
+        stopObjectLoop()
     }
 
     /// Called when returning to the foreground: the engine is dead after suspension.
-    /// The old one is stopped before being dropped so it is not left running.
     func restart() {
+        stop()
         engine?.stop(completionHandler: nil)
         engine = nil
-        player = nil
         ensureEngine()
     }
 
@@ -75,22 +112,18 @@ final class HapticPlayer {
             let newEngine = try CHHapticEngine()
             newEngine.playsHapticsOnly = true
             newEngine.isMutedForHaptics = false
-            // These handlers arrive on an internal Core Haptics queue, not the main thread,
-            // so the state they touch is only mutated after hopping back to main. Dropping
-            // the reference is enough; the next `play()` rebuilds it.
             newEngine.stoppedHandler = { [weak self] _ in
-                // Core Haptics calls these on its own queue, so hop to main before touching
-                // state SwiftUI reads. Dropping the reference is enough — the next `play()`
-                // rebuilds the engine.
                 DispatchQueue.main.async {
                     self?.engine = nil
-                    self?.player = nil
+                    self?.intervalPlayer = nil
+                    self?.objectPlayer = nil
                 }
             }
             newEngine.resetHandler = { [weak self] in
                 DispatchQueue.main.async {
                     self?.engine = nil
-                    self?.player = nil
+                    self?.intervalPlayer = nil
+                    self?.objectPlayer = nil
                     self?.ensureEngine()
                 }
             }
