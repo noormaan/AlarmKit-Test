@@ -310,7 +310,7 @@ struct ContentView: View {
                 loopDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration
             )
 
-            // Sliders: Cues (1-10), Duration (0.1-2.0s), Gap (0.1-3.0s)
+            // Sliders: Cues (2-10), Duration (0.1-2.0s), Gap (0.1-3.0s)
             VStack(spacing: 10) {
                 VStack(spacing: 4) {
                     HStack {
@@ -326,7 +326,7 @@ struct ContentView: View {
                             get: { Double(objectStore.cues.count) },
                             set: { objectStore.setCueCount(Int($0.rounded())) }
                         ),
-                        in: 1...10,
+                        in: 2...10,
                         step: 1
                     )
                 }

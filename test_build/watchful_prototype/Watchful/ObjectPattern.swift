@@ -5,7 +5,7 @@ import Foundation
 struct ObjectPattern: Identifiable, Codable, Equatable {
     var id: UUID
     var name: String
-    /// Per-cue intensity percentages (0...100), count 1...10.
+    /// Per-cue intensity percentages (0...100), count 2...10.
     var cues: [Int]
     /// Duration of each cue in seconds (0.1...2.0).
     var duration: Double
@@ -93,7 +93,7 @@ final class ObjectPatternStore: ObservableObject {
         self.patterns = loadedPatterns
 
         let first = loadedPatterns[0]
-        if let savedCues = d.array(forKey: Keys.cues) as? [Int], !savedCues.isEmpty {
+        if let savedCues = d.array(forKey: Keys.cues) as? [Int], savedCues.count >= 2 {
             self.cues = Array(savedCues.prefix(10)).map { max(0, min(100, $0)) }
             self.duration = d.object(forKey: Keys.duration) != nil ? max(0.1, min(2.0, d.double(forKey: Keys.duration))) : first.duration
             self.gap = d.object(forKey: Keys.gap) != nil ? max(0.1, min(3.0, d.double(forKey: Keys.gap))) : first.gap
@@ -133,7 +133,7 @@ final class ObjectPatternStore: ObservableObject {
     }
 
     func setCueCount(_ count: Int) {
-        let clamped = max(1, min(10, count))
+        let clamped = max(2, min(10, count))
         while cues.count < clamped {
             cues.append(cues.last ?? 75)
         }
