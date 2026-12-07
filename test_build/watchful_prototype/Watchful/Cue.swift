@@ -30,7 +30,7 @@ enum Cue {
 
     /// Builds a single loop of an Object meditation pattern.
     /// - Parameters:
-    ///   - cues: Intensity percentages (0...100), count 1...10.
+    ///   - cues: Intensity percentages (0...100), count 2...10.
     ///   - duration: Per-cue duration in seconds.
     ///   - gap: Per-cue gap in seconds.
     ///   - isSmooth: `false` = Sharp discrete blocks with silent gaps; `true` = continuous smooth glide.

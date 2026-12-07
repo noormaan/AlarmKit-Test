@@ -312,7 +312,7 @@ struct ObjectPatternsSheet: View {
                 } header: {
                     Text("Saved Patterns")
                 } footer: {
-                    Text("Tap Edit to drag patterns into your preferred order. Swipe left to delete custom patterns.")
+                    Text("Tap Reorder to drag patterns into your preferred order. Swipe left to delete custom patterns.")
                 }
 
                 Section {
