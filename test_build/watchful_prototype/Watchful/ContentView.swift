@@ -9,8 +9,6 @@ struct ContentView: View {
     @State private var hours = 0
     @State private var minutes = 1
     @State private var seconds = 0
-    @AppStorage("zazen.intensity") private var zazenIntensity: Double = Cue.defaultIntensity
-    @AppStorage("zazen.sharpness") private var zazenSharpness: Double = Cue.defaultSharpness
     @AppStorage("zazen.duration") private var zazenDuration: Double = Cue.defaultDuration
     @State private var showWhyNote = false
     @State private var showZenQuickControls = false
@@ -106,32 +104,8 @@ struct ContentView: View {
                         }
                     }
 
-                    // Haptic tuning sliders (saved automatically)
+                    // Haptic duration slider (1s–3s, saved automatically)
                     VStack(spacing: 12) {
-                        VStack(spacing: 4) {
-                            HStack {
-                                Text("Intensity")
-                                Spacer()
-                                Text("\(Int((zazenIntensity * 100).rounded()))%")
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            .font(.subheadline)
-                            Slider(value: $zazenIntensity, in: 0.10...1.00, step: 0.05)
-                        }
-
-                        VStack(spacing: 4) {
-                            HStack {
-                                Text("Sharpness")
-                                Spacer()
-                                Text("\(Int((zazenSharpness * 100).rounded()))%")
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            .font(.subheadline)
-                            Slider(value: $zazenSharpness, in: 0.00...1.00, step: 0.05)
-                        }
-
                         VStack(spacing: 4) {
                             HStack {
                                 Text("Duration")
@@ -147,8 +121,8 @@ struct ContentView: View {
                         if engine.state == .idle {
                             Button {
                                 engine.previewCue(
-                                    intensity: zazenIntensity,
-                                    sharpness: zazenSharpness,
+                                    intensity: Cue.defaultIntensity,
+                                    sharpness: Cue.defaultSharpness,
                                     duration: zazenDuration
                                 )
                             } label: {
@@ -170,8 +144,8 @@ struct ContentView: View {
                             zen.pauseForZazen()
                             engine.start(
                                 interval: interval,
-                                intensity: zazenIntensity,
-                                sharpness: zazenSharpness,
+                                intensity: Cue.defaultIntensity,
+                                sharpness: Cue.defaultSharpness,
                                 duration: zazenDuration
                             )
                         } label: {
