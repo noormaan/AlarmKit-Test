@@ -18,19 +18,27 @@ final class HapticPlayer {
         isSupported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
     }
 
-    /// Plays a one-shot Interval cue.
-    func play(intensity: Float, sharpness: Float, duration: TimeInterval) {
+    /// Plays a one-shot Interval cue burst (Sharp-only, 1...10 cues).
+    func playIntervalBurst(
+        cues: [Int],
+        duration: TimeInterval,
+        gap: TimeInterval,
+        sharpness: Float = Float(Cue.defaultSharpness)
+    ) {
         guard isSupported else { return }
 
         ensureEngine()
         guard let engine else { return }
 
         do {
-            let hapticPattern = try Cue.makePattern(
-                intensity: intensity,
-                sharpness: sharpness,
-                duration: duration
-            )
+            guard let hapticPattern = try Cue.makeIntervalBurstPattern(
+                cues: cues,
+                duration: duration,
+                gap: gap,
+                sharpness: sharpness
+            ) else {
+                return
+            }
             let newPlayer = try engine.makePlayer(with: hapticPattern)
             intervalPlayer = newPlayer
             try newPlayer.start(atTime: CHHapticTimeImmediate)

@@ -4,7 +4,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var engine = SessionEngine()
-    @StateObject private var objectStore = ObjectPatternStore()
+    @StateObject private var intervalStore = ObjectPatternStore.makeIntervalStore()
+    @StateObject private var objectStore = ObjectPatternStore.makeObjectStore()
     @ObservedObject private var zen = ZenManager.shared
 
     // Zazen Interval & Object defaults on every app launch
@@ -13,11 +14,11 @@ struct ContentView: View {
     @State private var hours = 0
     @State private var minutes = 1
     @State private var seconds = 0
-    @AppStorage("zazen.duration") private var zazenDuration: Double = Cue.defaultDuration
 
     // Sheets
     @State private var showWhyNote = false
     @State private var showZenQuickControls = false
+    @State private var showIntervalPatterns = false
     @State private var showObjectPatterns = false
 
     private var interval: TimeInterval {
@@ -39,7 +40,21 @@ struct ContentView: View {
     }
 
     private var anySheetPresented: Bool {
-        showWhyNote || showZenQuickControls || showObjectPatterns
+        showWhyNote || showZenQuickControls || showIntervalPatterns || showObjectPatterns
+    }
+
+    private var intervalPlayStart: Date? {
+        if engine.state == .running && engine.isIntervalActive {
+            return engine.cycleStart
+        }
+        return engine.intervalPreviewStart
+    }
+
+    private var intervalPlayDuration: TimeInterval {
+        if engine.state == .running && engine.isIntervalActive {
+            return engine.activeConfig?.intervalBurstDuration ?? intervalStore.totalBurstDuration
+        }
+        return engine.intervalPreviewDuration > 0 ? engine.intervalPreviewDuration : intervalStore.totalBurstDuration
     }
 
     var body: some View {
@@ -61,6 +76,9 @@ struct ContentView: View {
         .sheet(isPresented: $showZenQuickControls) {
             zenQuickControlSheet
         }
+        .sheet(isPresented: $showIntervalPatterns) {
+            ObjectPatternsSheet(store: intervalStore, isPresented: $showIntervalPatterns)
+        }
         .sheet(isPresented: $showObjectPatterns) {
             ObjectPatternsSheet(store: objectStore, isPresented: $showObjectPatterns)
         }
@@ -71,9 +89,6 @@ struct ContentView: View {
             } else {
                 engine.setBlackoutPaused(false)
             }
-        }
-        .onAppear {
-            zazenDuration = min(3.0, max(1.0, zazenDuration.rounded()))
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -154,36 +169,34 @@ struct ContentView: View {
 
                                     Divider()
 
-                                    VStack(spacing: 12) {
-                                        VStack(spacing: 4) {
-                                            HStack {
-                                                Text("Duration")
-                                                Spacer()
-                                                Text("\(Int(zazenDuration.rounded()))s")
-                                                    .foregroundStyle(.secondary)
-                                                    .monospacedDigit()
-                                            }
-                                            .font(.subheadline)
-                                            Slider(value: $zazenDuration, in: 1.0...3.0, step: 1.0)
-                                        }
+                                    HapticEditorView(
+                                        store: intervalStore,
+                                        isDisabled: engine.state != .idle,
+                                        isPlaying: intervalPlayStart != nil,
+                                        playStart: intervalPlayStart,
+                                        playDuration: intervalPlayDuration,
+                                        isLooping: false,
+                                        summaryTitle: "Cue Duration",
+                                        summaryDuration: intervalStore.totalBurstDuration,
+                                        onOpenPatterns: { showIntervalPatterns = true }
+                                    )
 
-                                        if engine.state == .idle {
-                                            Button {
-                                                engine.previewCue(
-                                                    intensity: Cue.defaultIntensity,
-                                                    sharpness: Cue.defaultSharpness,
-                                                    duration: zazenDuration
-                                                )
-                                            } label: {
-                                                Label("Test Haptic", systemImage: "waveform")
-                                                    .font(.subheadline.weight(.medium))
-                                                    .frame(maxWidth: .infinity)
-                                            }
-                                            .buttonStyle(.borderless)
-                                            .padding(.top, 2)
+                                    if engine.state == .idle {
+                                        Button {
+                                            engine.previewIntervalPattern(
+                                                cues: intervalStore.cues,
+                                                duration: intervalStore.duration,
+                                                gap: intervalStore.gap,
+                                                sharpness: Cue.defaultSharpness
+                                            )
+                                        } label: {
+                                            Label("Test Haptic", systemImage: "waveform")
+                                                .font(.subheadline.weight(.medium))
+                                                .frame(maxWidth: .infinity)
                                         }
+                                        .buttonStyle(.borderless)
+                                        .padding(.top, 2)
                                     }
-                                    .disabled(engine.state != .idle)
                                 }
                             }
                         }
@@ -262,8 +275,9 @@ struct ContentView: View {
                     let config = ZazenSessionConfig(
                         intervalEnabled: intervalEnabled && interval > 0,
                         intervalSeconds: max(1, interval),
-                        intervalCueDuration: zazenDuration,
-                        intervalIntensity: Cue.defaultIntensity,
+                        intervalCues: intervalStore.cues,
+                        intervalCueDuration: intervalStore.duration,
+                        intervalCueGap: intervalStore.gap,
                         intervalSharpness: Cue.defaultSharpness,
                         objectEnabled: objectEnabled,
                         objectCues: objectStore.cues,
@@ -325,148 +339,18 @@ struct ContentView: View {
                     .background(Color.keisakuAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            // Top bar: Pattern Selector (left) + Sharp/Smooth toggle (right)
-            HStack(spacing: 8) {
-                Button {
-                    showObjectPatterns = true
-                } label: {
-                    HStack(spacing: 8) {
-                        MiniPatternChart(cues: objectStore.cues, width: 30, height: 15)
-                        Text(objectStore.activePatternName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(engine.state != .idle)
-
-                Spacer()
-
-                HStack(spacing: 2) {
-                    stylePillButton(title: "Sharp", smoothValue: false)
-                    stylePillButton(title: "Smooth", smoothValue: true)
-                }
-                .padding(2)
-                .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                )
-                .disabled(engine.state != .idle)
-            }
-
-            // Interactive Chart
-            ObjectPatternChart(
+            HapticEditorView(
                 store: objectStore,
                 isDisabled: engine.state != .idle,
                 isPlaying: engine.state == .running && engine.isObjectActive,
-                loopStart: engine.objectLoopStart,
-                loopDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration
+                playStart: engine.objectLoopStart,
+                playDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration,
+                isLooping: true,
+                summaryTitle: "Total Loop",
+                summaryDuration: objectStore.totalLoopDuration,
+                onOpenPatterns: { showObjectPatterns = true }
             )
-
-            // Sliders: Cues (2-10), Duration (0.1-2.0s), Gap (0.1-3.0s)
-            VStack(spacing: 10) {
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Cues")
-                        Spacer()
-                        Text("\(objectStore.cues.count)")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { Double(objectStore.cues.count) },
-                            set: { objectStore.setCueCount(Int($0.rounded())) }
-                        ),
-                        in: 2...10,
-                        step: 1
-                    )
-                }
-
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Duration")
-                        Spacer()
-                        Text(String(format: "%.1fs", objectStore.duration))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { objectStore.duration },
-                            set: { objectStore.setDuration($0) }
-                        ),
-                        in: 0.1...2.0,
-                        step: 0.1
-                    )
-                }
-
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Gap")
-                        Spacer()
-                        Text(String(format: "%.1fs", objectStore.gap))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { objectStore.gap },
-                            set: { objectStore.setGap($0) }
-                        ),
-                        in: 0.1...3.0,
-                        step: 0.1
-                    )
-                }
-            }
-            .disabled(engine.state != .idle)
-
-            // Total Loop Summary
-            HStack {
-                Text("Total Loop")
-                    .font(.subheadline)
-                Spacer()
-                Text(String(format: "%.1fs", objectStore.totalLoopDuration))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Color.keisakuAccent)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-    }
-
-    private func stylePillButton(title: String, smoothValue: Bool) -> some View {
-        let isSelected = objectStore.isSmooth == smoothValue
-        return Button {
-            objectStore.setSmooth(smoothValue)
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isSelected ? .black : .secondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    isSelected ? Color.keisakuAccent : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Tab 2: Zen (Daily Mode)

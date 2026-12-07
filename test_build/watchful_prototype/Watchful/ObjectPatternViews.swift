@@ -22,7 +22,170 @@ struct MiniPatternChart: View {
     }
 }
 
-// MARK: - Interactive Object Pattern Chart (Sharp blocks & Smooth edge-to-edge curve)
+// MARK: - Reusable Haptic Editor (used by both Zazen Interval and Zazen Object)
+
+struct HapticEditorView: View {
+    @ObservedObject var store: ObjectPatternStore
+    let isDisabled: Bool
+    let isPlaying: Bool
+    let playStart: Date?
+    let playDuration: TimeInterval
+    let isLooping: Bool
+    let summaryTitle: String
+    let summaryDuration: TimeInterval
+    let onOpenPatterns: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            // Top bar: Pattern Selector (left) + optional Sharp/Smooth toggle (right, Object only)
+            HStack(spacing: 8) {
+                Button(action: onOpenPatterns) {
+                    HStack(spacing: 8) {
+                        MiniPatternChart(cues: store.cues, width: 30, height: 15)
+                        Text(store.activePatternName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isDisabled)
+
+                Spacer()
+
+                if store.allowSmooth {
+                    HStack(spacing: 2) {
+                        stylePillButton(title: "Sharp", smoothValue: false)
+                        stylePillButton(title: "Smooth", smoothValue: true)
+                    }
+                    .padding(2)
+                    .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    .disabled(isDisabled)
+                }
+            }
+
+            // Interactive Chart
+            ObjectPatternChart(
+                store: store,
+                isDisabled: isDisabled,
+                isPlaying: isPlaying,
+                loopStart: playStart,
+                loopDuration: playDuration,
+                isLooping: isLooping
+            )
+
+            // Sliders: Cues, Duration (0.1-2.0s), Gap (0.1-3.0s)
+            VStack(spacing: 10) {
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Cues")
+                        Spacer()
+                        Text("\(store.cues.count)")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .font(.subheadline)
+                    Slider(
+                        value: Binding(
+                            get: { Double(store.cues.count) },
+                            set: { store.setCueCount(Int($0.rounded())) }
+                        ),
+                        in: Double(store.minCueCount)...10.0,
+                        step: 1
+                    )
+                }
+
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Duration")
+                        Spacer()
+                        Text(String(format: "%.1fs", store.duration))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .font(.subheadline)
+                    Slider(
+                        value: Binding(
+                            get: { store.duration },
+                            set: { store.setDuration($0) }
+                        ),
+                        in: 0.1...2.0,
+                        step: 0.1
+                    )
+                }
+
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("Gap")
+                        Spacer()
+                        Text(store.cues.count < 2 ? "—" : String(format: "%.1fs", store.gap))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .font(.subheadline)
+                    Slider(
+                        value: Binding(
+                            get: { store.gap },
+                            set: { store.setGap($0) }
+                        ),
+                        in: 0.1...3.0,
+                        step: 0.1
+                    )
+                    .disabled(store.cues.count < 2)
+                }
+                .opacity(store.cues.count < 2 ? 0.45 : 1.0)
+            }
+            .disabled(isDisabled)
+
+            // Duration Summary Pill
+            HStack {
+                Text(summaryTitle)
+                    .font(.subheadline)
+                Spacer()
+                Text(String(format: "%.1fs", summaryDuration))
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Color.keisakuAccent)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private func stylePillButton(title: String, smoothValue: Bool) -> some View {
+        let isSelected = store.isSmooth == smoothValue
+        return Button {
+            store.setSmooth(smoothValue)
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isSelected ? .black : .secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    isSelected ? Color.keisakuAccent : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Interactive Haptic Pattern Chart (Sharp blocks & Smooth edge-to-edge curve)
 
 struct ObjectPatternChart: View {
     @ObservedObject var store: ObjectPatternStore
@@ -30,6 +193,7 @@ struct ObjectPatternChart: View {
     let isPlaying: Bool
     let loopStart: Date?
     let loopDuration: TimeInterval
+    var isLooping: Bool = true
 
     @State private var activeDragIndex: Int?
 
@@ -48,7 +212,7 @@ struct ObjectPatternChart: View {
                     .offset(x: chartPadding, y: chartPadding)
 
                 // 2. Smooth mode: edge-to-edge curve + static top-to-bottom vertical fade
-                if store.isSmooth {
+                if store.allowSmooth && store.isSmooth {
                     smoothCurveLayer(
                         containerW: containerW,
                         containerH: containerH,
@@ -66,14 +230,20 @@ struct ObjectPatternChart: View {
                 if isPlaying, let loopStart {
                     TimelineView(.animation) { context in
                         let elapsed = max(0, context.date.timeIntervalSince(loopStart))
-                        let progress = (elapsed.truncatingRemainder(dividingBy: max(0.2, loopDuration))) / max(0.2, loopDuration)
+                        let safeDur = max(0.1, loopDuration)
+                        let shouldShow = isLooping || elapsed <= safeDur
+                        let progress: Double = isLooping
+                            ? (elapsed.truncatingRemainder(dividingBy: safeDur)) / safeDur
+                            : min(1.0, elapsed / safeDur)
                         let xPos = chartPadding + CGFloat(progress) * usableW
 
-                        Rectangle()
-                            .fill(Color.white)
-                            .frame(width: 2, height: containerH)
-                            .shadow(color: .white.opacity(0.85), radius: 4)
-                            .offset(x: xPos - 1, y: 0)
+                        if shouldShow {
+                            Rectangle()
+                                .fill(Color.white)
+                                .frame(width: 2, height: containerH)
+                                .shadow(color: .white.opacity(0.85), radius: 4)
+                                .offset(x: xPos - 1, y: 0)
+                        }
                     }
                     .allowsHitTesting(false)
                 }
@@ -217,7 +387,8 @@ struct ObjectPatternChart: View {
         let slotW = usableW / CGFloat(count)
         let step = max(0.2, store.duration + store.gap)
         let durRatio = CGFloat(store.duration / step)
-        let blockW = max(8, slotW * durRatio)
+        let blockW = min(usableW - 8, max(8, slotW * durRatio))
+        let renderSmooth = store.allowSmooth && store.isSmooth
 
         return HStack(spacing: 0) {
             ForEach(Array(store.cues.enumerated()), id: \.offset) { index, pct in
@@ -225,7 +396,7 @@ struct ObjectPatternChart: View {
                 let isDragging = activeDragIndex == index
 
                 ZStack(alignment: .bottom) {
-                    if !store.isSmooth {
+                    if !renderSmooth {
                         // Flat #FFA600 block centered symmetrically inside its slot
                         ZStack(alignment: .top) {
                             RoundedRectangle(cornerRadius: pct == 0 ? 3 : 7, style: .continuous)
@@ -264,7 +435,7 @@ struct ObjectPatternChart: View {
     }
 }
 
-// MARK: - Object Patterns Sheet (select, drag-to-reorder, delete custom, save/overwrite)
+// MARK: - Haptic Patterns Sheet (select, drag-to-reorder, delete custom, save/overwrite)
 
 struct ObjectPatternsSheet: View {
     @ObservedObject var store: ObjectPatternStore
@@ -289,7 +460,7 @@ struct ObjectPatternsSheet: View {
                                     Text(pattern.name)
                                         .font(.body.weight(.medium))
                                         .foregroundStyle(.primary)
-                                    Text("\(pattern.cues.count) cues · \(String(format: "%.1fs", pattern.totalLoopDuration)) · \(pattern.isSmooth ? "Smooth" : "Sharp")")
+                                    Text(patternSubtitle(for: pattern))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -341,7 +512,7 @@ struct ObjectPatternsSheet: View {
                 }
             }
             .environment(\.editMode, $editMode)
-            .navigationTitle("Object Patterns")
+            .navigationTitle(store.sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -367,5 +538,14 @@ struct ObjectPatternsSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func patternSubtitle(for pattern: ObjectPattern) -> String {
+        let cueWord = pattern.cues.count == 1 ? "1 cue" : "\(pattern.cues.count) cues"
+        if store.allowSmooth {
+            return "\(cueWord) · \(String(format: "%.1fs", pattern.totalLoopDuration)) · \(pattern.isSmooth ? "Smooth" : "Sharp")"
+        } else {
+            return "\(cueWord) · \(String(format: "%.1fs", pattern.totalBurstDuration))"
+        }
     }
 }

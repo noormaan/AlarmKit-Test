@@ -6,8 +6,9 @@ import UIKit
 struct ZazenSessionConfig {
     var intervalEnabled: Bool
     var intervalSeconds: TimeInterval
+    var intervalCues: [Int]
     var intervalCueDuration: TimeInterval
-    var intervalIntensity: Double
+    var intervalCueGap: TimeInterval
     var intervalSharpness: Double
 
     var objectEnabled: Bool
@@ -15,6 +16,14 @@ struct ZazenSessionConfig {
     var objectCueDuration: TimeInterval
     var objectCueGap: TimeInterval
     var objectIsSmooth: Bool
+
+    /// One-shot burst duration of an Interval cue (gaps only between cues).
+    var intervalBurstDuration: TimeInterval {
+        guard !intervalCues.isEmpty else { return 0.1 }
+        let d = max(0.1, intervalCueDuration)
+        let g = max(0.1, intervalCueGap)
+        return max(0.1, Double(intervalCues.count) * d + Double(max(0, intervalCues.count - 1)) * g)
+    }
 
     /// When both Interval and Object run together, Object scales to 50% intensity so
     /// 100% Interval cues stand out clearly.
@@ -41,6 +50,8 @@ final class SessionEngine: ObservableObject {
     @Published private(set) var isDimmed = false
     @Published private(set) var cueCount = 0
     @Published private(set) var missedCueNotice: String?
+    @Published private(set) var intervalPreviewStart: Date?
+    @Published private(set) var intervalPreviewDuration: TimeInterval = 0
 
     /// Read by views to derive countdown / playhead without per-frame engine publishes.
     private(set) var cycleStart: Date?
@@ -48,13 +59,14 @@ final class SessionEngine: ObservableObject {
     private(set) var activeConfig: ZazenSessionConfig?
 
     var currentInterval: TimeInterval { activeConfig?.intervalSeconds ?? 60 }
-    var currentCueDuration: TimeInterval { activeConfig?.intervalCueDuration ?? Cue.defaultDuration }
+    var currentCueDuration: TimeInterval { activeConfig?.intervalBurstDuration ?? Cue.defaultDuration }
     var isIntervalActive: Bool { activeConfig?.intervalEnabled ?? false }
     var isObjectActive: Bool { activeConfig?.objectEnabled ?? false }
 
     private let player = HapticPlayer()
     private var cueTimer: Timer?
     private var blackoutTimer: Timer?
+    private var previewEndTimer: Timer?
     private var stateObservers: [NSObjectProtocol] = []
     private var blackoutPaused = false
 
@@ -70,6 +82,7 @@ final class SessionEngine: ObservableObject {
         stateObservers.forEach(NotificationCenter.default.removeObserver)
         cueTimer?.invalidate()
         blackoutTimer?.invalidate()
+        previewEndTimer?.invalidate()
     }
 
     // MARK: - Control
@@ -78,9 +91,12 @@ final class SessionEngine: ObservableObject {
         guard state == .idle else { return }
         guard config.intervalEnabled || config.objectEnabled else { return }
 
+        stopIntervalPreview()
+
         var normalized = config
         normalized.intervalSeconds = max(1, config.intervalSeconds)
         normalized.intervalCueDuration = max(0.1, config.intervalCueDuration)
+        normalized.intervalCueGap = max(0.1, config.intervalCueGap)
 
         activeConfig = normalized
         cueCount = 0
@@ -94,6 +110,7 @@ final class SessionEngine: ObservableObject {
 
     func stop() {
         clearTimers()
+        stopIntervalPreview()
         player.stop()
         state = .idle
         isDimmed = false
@@ -105,14 +122,40 @@ final class SessionEngine: ObservableObject {
         setScreenAwake(false)
     }
 
-    /// Plays a one-off sample haptic so the user can feel Duration adjustments immediately.
-    func previewCue(intensity: Double, sharpness: Double, duration: TimeInterval) {
-        guard state == .idle else { return }
-        player.play(
-            intensity: Float(intensity),
-            sharpness: Float(sharpness),
-            duration: max(0.1, duration)
+    /// Plays a one-off sample of the Interval Haptic Editor pattern when idle.
+    func previewIntervalPattern(cues: [Int], duration: TimeInterval, gap: TimeInterval, sharpness: Double = Cue.defaultSharpness) {
+        guard state == .idle, !cues.isEmpty else { return }
+        let safeD = max(0.1, duration)
+        let safeG = max(0.1, gap)
+        let burst = max(0.1, Double(cues.count) * safeD + Double(max(0, cues.count - 1)) * safeG)
+
+        previewEndTimer?.invalidate()
+        player.stopPattern()
+        intervalPreviewStart = Date()
+        intervalPreviewDuration = burst
+        player.playIntervalBurst(
+            cues: cues,
+            duration: safeD,
+            gap: safeG,
+            sharpness: Float(sharpness)
         )
+
+        let timer = Timer(timeInterval: burst + 0.05, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.intervalPreviewStart = nil
+                self.intervalPreviewDuration = 0
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        previewEndTimer = timer
+    }
+
+    private func stopIntervalPreview() {
+        previewEndTimer?.invalidate()
+        previewEndTimer = nil
+        intervalPreviewStart = nil
+        intervalPreviewDuration = 0
     }
 
     func noteInteraction() {
@@ -174,10 +217,11 @@ final class SessionEngine: ObservableObject {
 
         cueCount += 1
         cycleStart = Date()
-        player.play(
-            intensity: Float(config.intervalIntensity),
-            sharpness: Float(config.intervalSharpness),
-            duration: config.intervalCueDuration
+        player.playIntervalBurst(
+            cues: config.intervalCues,
+            duration: config.intervalCueDuration,
+            gap: config.intervalCueGap,
+            sharpness: Float(config.intervalSharpness)
         )
     }
 

@@ -28,6 +28,39 @@ enum Cue {
         return try CHHapticPattern(events: [hum], parameters: [])
     }
 
+    /// Builds a one-shot Sharp multi-cue pattern for Zazen Interval cues (1...10 cues, 0...100%).
+    static func makeIntervalBurstPattern(
+        cues: [Int],
+        duration: TimeInterval,
+        gap: TimeInterval,
+        sharpness: Float = Float(defaultSharpness)
+    ) throws -> CHHapticPattern? {
+        guard !cues.isEmpty else { return nil }
+        let safeDuration = max(0.1, duration)
+        let safeGap = max(0.1, gap)
+        let clampedSharpness = max(0.0, min(1.0, sharpness))
+        let step = safeDuration + safeGap
+
+        var events: [CHHapticEvent] = []
+        for (index, pct) in cues.enumerated() {
+            guard pct > 0 else { continue }
+            let level = max(0.02, min(1.0, Float(pct) / 100.0))
+            let startTime = Double(index) * step
+            let event = CHHapticEvent(
+                eventType: .hapticContinuous,
+                parameters: [
+                    .init(parameterID: .hapticIntensity, value: level),
+                    .init(parameterID: .hapticSharpness, value: clampedSharpness)
+                ],
+                relativeTime: startTime,
+                duration: safeDuration
+            )
+            events.append(event)
+        }
+        guard !events.isEmpty else { return nil }
+        return try CHHapticPattern(events: events, parameters: [])
+    }
+
     /// Builds a single loop of an Object meditation pattern.
     /// - Parameters:
     ///   - cues: Intensity percentages (0...100), count 2...10.
