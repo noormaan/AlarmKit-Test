@@ -14,6 +14,7 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
 - Product name changed from **Watchful** to **Keisaku** (bundle ID kept as `com.smitjadav.watchful.prototype` for prototype continuity on Sideloadly).
 - New minimalist vertical-bar logo (`App_Icon.svg`) and brand accent colour **HSB (39.06°, 100%, 100%) / `#FFA600`** on pure black.
 - Zen alarm prompt title changed to **`Now`**; Lock Screen widget simplified to text-only (`Active` / `Paused` / `Inactive`).
+- Off-hours Zen resume: explicitly tapping **Resume Zen** (or enabling Zen) outside `From–To` now activates immediately — early morning bridges straight into `From`, and late night stays active for **+1 hour** (repeatable if resumed again).
 - DND during Zazen: iOS does not allow third-party apps to toggle Do Not Disturb / Focus programmatically; handled via a Shortcuts Personal Automation on the user's device.
 
 ---

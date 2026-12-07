@@ -313,15 +313,13 @@ struct ContentView: View {
                 }
 
                 Section {
-                    if !zen.isEnabled || zen.isTemporarilyPaused {
-                        Button {
-                            Task {
-                                await zen.resumeNow()
-                                showZenQuickControls = false
-                            }
-                        } label: {
-                            Label("Resume Zen Now", systemImage: "play.circle")
+                    Button {
+                        Task {
+                            await zen.resumeNow()
+                            showZenQuickControls = false
                         }
+                    } label: {
+                        Label("Resume Zen Now", systemImage: "play.circle")
                     }
 
                     Button {

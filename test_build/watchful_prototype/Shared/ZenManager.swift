@@ -102,6 +102,18 @@ public final class ZenManager: ObservableObject {
         didSet { defaults.set(pausedHoursSelection, forKey: Keys.pausedHoursSelection) }
     }
 
+    /// Temporary off-hours override when the user explicitly resumes Zen outside the daily
+    /// From–To window (early morning bridges to `From`; late night runs for +1 hour).
+    private var overrideActiveUntil: Date? {
+        didSet {
+            if let overrideActiveUntil {
+                defaults.set(overrideActiveUntil.timeIntervalSince1970, forKey: Keys.overrideActiveUntil)
+            } else {
+                defaults.removeObject(forKey: Keys.overrideActiveUntil)
+            }
+        }
+    }
+
     @Published public private(set) var pausedForZazen: Bool = false
     @Published public private(set) var nextFireDate: Date?
     @Published public private(set) var scheduledCount: Int = 0
@@ -126,6 +138,7 @@ public final class ZenManager: ObservableObject {
         static let soundMode = "zen.soundMode"
         static let pausedUntil = "zen.pausedUntil"
         static let pausedHoursSelection = "zen.pausedHoursSelection"
+        static let overrideActiveUntil = "zen.overrideActiveUntil"
         static let scheduledIDs = "zen.scheduledIDs"
         static let lastObservedIntervalMinutes = "zen.lastObservedIntervalMinutes"
     }
@@ -167,6 +180,13 @@ public final class ZenManager: ObservableObject {
         } else {
             self.pausedUntil = nil
             self.pausedHoursSelection = 0
+        }
+
+        if d.object(forKey: Keys.overrideActiveUntil) != nil {
+            let date = Date(timeIntervalSince1970: d.double(forKey: Keys.overrideActiveUntil))
+            self.overrideActiveUntil = date > Date() ? date : nil
+        } else {
+            self.overrideActiveUntil = nil
         }
     }
 
@@ -320,9 +340,11 @@ public final class ZenManager: ObservableObject {
         pausedUntil = nil
         pausedHoursSelection = 0
         if !enabled {
+            overrideActiveUntil = nil
             scheduleGeneration += 1
             cancelAllScheduledAlarms()
         } else {
+            applyOffHoursOverrideIfNeeded(now: Date())
             await reconcileSchedule()
         }
         reloadControlCenter()
@@ -331,6 +353,7 @@ public final class ZenManager: ObservableObject {
     public func pause(minutes: Int) async {
         errorNotice = nil
         isEnabled = true
+        overrideActiveUntil = nil
         pausedHoursSelection = max(1, Int((Double(minutes) / 60.0).rounded()))
         pausedUntil = Date().addingTimeInterval(TimeInterval(minutes * 60))
         await reconcileSchedule()
@@ -346,6 +369,7 @@ public final class ZenManager: ObservableObject {
         isEnabled = true
         pausedUntil = nil
         pausedHoursSelection = 0
+        applyOffHoursOverrideIfNeeded(now: Date())
         await reconcileSchedule()
         reloadControlCenter()
     }
@@ -355,6 +379,7 @@ public final class ZenManager: ObservableObject {
         isEnabled = false
         pausedUntil = nil
         pausedHoursSelection = 0
+        overrideActiveUntil = nil
         scheduleGeneration += 1
         cancelAllScheduledAlarms()
         reloadControlCenter()
@@ -491,11 +516,15 @@ public final class ZenManager: ObservableObject {
             self.pausedUntil = nil
             self.pausedHoursSelection = 0
         }
+        if let overrideActiveUntil, overrideActiveUntil <= now {
+            self.overrideActiveUntil = nil
+        }
 
         let earliest = max(now.addingTimeInterval(5), pausedUntil ?? now)
         let fireDates = computeUpcomingFireDates(
             now: now,
             earliestAllowed: earliest,
+            overrideUntil: overrideActiveUntil,
             maxCount: Self.maxScheduledBatch
         )
 
@@ -573,6 +602,67 @@ public final class ZenManager: ObservableObject {
         nextFireDate = nil
     }
 
+    // MARK: - Off-Hours Resume Override
+
+    /// If the user explicitly resumes/enables Zen outside the daily `From`–`To` window:
+    /// - Early morning (closer to upcoming `From` than previous `To`): stay active right into `From`.
+    /// - Late night (closer to previous `To` than upcoming `From`): stay active for +1 hour.
+    private func applyOffHoursOverrideIfNeeded(now: Date) {
+        guard startMinutesOfDay != endMinutesOfDay else {
+            overrideActiveUntil = nil
+            return
+        }
+
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: now)
+        let nowMinutes = minutesOfDay(from: now)
+
+        let isInside: Bool
+        if startMinutesOfDay < endMinutesOfDay {
+            isInside = nowMinutes >= startMinutesOfDay && nowMinutes <= endMinutesOfDay
+        } else {
+            isInside = nowMinutes >= startMinutesOfDay || nowMinutes <= endMinutesOfDay
+        }
+
+        guard !isInside else {
+            overrideActiveUntil = nil
+            return
+        }
+
+        // Compute the nearest previous windowEnd and nearest upcoming windowStart.
+        let prevEnd: Date
+        let nextStart: Date
+
+        if startMinutesOfDay < endMinutesOfDay {
+            if nowMinutes < startMinutesOfDay {
+                // Early morning before today's `From`
+                let yesterday = cal.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart
+                prevEnd = yesterday.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
+                nextStart = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
+            } else {
+                // Late night after today's `To`
+                let tomorrow = cal.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart
+                prevEnd = todayStart.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
+                nextStart = tomorrow.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
+            }
+        } else {
+            // Overnight active window: quiet gap is between `endMinutesOfDay` and `startMinutesOfDay` today.
+            prevEnd = todayStart.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
+            nextStart = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
+        }
+
+        let sincePrevEnd = now.timeIntervalSince(prevEnd)
+        let untilNextStart = nextStart.timeIntervalSince(now)
+
+        if untilNextStart <= sincePrevEnd {
+            // Early morning: bridge straight into the morning start time.
+            overrideActiveUntil = nextStart
+        } else {
+            // Late night: extend for 1 more hour from now (capped at nextStart).
+            overrideActiveUntil = min(now.addingTimeInterval(3600), nextStart)
+        }
+    }
+
     // MARK: - Window Calculation (3-alarm burst + 1-hour auto-pause pattern)
 
     /// Schedules alarms in rounds of 3, separated by a 1-hour quiet rest if the user
@@ -581,6 +671,7 @@ public final class ZenManager: ObservableObject {
     private func computeUpcomingFireDates(
         now: Date,
         earliestAllowed: Date,
+        overrideUntil: Date?,
         maxCount: Int
     ) -> [Date] {
         let cal = Calendar.current
@@ -593,6 +684,19 @@ public final class ZenManager: ObservableObject {
         var gridSlots: [Date] = []
         let candidateCap = maxCount * 4
 
+        // If the user explicitly resumed Zen outside active hours, prepend override cues
+        // stepping from `now` until `overrideUntil`.
+        if let overrideUntil, overrideUntil > earliestAllowed {
+            var cursor = now.addingTimeInterval(stepSeconds)
+            while cursor < earliestAllowed {
+                cursor = cursor.addingTimeInterval(stepSeconds)
+            }
+            while cursor <= overrideUntil {
+                gridSlots.append(cursor)
+                cursor = cursor.addingTimeInterval(stepSeconds)
+            }
+        }
+
         if startMinutesOfDay < endMinutesOfDay {
             for dayOffset in 0...7 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart) else { continue }
@@ -601,7 +705,11 @@ public final class ZenManager: ObservableObject {
                 var cursor = windowStart
                 while cursor <= windowEnd {
                     if cursor >= earliestAllowed {
-                        gridSlots.append(cursor)
+                        if let last = gridSlots.last, abs(cursor.timeIntervalSince(last)) < 60 {
+                            // Avoid duplicate cue right at the override -> windowStart boundary.
+                        } else {
+                            gridSlots.append(cursor)
+                        }
                         if gridSlots.count >= candidateCap { break }
                     }
                     cursor = cursor.addingTimeInterval(stepSeconds)
@@ -617,7 +725,11 @@ public final class ZenManager: ObservableObject {
                 var cursor = windowStart
                 while cursor <= windowEnd {
                     if cursor >= earliestAllowed {
-                        gridSlots.append(cursor)
+                        if let last = gridSlots.last, abs(cursor.timeIntervalSince(last)) < 60 {
+                            // Avoid duplicate cue right at the override -> windowStart boundary.
+                        } else {
+                            gridSlots.append(cursor)
+                        }
                         if gridSlots.count >= candidateCap { break }
                     }
                     cursor = cursor.addingTimeInterval(stepSeconds)
@@ -634,6 +746,8 @@ public final class ZenManager: ObservableObject {
                 cursor = cursor.addingTimeInterval(stepSeconds)
             }
         }
+
+        gridSlots.sort()
 
         // Apply the 3-alarms-then-1-hour-rest rule across the grid slots.
         var results: [Date] = []
