@@ -7,9 +7,9 @@ struct ContentView: View {
     @StateObject private var objectStore = ObjectPatternStore()
     @ObservedObject private var zen = ZenManager.shared
 
-    // Zazen Interval settings
-    @AppStorage("zazen.intervalEnabled") private var intervalEnabled: Bool = true
-    @AppStorage("zazen.objectEnabled") private var objectEnabled: Bool = false
+    // Zazen Interval & Object defaults on every app launch
+    @State private var intervalEnabled: Bool = true
+    @State private var objectEnabled: Bool = false
     @State private var hours = 0
     @State private var minutes = 1
     @State private var seconds = 0
