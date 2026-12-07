@@ -101,149 +101,216 @@ struct ContentView: View {
     // MARK: - Tab 1: Zazen (Interval + Object)
 
     private var zazenTab: some View {
-        NavigationStack {
-            Form {
-                if !engine.isSupported {
-                    Section {
-                        Label("This device does not support haptics.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Color.keisakuAccent)
-                    }
-                }
-
-                Section {
-                    // 1. Interval Toggle + Collapsible Controls
-                    Toggle("Interval", isOn: $intervalEnabled)
-                        .disabled(engine.state != .idle)
-
-                    if intervalEnabled {
-                        DurationSelector(hours: $hours, minutes: $minutes, seconds: $seconds)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                            .disabled(engine.state != .idle)
-
-                        VStack(spacing: 12) {
-                            VStack(spacing: 4) {
-                                HStack {
-                                    Text("Duration")
-                                    Spacer()
-                                    Text("\(Int(zazenDuration.rounded()))s")
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
-                                .font(.subheadline)
-                                Slider(value: $zazenDuration, in: 1.0...3.0, step: 1.0)
-                            }
-
-                            if engine.state == .idle {
-                                Button {
-                                    engine.previewCue(
-                                        intensity: Cue.defaultIntensity,
-                                        sharpness: Cue.defaultSharpness,
-                                        duration: zazenDuration
-                                    )
-                                } label: {
-                                    Label("Test Haptic", systemImage: "waveform")
-                                        .font(.subheadline.weight(.medium))
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderless)
-                                .padding(.top, 2)
+        GeometryReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 16) {
+                    // Snap Target 1: Active Status (if running) + Interval Card
+                    VStack(spacing: 16) {
+                        if !engine.isSupported {
+                            zazenCard {
+                                Label("This device does not support haptics.", systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(Color.keisakuAccent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .padding(.vertical, 4)
-                        .disabled(engine.state != .idle)
-                    }
 
-                    // 2. Object Toggle + Collapsible Controls
-                    Toggle("Object", isOn: $objectEnabled)
-                        .disabled(engine.state != .idle)
-
-                    if objectEnabled {
-                        objectControlsView
-                            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-                    }
-
-                    // Active session status
-                    if engine.state == .running || engine.state == .paused {
-                        LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
-                        if engine.isIntervalActive {
-                            LabeledContent("Cues played", value: "\(engine.cueCount)")
-                            if engine.state == .running {
-                                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                    LabeledContent("Next cue", value: "\(secondsUntilNextCue)s")
+                        if engine.state == .running || engine.state == .paused {
+                            zazenCard {
+                                VStack(spacing: 10) {
+                                    LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
+                                    if engine.isIntervalActive {
+                                        Divider()
+                                        LabeledContent("Cues played", value: "\(engine.cueCount)")
+                                        if engine.state == .running {
+                                            Divider()
+                                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                                LabeledContent("Next cue", value: "\(secondsUntilNextCue)s")
+                                            }
+                                        }
+                                    }
+                                    if let notice = engine.missedCueNotice {
+                                        Divider()
+                                        Text(notice)
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                 }
                             }
                         }
-                        if let notice = engine.missedCueNotice {
-                            Text(notice)
+
+                        // Interval Card (separate gray container)
+                        zazenCard {
+                            VStack(spacing: 14) {
+                                Toggle("Interval", isOn: $intervalEnabled)
+                                    .font(.headline)
+                                    .disabled(engine.state != .idle)
+
+                                if intervalEnabled {
+                                    Divider()
+
+                                    DurationSelector(hours: $hours, minutes: $minutes, seconds: $seconds)
+                                        .disabled(engine.state != .idle)
+
+                                    Divider()
+
+                                    VStack(spacing: 12) {
+                                        VStack(spacing: 4) {
+                                            HStack {
+                                                Text("Duration")
+                                                Spacer()
+                                                Text("\(Int(zazenDuration.rounded()))s")
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
+                                            .font(.subheadline)
+                                            Slider(value: $zazenDuration, in: 1.0...3.0, step: 1.0)
+                                        }
+
+                                        if engine.state == .idle {
+                                            Button {
+                                                engine.previewCue(
+                                                    intensity: Cue.defaultIntensity,
+                                                    sharpness: Cue.defaultSharpness,
+                                                    duration: zazenDuration
+                                                )
+                                            } label: {
+                                                Label("Test Haptic", systemImage: "waveform")
+                                                    .font(.subheadline.weight(.medium))
+                                                    .frame(maxWidth: .infinity)
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .padding(.top, 2)
+                                        }
+                                    }
+                                    .disabled(engine.state != .idle)
+                                }
+                            }
+                        }
+                    }
+                    .id("zazenIntervalTarget")
+
+                    // Snap Target 2: Object Card (snaps cleanly to the top when scrolling down) + Footer
+                    VStack(alignment: .leading, spacing: 12) {
+                        zazenCard {
+                            VStack(spacing: 14) {
+                                Toggle("Object", isOn: $objectEnabled)
+                                    .font(.headline)
+                                    .disabled(engine.state != .idle)
+
+                                if objectEnabled {
+                                    Divider()
+                                    objectControlsView
+                                }
+                            }
+                        }
+
+                        Button {
+                            showWhyNote = true
+                        } label: {
+                            Label("Why keep the screen on?", systemImage: "info.circle")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
                         }
+                        .padding(.horizontal, 12)
                     }
-
-                    // Unified Start / Stop Zazen button (concentric inside gray card)
-                    if engine.state == .idle {
-                        Button {
-                            zen.pauseForZazen()
-                            let config = ZazenSessionConfig(
-                                intervalEnabled: intervalEnabled && interval > 0,
-                                intervalSeconds: max(1, interval),
-                                intervalCueDuration: zazenDuration,
-                                intervalIntensity: Cue.defaultIntensity,
-                                intervalSharpness: Cue.defaultSharpness,
-                                objectEnabled: objectEnabled,
-                                objectCues: objectStore.cues,
-                                objectCueDuration: objectStore.duration,
-                                objectCueGap: objectStore.gap,
-                                objectIsSmooth: objectStore.isSmooth
-                            )
-                            engine.start(config: config)
-                        } label: {
-                            Text("Start Zazen")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                                .background(
-                                    Color.keisakuAccent.opacity(canStartZazen ? 1.0 : 0.35),
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .disabled(!canStartZazen)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
-                        .listRowSeparator(.hidden)
-                    } else {
-                        Button {
-                            engine.stop()
-                            Task { await zen.resumeFromZazen() }
-                        } label: {
-                            Text("Stop Zazen")
-                                .font(.headline)
-                                .foregroundStyle(Color.keisakuAccent)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(Color.keisakuAccent, lineWidth: 1.5)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 12, trailing: 12))
-                        .listRowSeparator(.hidden)
-                    }
-                } footer: {
-                    Button {
-                        showWhyNote = true
-                    } label: {
-                        Label("Why keep the screen on?", systemImage: "info.circle")
-                            .font(.footnote)
-                    }
+                    .frame(
+                        minHeight: (intervalEnabled && objectEnabled) ? max(0, proxy.size.height - 28) : nil,
+                        alignment: .top
+                    )
+                    .id("zazenObjectTarget")
                 }
+                .padding(.horizontal, 16)
+                .scrollTargetLayout()
             }
-            .navigationTitle("Zazen")
+            .contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.bottom, 16, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            stickyZazenActionBar
+        }
+    }
+
+    private func zazenCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(16)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+            )
+    }
+
+    private var stickyZazenActionBar: some View {
+        Group {
+            if engine.state == .idle {
+                Button {
+                    zen.pauseForZazen()
+                    let config = ZazenSessionConfig(
+                        intervalEnabled: intervalEnabled && interval > 0,
+                        intervalSeconds: max(1, interval),
+                        intervalCueDuration: zazenDuration,
+                        intervalIntensity: Cue.defaultIntensity,
+                        intervalSharpness: Cue.defaultSharpness,
+                        objectEnabled: objectEnabled,
+                        objectCues: objectStore.cues,
+                        objectCueDuration: objectStore.duration,
+                        objectCueGap: objectStore.gap,
+                        objectIsSmooth: objectStore.isSmooth
+                    )
+                    engine.start(config: config)
+                } label: {
+                    Text("Start Zazen")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(
+                            Color.keisakuAccent.opacity(canStartZazen ? 1.0 : 0.35),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
+                .disabled(!canStartZazen)
+            } else {
+                Button {
+                    engine.stop()
+                    Task { await zen.resumeFromZazen() }
+                } label: {
+                    Text("Stop Zazen")
+                        .font(.headline)
+                        .foregroundStyle(Color.keisakuAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(
+                            Color(uiColor: .secondarySystemGroupedBackground),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.keisakuAccent, lineWidth: 1.5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(uiColor: .systemGroupedBackground).opacity(0),
+                    Color(uiColor: .systemGroupedBackground).opacity(0.92),
+                    Color(uiColor: .systemGroupedBackground)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        )
     }
 
     // MARK: - Object Controls (inside Zazen Section)
@@ -407,78 +474,75 @@ struct ContentView: View {
     // MARK: - Tab 2: Zen (Daily Mode)
 
     private var zenTab: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle(zen.isEnabled ? "Active" : "Inactive", isOn: Binding(
-                        get: { zen.isEnabled },
-                        set: { newValue in
-                            Task { await zen.setEnabled(newValue) }
-                        }
-                    ))
-
-                    if zen.isEnabled {
-                        LabeledContent("Status", value: zen.statusSummary)
+        Form {
+            Section {
+                Toggle(zen.isEnabled ? "Active" : "Inactive", isOn: Binding(
+                    get: { zen.isEnabled },
+                    set: { newValue in
+                        Task { await zen.setEnabled(newValue) }
                     }
+                ))
 
-                    Picker("Interval", selection: $zen.intervalMinutes) {
-                        ForEach(ZenManager.intervalOptions, id: \.self) { mins in
-                            Text("\(mins) min").tag(mins)
-                        }
-                    }
-                    .onChange(of: zen.intervalMinutes) { _, _ in
-                        Task { await zen.applySettingsChange() }
-                    }
-
-                    DatePicker(
-                        "From",
-                        selection: Binding(
-                            get: { zen.startTimeDate },
-                            set: { newDate in
-                                zen.startTimeDate = newDate
-                                Task { await zen.applySettingsChange() }
-                            }
-                        ),
-                        displayedComponents: .hourAndMinute
-                    )
-
-                    DatePicker(
-                        "To",
-                        selection: Binding(
-                            get: { zen.endTimeDate },
-                            set: { newDate in
-                                zen.endTimeDate = newDate
-                                Task { await zen.applySettingsChange() }
-                            }
-                        ),
-                        displayedComponents: .hourAndMinute
-                    )
-
-                    Picker("Cue", selection: $zen.soundMode) {
-                        ForEach(ZenSoundMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .onChange(of: zen.soundMode) { _, _ in
-                        Task { await zen.applySettingsChange() }
-                    }
-
-                    Button {
-                        showZenQuickControls = true
-                    } label: {
-                        Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
-                    }
-
-                    if let error = zen.errorNotice {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(Color.keisakuAccent)
-                    }
-                } footer: {
-                    Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
+                if zen.isEnabled {
+                    LabeledContent("Status", value: zen.statusSummary)
                 }
+
+                Picker("Interval", selection: $zen.intervalMinutes) {
+                    ForEach(ZenManager.intervalOptions, id: \.self) { mins in
+                        Text("\(mins) min").tag(mins)
+                    }
+                }
+                .onChange(of: zen.intervalMinutes) { _, _ in
+                    Task { await zen.applySettingsChange() }
+                }
+
+                DatePicker(
+                    "From",
+                    selection: Binding(
+                        get: { zen.startTimeDate },
+                        set: { newDate in
+                            zen.startTimeDate = newDate
+                            Task { await zen.applySettingsChange() }
+                        }
+                    ),
+                    displayedComponents: .hourAndMinute
+                )
+
+                DatePicker(
+                    "To",
+                    selection: Binding(
+                        get: { zen.endTimeDate },
+                        set: { newDate in
+                            zen.endTimeDate = newDate
+                            Task { await zen.applySettingsChange() }
+                        }
+                    ),
+                    displayedComponents: .hourAndMinute
+                )
+
+                Picker("Cue", selection: $zen.soundMode) {
+                    ForEach(ZenSoundMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .onChange(of: zen.soundMode) { _, _ in
+                    Task { await zen.applySettingsChange() }
+                }
+
+                Button {
+                    showZenQuickControls = true
+                } label: {
+                    Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
+                }
+
+                if let error = zen.errorNotice {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(Color.keisakuAccent)
+                }
+            } footer: {
+                Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
             }
-            .navigationTitle("Zen")
         }
     }
 
