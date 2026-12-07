@@ -250,20 +250,8 @@ struct ContentView: View {
                 .frame(width: stickyActionWidth)
             Spacer(minLength: 0)
         }
-        .padding(.top, 10)
+        .padding(.top, 8)
         .padding(.bottom, 10)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .systemGroupedBackground).opacity(0),
-                    Color(uiColor: .systemGroupedBackground).opacity(0.92),
-                    Color(uiColor: .systemGroupedBackground)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
-        )
     }
 
     private var stickyZazenActionBar: some View {
@@ -553,26 +541,51 @@ struct ContentView: View {
     }
 
     private var stickyZenActionBar: some View {
-        stickyBottomBar {
-            Button {
-                Task { await zen.setEnabled(!zen.isEnabled) }
-            } label: {
-                Text(zen.isEnabled ? "Active" : "Inactive")
-                    .font(.headline)
-                    .foregroundStyle(zen.isEnabled ? .white : .secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(
-                        zen.isEnabled ? Color.keisakuAccent : Color(uiColor: .secondarySystemGroupedBackground),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule()
-                            .stroke(zen.isEnabled ? Color.clear : Color.white.opacity(0.16), lineWidth: 1)
-                    )
+        let isZenPaused = zen.isEnabled && (zen.pausedForZazen || zen.isTemporarilyPaused)
+
+        return stickyBottomBar {
+            if !zen.isEnabled {
+                Button {
+                    Task { await zen.setEnabled(true) }
+                } label: {
+                    Text("Start")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(Color.keisakuAccent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
+            } else {
+                Button {
+                    Task {
+                        if isZenPaused {
+                            if !zen.pausedForZazen {
+                                await zen.resumeNow()
+                            }
+                        } else {
+                            await zen.setEnabled(false)
+                        }
+                    }
+                } label: {
+                    Text(isZenPaused ? "Paused" : "Stop")
+                        .font(.headline)
+                        .foregroundStyle(Color.keisakuAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(
+                            Color(uiColor: .secondarySystemGroupedBackground),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.keisakuAccent, lineWidth: 1.5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
-            .contentShape(Capsule())
         }
     }
 
