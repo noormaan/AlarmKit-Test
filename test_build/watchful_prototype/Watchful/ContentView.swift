@@ -241,8 +241,33 @@ struct ContentView: View {
             )
     }
 
+    private let stickyActionWidth: CGFloat = 224
+
+    private func stickyBottomBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            content()
+                .frame(width: stickyActionWidth)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(uiColor: .systemGroupedBackground).opacity(0),
+                    Color(uiColor: .systemGroupedBackground).opacity(0.92),
+                    Color(uiColor: .systemGroupedBackground)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        )
+    }
+
     private var stickyZazenActionBar: some View {
-        Group {
+        stickyBottomBar {
             if engine.state == .idle {
                 Button {
                     zen.pauseForZazen()
@@ -260,7 +285,7 @@ struct ContentView: View {
                     )
                     engine.start(config: config)
                 } label: {
-                    Text("Start Zazen")
+                    Text("Start")
                         .font(.headline)
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -278,7 +303,7 @@ struct ContentView: View {
                     engine.stop()
                     Task { await zen.resumeFromZazen() }
                 } label: {
-                    Text("Stop Zazen")
+                    Text("Stop")
                         .font(.headline)
                         .foregroundStyle(Color.keisakuAccent)
                         .frame(maxWidth: .infinity)
@@ -296,21 +321,6 @@ struct ContentView: View {
                 .contentShape(Capsule())
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 10)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .systemGroupedBackground).opacity(0),
-                    Color(uiColor: .systemGroupedBackground).opacity(0.92),
-                    Color(uiColor: .systemGroupedBackground)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
-        )
     }
 
     // MARK: - Object Controls (inside Zazen Section)
@@ -476,13 +486,6 @@ struct ContentView: View {
     private var zenTab: some View {
         Form {
             Section {
-                Toggle(zen.isEnabled ? "Active" : "Inactive", isOn: Binding(
-                    get: { zen.isEnabled },
-                    set: { newValue in
-                        Task { await zen.setEnabled(newValue) }
-                    }
-                ))
-
                 if zen.isEnabled {
                     LabeledContent("Status", value: zen.statusSummary)
                 }
@@ -543,6 +546,33 @@ struct ContentView: View {
             } footer: {
                 Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            stickyZenActionBar
+        }
+    }
+
+    private var stickyZenActionBar: some View {
+        stickyBottomBar {
+            Button {
+                Task { await zen.setEnabled(!zen.isEnabled) }
+            } label: {
+                Text(zen.isEnabled ? "Active" : "Inactive")
+                    .font(.headline)
+                    .foregroundStyle(zen.isEnabled ? .white : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(
+                        zen.isEnabled ? Color.keisakuAccent : Color(uiColor: .secondarySystemGroupedBackground),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(zen.isEnabled ? Color.clear : Color.white.opacity(0.16), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .contentShape(Capsule())
         }
     }
 
