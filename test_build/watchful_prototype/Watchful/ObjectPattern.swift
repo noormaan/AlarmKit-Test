@@ -30,7 +30,7 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
         ObjectPattern(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
             name: "Wave",
-            cues: [35, 70, 100, 70, 35],
+            cues: [40, 70, 100, 70, 40],
             duration: 0.4,
             gap: 0.3,
             isSmooth: true,
@@ -39,7 +39,7 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
         ObjectPattern(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000002")!,
             name: "Pulse",
-            cues: [95, 50],
+            cues: [100, 50],
             duration: 0.2,
             gap: 0.4,
             isSmooth: false,
@@ -48,7 +48,7 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
         ObjectPattern(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000003")!,
             name: "Rise",
-            cues: [25, 50, 75, 100],
+            cues: [30, 50, 80, 100],
             duration: 0.4,
             gap: 0.3,
             isSmooth: true,
@@ -57,7 +57,7 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
         ObjectPattern(
             id: UUID(uuidString: "10000000-0000-0000-0000-000000000004")!,
             name: "Echo",
-            cues: [100, 65, 35, 15],
+            cues: [100, 70, 40, 20],
             duration: 0.3,
             gap: 0.4,
             isSmooth: false,
@@ -96,7 +96,7 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
         ObjectPattern(
             id: UUID(uuidString: "20000000-0000-0000-0000-000000000004")!,
             name: "Echo",
-            cues: [100, 65, 35],
+            cues: [100, 70, 40],
             duration: 0.3,
             gap: 0.3,
             isSmooth: false,
@@ -182,11 +182,20 @@ final class ObjectPatternStore: ObservableObject {
         self.isSmoothKey = "\(storagePrefix).isSmooth"
 
         let d = UserDefaults.standard
+        let snap10: (Int) -> Int = { val in
+            let clamped = max(0, min(100, val))
+            return min(100, ((clamped + 5) / 10) * 10)
+        }
+
         let loadedPatterns: [ObjectPattern]
         if let data = d.data(forKey: patternsKey),
            let decoded = try? JSONDecoder().decode([ObjectPattern].self, from: data),
            !decoded.isEmpty {
-            loadedPatterns = decoded
+            loadedPatterns = decoded.map { p in
+                var copy = p
+                copy.cues = p.cues.map(snap10)
+                return copy
+            }
         } else {
             loadedPatterns = builtInDefaults
         }
@@ -194,7 +203,7 @@ final class ObjectPatternStore: ObservableObject {
 
         let first = loadedPatterns[0]
         if let savedCues = d.array(forKey: cuesKey) as? [Int], savedCues.count >= self.minCueCount {
-            self.cues = Array(savedCues.prefix(10)).map { max(0, min(100, $0)) }
+            self.cues = Array(savedCues.prefix(10)).map(snap10)
             self.duration = d.object(forKey: durationKey) != nil ? max(0.1, min(2.0, d.double(forKey: durationKey))) : first.duration
             self.gap = d.object(forKey: gapKey) != nil ? max(0.0, min(3.0, d.double(forKey: gapKey))) : first.gap
             let savedSmooth = d.object(forKey: isSmoothKey) != nil ? d.bool(forKey: isSmoothKey) : first.isSmooth
@@ -241,7 +250,7 @@ final class ObjectPatternStore: ObservableObject {
     func setCueCount(_ count: Int) {
         let clamped = max(minCueCount, min(10, count))
         while cues.count < clamped {
-            cues.append(cues.last ?? 75)
+            cues.append(cues.last ?? 80)
         }
         while cues.count > clamped {
             cues.removeLast()
@@ -252,8 +261,9 @@ final class ObjectPatternStore: ObservableObject {
     func setCueIntensity(at index: Int, to value: Int) {
         guard cues.indices.contains(index) else { return }
         let clamped = max(0, min(100, value))
-        if cues[index] != clamped {
-            cues[index] = clamped
+        let snapped = min(100, ((clamped + 5) / 10) * 10)
+        if cues[index] != snapped {
+            cues[index] = snapped
             markCustom()
         }
     }
