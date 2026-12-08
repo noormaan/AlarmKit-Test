@@ -380,73 +380,107 @@ struct ContentView: View {
 
     private var zenTab: some View {
         GeometryReader { proxy in
-            Form {
-                Section {
-                    if zen.isEnabled {
-                        LabeledContent("Status", value: zen.statusSummary)
-                    }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    zazenCard {
+                        VStack(spacing: 12) {
+                            if zen.isEnabled {
+                                LabeledContent("Status", value: zen.statusSummary)
+                                Divider()
+                            }
 
-                    Picker("Interval", selection: $zen.intervalMinutes) {
-                        ForEach(ZenManager.intervalOptions, id: \.self) { mins in
-                            Text("\(mins) min").tag(mins)
-                        }
-                    }
-                    .onChange(of: zen.intervalMinutes) { _, _ in
-                        Task { await zen.applySettingsChange() }
-                    }
-
-                    DatePicker(
-                        "From",
-                        selection: Binding(
-                            get: { zen.startTimeDate },
-                            set: { newDate in
-                                zen.startTimeDate = newDate
+                            LabeledContent("Interval") {
+                                Picker("Interval", selection: $zen.intervalMinutes) {
+                                    ForEach(ZenManager.intervalOptions, id: \.self) { mins in
+                                        Text("\(mins) min").tag(mins)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                .tint(.secondary)
+                            }
+                            .onChange(of: zen.intervalMinutes) { _, _ in
                                 Task { await zen.applySettingsChange() }
                             }
-                        ),
-                        displayedComponents: .hourAndMinute
-                    )
 
-                    DatePicker(
-                        "To",
-                        selection: Binding(
-                            get: { zen.endTimeDate },
-                            set: { newDate in
-                                zen.endTimeDate = newDate
+                            Divider()
+
+                            DatePicker(
+                                "From",
+                                selection: Binding(
+                                    get: { zen.startTimeDate },
+                                    set: { newDate in
+                                        zen.startTimeDate = newDate
+                                        Task { await zen.applySettingsChange() }
+                                    }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+
+                            Divider()
+
+                            DatePicker(
+                                "To",
+                                selection: Binding(
+                                    get: { zen.endTimeDate },
+                                    set: { newDate in
+                                        zen.endTimeDate = newDate
+                                        Task { await zen.applySettingsChange() }
+                                    }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+
+                            Divider()
+
+                            LabeledContent("Cue") {
+                                Picker("Cue", selection: $zen.soundMode) {
+                                    ForEach(ZenSoundMode.allCases) { mode in
+                                        Text(mode.title).tag(mode)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                .tint(.secondary)
+                            }
+                            .onChange(of: zen.soundMode) { _, _ in
                                 Task { await zen.applySettingsChange() }
                             }
-                        ),
-                        displayedComponents: .hourAndMinute
-                    )
 
-                    Picker("Cue", selection: $zen.soundMode) {
-                        ForEach(ZenSoundMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
+                            Divider()
+
+                            Button {
+                                showZenQuickControls = true
+                            } label: {
+                                Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 2)
+
+                            if let error = zen.errorNotice {
+                                Divider()
+                                Text(error)
+                                    .font(.footnote)
+                                    .foregroundStyle(Color.keisakuAccent)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                     }
-                    .onChange(of: zen.soundMode) { _, _ in
-                        Task { await zen.applySettingsChange() }
-                    }
 
-                    Button {
-                        showZenQuickControls = true
-                    } label: {
-                        Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
-                    }
-
-                    if let error = zen.errorNotice {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(Color.keisakuAccent)
-                    }
-                } footer: {
                     Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
                 }
+                .padding(.horizontal, 16)
             }
+            .contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.bottom, 16, for: .scrollContent)
             .overlay(alignment: .top) {
                 topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
             }
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .safeAreaInset(edge: .bottom, spacing: 0) {
             stickyZenActionBar
         }
