@@ -112,6 +112,9 @@ final class ObjectPatternStore: ObservableObject {
     let allowSmooth: Bool
     let minCueCount: Int
     let sheetTitle: String
+    let countSliderLabel: String
+    let unitSingular: String
+    let unitPlural: String
 
     @Published var patterns: [ObjectPattern]
     @Published var activePatternID: UUID?
@@ -134,6 +137,9 @@ final class ObjectPatternStore: ObservableObject {
             allowSmooth: true,
             minCueCount: 2,
             sheetTitle: "Object Patterns",
+            countSliderLabel: "Points",
+            unitSingular: "point",
+            unitPlural: "points",
             builtInDefaults: ObjectPattern.defaults
         )
     }
@@ -143,7 +149,10 @@ final class ObjectPatternStore: ObservableObject {
             storagePrefix: "zazen.interval",
             allowSmooth: false,
             minCueCount: 1,
-            sheetTitle: "Interval Patterns",
+            sheetTitle: "Strike Patterns",
+            countSliderLabel: "Strikes",
+            unitSingular: "strike",
+            unitPlural: "strikes",
             builtInDefaults: ObjectPattern.intervalDefaults
         )
     }
@@ -153,11 +162,17 @@ final class ObjectPatternStore: ObservableObject {
         allowSmooth: Bool = true,
         minCueCount: Int = 2,
         sheetTitle: String = "Object Patterns",
+        countSliderLabel: String = "Points",
+        unitSingular: String = "point",
+        unitPlural: String = "points",
         builtInDefaults: [ObjectPattern] = ObjectPattern.defaults
     ) {
         self.allowSmooth = allowSmooth
         self.minCueCount = max(1, min(10, minCueCount))
         self.sheetTitle = sheetTitle
+        self.countSliderLabel = countSliderLabel
+        self.unitSingular = unitSingular
+        self.unitPlural = unitPlural
 
         self.patternsKey = "\(storagePrefix).patterns.v1"
         self.activeIDKey = "\(storagePrefix).activeID"

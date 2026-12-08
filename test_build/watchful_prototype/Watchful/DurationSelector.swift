@@ -58,6 +58,6 @@ struct DurationSelector: View {
         if h > 0 { parts.append("\(h)h") }
         if m > 0 { parts.append("\(m)m") }
         if s > 0 { parts.append("\(s)s") }
-        return "Cue every " + parts.joined(separator: " ")
+        return "Strike every " + parts.joined(separator: " ")
     }
 }

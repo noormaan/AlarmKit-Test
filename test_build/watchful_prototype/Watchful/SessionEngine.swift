@@ -291,7 +291,7 @@ final class SessionEngine: ObservableObject {
                 self.isDimmed = false
                 self.setScreenAwake(false)
                 if self.isIntervalActive {
-                    self.missedCueNotice = "Paused after \(self.cueCount) cue(s) — iPhone stops haptics when the app is not on screen."
+                    self.missedCueNotice = "Paused after \(self.cueCount) strike(s) — iPhone stops haptics when the app is not on screen."
                 } else {
                     self.missedCueNotice = "Paused — iPhone stops haptics when the app is not on screen."
                 }

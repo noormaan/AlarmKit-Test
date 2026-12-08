@@ -33,11 +33,39 @@ struct HapticEditorView: View {
     let isLooping: Bool
     let summaryTitle: String
     let summaryDuration: TimeInterval
+    var isCollapsible: Bool = false
+    @Binding var isExpanded: Bool
     let onOpenPatterns: () -> Void
+
+    init(
+        store: ObjectPatternStore,
+        isDisabled: Bool,
+        isPlaying: Bool,
+        playStart: Date?,
+        playDuration: TimeInterval,
+        isLooping: Bool,
+        summaryTitle: String,
+        summaryDuration: TimeInterval,
+        isCollapsible: Bool = false,
+        isExpanded: Binding<Bool> = .constant(true),
+        onOpenPatterns: @escaping () -> Void
+    ) {
+        self.store = store
+        self.isDisabled = isDisabled
+        self.isPlaying = isPlaying
+        self.playStart = playStart
+        self.playDuration = playDuration
+        self.isLooping = isLooping
+        self.summaryTitle = summaryTitle
+        self.summaryDuration = summaryDuration
+        self.isCollapsible = isCollapsible
+        self._isExpanded = isExpanded
+        self.onOpenPatterns = onOpenPatterns
+    }
 
     var body: some View {
         VStack(spacing: 14) {
-            // Top bar: Pattern Selector (left) + optional Sharp/Smooth toggle (right, Object only)
+            // Top bar: Pattern Selector (left) + Sharp/Smooth toggle OR borderless #FFA600 Edit toggle (right)
             HStack(spacing: 8) {
                 Button(action: onOpenPatterns) {
                     HStack(spacing: 8) {
@@ -75,94 +103,114 @@ struct HapticEditorView: View {
                             .stroke(Color.white.opacity(0.08), lineWidth: 1)
                     )
                     .disabled(isDisabled)
+                } else if isCollapsible {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Edit")
+                                .font(.subheadline.weight(.semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        }
+                        .foregroundStyle(Color.keisakuAccent)
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
-            // Interactive Chart
-            ObjectPatternChart(
-                store: store,
-                isDisabled: isDisabled,
-                isPlaying: isPlaying,
-                loopStart: playStart,
-                loopDuration: playDuration,
-                isLooping: isLooping
-            )
+            if !isCollapsible || isExpanded {
+                // Interactive Chart
+                ObjectPatternChart(
+                    store: store,
+                    isDisabled: isDisabled,
+                    isPlaying: isPlaying,
+                    loopStart: playStart,
+                    loopDuration: playDuration,
+                    isLooping: isLooping
+                )
 
-            // Sliders: Cues, Duration (0.1-2.0s), Gap (0.1-3.0s)
-            VStack(spacing: 10) {
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Cues")
-                        Spacer()
-                        Text("\(store.cues.count)")
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                // Sliders: Strikes/Points, Duration (0.1-2.0s), Gap (0.1-3.0s)
+                VStack(spacing: 10) {
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text(store.countSliderLabel)
+                            Spacer()
+                            Text("\(store.cues.count)")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .font(.subheadline)
+                        Slider(
+                            value: Binding(
+                                get: { Double(store.cues.count) },
+                                set: { store.setCueCount(Int($0.rounded())) }
+                            ),
+                            in: Double(store.minCueCount)...10.0,
+                            step: 1
+                        )
                     }
-                    .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { Double(store.cues.count) },
-                            set: { store.setCueCount(Int($0.rounded())) }
-                        ),
-                        in: Double(store.minCueCount)...10.0,
-                        step: 1
-                    )
-                }
 
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Duration")
-                        Spacer()
-                        Text(String(format: "%.1fs", store.duration))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("Duration")
+                            Spacer()
+                            Text(String(format: "%.1fs", store.duration))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .font(.subheadline)
+                        Slider(
+                            value: Binding(
+                                get: { store.duration },
+                                set: { store.setDuration($0) }
+                            ),
+                            in: 0.1...2.0,
+                            step: 0.1
+                        )
                     }
-                    .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { store.duration },
-                            set: { store.setDuration($0) }
-                        ),
-                        in: 0.1...2.0,
-                        step: 0.1
-                    )
-                }
 
-                VStack(spacing: 4) {
-                    HStack {
-                        Text("Gap")
-                        Spacer()
-                        Text(store.cues.count < 2 ? "—" : String(format: "%.1fs", store.gap))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("Gap")
+                            Spacer()
+                            Text(store.cues.count < 2 ? "—" : String(format: "%.1fs", store.gap))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .font(.subheadline)
+                        Slider(
+                            value: Binding(
+                                get: { store.gap },
+                                set: { store.setGap($0) }
+                            ),
+                            in: 0.1...3.0,
+                            step: 0.1
+                        )
+                        .disabled(store.cues.count < 2)
                     }
-                    .font(.subheadline)
-                    Slider(
-                        value: Binding(
-                            get: { store.gap },
-                            set: { store.setGap($0) }
-                        ),
-                        in: 0.1...3.0,
-                        step: 0.1
-                    )
-                    .disabled(store.cues.count < 2)
+                    .opacity(store.cues.count < 2 ? 0.45 : 1.0)
                 }
-                .opacity(store.cues.count < 2 ? 0.45 : 1.0)
+                .disabled(isDisabled)
+
+                // Duration Summary Pill
+                HStack {
+                    Text(summaryTitle)
+                        .font(.subheadline)
+                    Spacer()
+                    Text(String(format: "%.1fs", summaryDuration))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Color.keisakuAccent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .disabled(isDisabled)
-
-            // Duration Summary Pill
-            HStack {
-                Text(summaryTitle)
-                    .font(.subheadline)
-                Spacer()
-                Text(String(format: "%.1fs", summaryDuration))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Color.keisakuAccent)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -546,11 +594,13 @@ struct ObjectPatternsSheet: View {
     }
 
     private func patternSubtitle(for pattern: ObjectPattern) -> String {
-        let cueWord = pattern.cues.count == 1 ? "1 cue" : "\(pattern.cues.count) cues"
+        let countWord = pattern.cues.count == 1
+            ? "1 \(store.unitSingular)"
+            : "\(pattern.cues.count) \(store.unitPlural)"
         if store.allowSmooth {
-            return "\(cueWord) · \(String(format: "%.1fs", pattern.totalLoopDuration)) · \(pattern.isSmooth ? "Smooth" : "Sharp")"
+            return "\(countWord) · \(String(format: "%.1fs", pattern.totalLoopDuration)) · \(pattern.isSmooth ? "Smooth" : "Sharp")"
         } else {
-            return "\(cueWord) · \(String(format: "%.1fs", pattern.totalBurstDuration))"
+            return "\(countWord) · \(String(format: "%.1fs", pattern.totalBurstDuration))"
         }
     }
 }

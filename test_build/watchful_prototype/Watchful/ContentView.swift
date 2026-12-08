@@ -17,6 +17,7 @@ struct ContentView: View {
 
     // Layout tracking for deterministic Object-card top snap
     @State private var intervalSectionHeight: CGFloat = 0
+    @State private var strikeEditorExpanded: Bool = false
 
     // Sheets
     @State private var showWhyNote = false
@@ -126,10 +127,10 @@ struct ContentView: View {
                             }
                         }
 
-                        // Interval Card (separate gray container)
+                        // Strikes Card (separate gray container)
                         zazenCard {
                             VStack(spacing: 14) {
-                                Toggle("Interval", isOn: $intervalEnabled)
+                                Toggle("Strikes", isOn: $intervalEnabled)
                                     .font(.headline)
                                     .disabled(engine.state != .idle)
 
@@ -153,12 +154,14 @@ struct ContentView: View {
                                         playStart: intervalPlayStart,
                                         playDuration: intervalPlayDuration,
                                         isLooping: false,
-                                        summaryTitle: "Cue Duration",
+                                        summaryTitle: "Total Duration",
                                         summaryDuration: intervalStore.totalBurstDuration,
+                                        isCollapsible: true,
+                                        isExpanded: $strikeEditorExpanded,
                                         onOpenPatterns: { showIntervalPatterns = true }
                                     )
 
-                                    if engine.state == .idle {
+                                    if strikeEditorExpanded && engine.state == .idle {
                                         Button {
                                             engine.previewIntervalPattern(
                                                 cues: intervalStore.cues,
@@ -236,11 +239,11 @@ struct ContentView: View {
         VStack(spacing: 10) {
             LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
             Divider()
-            LabeledContent("Cues played", value: "\(engine.cueCount)")
+            LabeledContent("Strikes played", value: "\(engine.cueCount)")
             if engine.state == .running {
                 Divider()
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    LabeledContent("Next cue", value: "\(secondsUntilNextCue(at: context.date))s")
+                    LabeledContent("Next strike", value: "\(secondsUntilNextCue(at: context.date))s")
                 }
             }
             if let notice = engine.missedCueNotice {
@@ -353,7 +356,7 @@ struct ContentView: View {
     private var objectControlsView: some View {
         VStack(spacing: 14) {
             if intervalEnabled && interval > 0 && objectEnabled {
-                Text("Running with Interval · Object plays at 50% intensity")
+                Text("Running with Strikes · Object plays at 50% intensity")
                     .font(.caption)
                     .foregroundStyle(Color.keisakuAccent)
                     .frame(maxWidth: .infinity)
@@ -369,7 +372,7 @@ struct ContentView: View {
                 playStart: engine.objectLoopStart,
                 playDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration,
                 isLooping: true,
-                summaryTitle: "Total Loop",
+                summaryTitle: "Loop Duration",
                 summaryDuration: objectStore.totalLoopDuration,
                 onOpenPatterns: { showObjectPatterns = true }
             )
