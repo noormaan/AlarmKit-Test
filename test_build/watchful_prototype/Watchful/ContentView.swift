@@ -355,8 +355,8 @@ struct ContentView: View {
 
     private var objectControlsView: some View {
         VStack(spacing: 14) {
-            if intervalEnabled && interval > 0 && objectEnabled {
-                Text("Running with Strikes · Object plays at 50% intensity")
+            if intervalEnabled && objectEnabled {
+                Text("Smooth only with Strikes · Dims to 25% during strikes")
                     .font(.caption)
                     .foregroundStyle(Color.keisakuAccent)
                     .frame(maxWidth: .infinity)
@@ -374,6 +374,7 @@ struct ContentView: View {
                 isLooping: true,
                 summaryTitle: "Loop Duration",
                 summaryDuration: objectStore.totalLoopDuration,
+                forceSmooth: intervalEnabled,
                 onOpenPatterns: { showObjectPatterns = true }
             )
         }

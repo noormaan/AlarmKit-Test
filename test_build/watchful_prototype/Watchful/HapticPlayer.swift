@@ -56,7 +56,8 @@ final class HapticPlayer {
         duration: TimeInterval,
         gap: TimeInterval,
         isSmooth: Bool,
-        intensityScale: Float
+        intensityScale: Float,
+        initialDynamicScale: Float = 1.0
     ) {
         guard isSupported else { return }
         stopObjectLoop()
@@ -80,10 +81,25 @@ final class HapticPlayer {
             advPlayer.loopEnd = totalLoop
             objectPlayer = advPlayer
             try advPlayer.start(atTime: CHHapticTimeImmediate)
+            if initialDynamicScale < 0.999 {
+                setObjectDynamicIntensity(initialDynamicScale)
+            }
             lastError = nil
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    /// Dynamically scales the running Object loop intensity (0.0...1.0) for smooth ducking fades.
+    func setObjectDynamicIntensity(_ scale: Float) {
+        guard let objectPlayer else { return }
+        let clamped = max(0.0, min(1.0, scale))
+        let param = CHHapticDynamicParameter(
+            parameterID: .hapticIntensityControl,
+            value: clamped,
+            relativeTime: 0
+        )
+        try? objectPlayer.sendParameters([param], atTime: CHHapticTimeImmediate)
     }
 
     func stopObjectLoop() {

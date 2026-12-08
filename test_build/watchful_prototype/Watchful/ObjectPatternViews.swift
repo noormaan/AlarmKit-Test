@@ -33,6 +33,7 @@ struct HapticEditorView: View {
     let isLooping: Bool
     let summaryTitle: String
     let summaryDuration: TimeInterval
+    var forceSmooth: Bool = false
     var isCollapsible: Bool = false
     @Binding var isExpanded: Bool
     let onOpenPatterns: () -> Void
@@ -46,6 +47,7 @@ struct HapticEditorView: View {
         isLooping: Bool,
         summaryTitle: String,
         summaryDuration: TimeInterval,
+        forceSmooth: Bool = false,
         isCollapsible: Bool = false,
         isExpanded: Binding<Bool> = .constant(true),
         onOpenPatterns: @escaping () -> Void
@@ -58,6 +60,7 @@ struct HapticEditorView: View {
         self.isLooping = isLooping
         self.summaryTitle = summaryTitle
         self.summaryDuration = summaryDuration
+        self.forceSmooth = forceSmooth
         self.isCollapsible = isCollapsible
         self._isExpanded = isExpanded
         self.onOpenPatterns = onOpenPatterns
@@ -132,7 +135,8 @@ struct HapticEditorView: View {
                     isPlaying: isPlaying,
                     loopStart: playStart,
                     loopDuration: playDuration,
-                    isLooping: isLooping
+                    isLooping: isLooping,
+                    forceSmooth: forceSmooth
                 )
 
                 // Sliders: Strikes/Points, Duration (0.1-2.0s), Gap (0.1-3.0s)
@@ -215,8 +219,11 @@ struct HapticEditorView: View {
     }
 
     private func stylePillButton(title: String, smoothValue: Bool) -> some View {
-        let isSelected = store.isSmooth == smoothValue
+        let effectiveSmooth = forceSmooth || store.isSmooth
+        let isSelected = effectiveSmooth == smoothValue
+        let isLockedOut = forceSmooth && !smoothValue
         return Button {
+            guard !isLockedOut else { return }
             store.setSmooth(smoothValue)
         } label: {
             Text(title)
@@ -230,6 +237,8 @@ struct HapticEditorView: View {
                 )
         }
         .buttonStyle(.plain)
+        .opacity(isLockedOut ? 0.35 : 1.0)
+        .disabled(isLockedOut)
     }
 }
 
@@ -242,6 +251,7 @@ struct ObjectPatternChart: View {
     let loopStart: Date?
     let loopDuration: TimeInterval
     var isLooping: Bool = true
+    var forceSmooth: Bool = false
 
     @State private var activeDragIndex: Int?
 
@@ -260,7 +270,7 @@ struct ObjectPatternChart: View {
                     .offset(x: chartPadding, y: chartPadding)
 
                 // 2. Smooth mode: edge-to-edge curve + static top-to-bottom vertical fade
-                if store.allowSmooth && store.isSmooth {
+                if forceSmooth || (store.allowSmooth && store.isSmooth) {
                     smoothCurveLayer(
                         containerW: containerW,
                         containerH: containerH,
@@ -441,7 +451,7 @@ struct ObjectPatternChart: View {
             let durRatio = CGFloat(store.duration / step)
             blockW = min(usableW - 8, max(8, slotW * durRatio))
         }
-        let renderSmooth = store.allowSmooth && store.isSmooth
+        let renderSmooth = forceSmooth || (store.allowSmooth && store.isSmooth)
 
         return HStack(spacing: 0) {
             ForEach(Array(store.cues.enumerated()), id: \.offset) { index, pct in

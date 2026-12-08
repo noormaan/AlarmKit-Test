@@ -25,10 +25,15 @@ struct ZazenSessionConfig {
         return max(0.1, Double(intervalCues.count) * d + Double(max(0, intervalCues.count - 1)) * g)
     }
 
-    /// When both Interval and Object run together, Object scales to 50% intensity so
-    /// 100% Interval cues stand out clearly.
+    /// Object runs at full intensity; when paired with Strikes it uses Smooth mode and
+    /// dynamically ducks to 25% over 3s before each strike, then fades back in over 3s.
     var objectIntensityScale: Float {
-        intervalEnabled ? 0.50 : 1.00
+        1.00
+    }
+
+    /// Paired mode (Strikes + Object) always runs Object in Smooth mode.
+    var effectiveObjectIsSmooth: Bool {
+        intervalEnabled ? true : objectIsSmooth
     }
 
     var objectLoopDuration: TimeInterval {
@@ -63,10 +68,18 @@ final class SessionEngine: ObservableObject {
     var isIntervalActive: Bool { activeConfig?.intervalEnabled ?? false }
     var isObjectActive: Bool { activeConfig?.objectEnabled ?? false }
 
+    private static let duckedObjectScale: Float = 0.25
+    private static let duckFadeDuration: TimeInterval = 3.0
+    private static let duckRampStepInterval: TimeInterval = 0.05
+
     private let player = HapticPlayer()
     private var cueTimer: Timer?
     private var blackoutTimer: Timer?
     private var playheadEndTimer: Timer?
+    private var duckInTimer: Timer?
+    private var duckOutTimer: Timer?
+    private var duckRampTimer: Timer?
+    private var currentObjectDuckScale: Float = 1.0
     private var stateObservers: [NSObjectProtocol] = []
     private var blackoutPaused = false
 
@@ -82,8 +95,9 @@ final class SessionEngine: ObservableObject {
                 cues: config.objectCues,
                 duration: config.objectCueDuration,
                 gap: config.objectCueGap,
-                isSmooth: config.objectIsSmooth,
-                intensityScale: config.objectIntensityScale
+                isSmooth: config.effectiveObjectIsSmooth,
+                intensityScale: config.objectIntensityScale,
+                initialDynamicScale: self.currentObjectDuckScale
             )
         }
         observeAppLifecycle()
@@ -94,6 +108,9 @@ final class SessionEngine: ObservableObject {
         cueTimer?.invalidate()
         blackoutTimer?.invalidate()
         playheadEndTimer?.invalidate()
+        duckInTimer?.invalidate()
+        duckOutTimer?.invalidate()
+        duckRampTimer?.invalidate()
     }
 
     // MARK: - Control
@@ -195,13 +212,16 @@ final class SessionEngine: ObservableObject {
 
     private func beginPlayback(for config: ZazenSessionConfig) {
         if config.objectEnabled {
+            let initialScale: Float = config.intervalEnabled ? Self.duckedObjectScale : 1.0
+            currentObjectDuckScale = initialScale
             objectLoopStart = Date()
             player.startObjectLoop(
                 cues: config.objectCues,
                 duration: config.objectCueDuration,
                 gap: config.objectCueGap,
-                isSmooth: config.objectIsSmooth,
-                intensityScale: config.objectIntensityScale
+                isSmooth: config.effectiveObjectIsSmooth,
+                intensityScale: config.objectIntensityScale,
+                initialDynamicScale: initialScale
             )
         }
         if config.intervalEnabled {
@@ -213,6 +233,14 @@ final class SessionEngine: ObservableObject {
     private func clearTimers() {
         cueTimer?.invalidate(); cueTimer = nil
         blackoutTimer?.invalidate(); blackoutTimer = nil
+        clearDuckTimers()
+        currentObjectDuckScale = 1.0
+    }
+
+    private func clearDuckTimers() {
+        duckInTimer?.invalidate(); duckInTimer = nil
+        duckOutTimer?.invalidate(); duckOutTimer = nil
+        duckRampTimer?.invalidate(); duckRampTimer = nil
     }
 
     // MARK: - Interval Cue Scheduling
@@ -233,12 +261,93 @@ final class SessionEngine: ObservableObject {
         cueCount += 1
         cycleStart = Date()
         startIntervalPlayhead(duration: config.intervalBurstDuration)
+
+        if config.objectEnabled {
+            scheduleObjectDuckCycle(for: config)
+        }
+
         player.playIntervalBurst(
             cues: config.intervalCues,
             duration: config.intervalCueDuration,
             gap: config.intervalCueGap,
             sharpness: Float(config.intervalSharpness)
         )
+    }
+
+    // MARK: - Paired Object Ducking (3s fade to 25% before strike, 3s fade back to 100% after)
+
+    private func scheduleObjectDuckCycle(for config: ZazenSessionConfig) {
+        clearDuckTimers()
+
+        // Hold Object gently at 25% while the strike burst plays.
+        currentObjectDuckScale = Self.duckedObjectScale
+        player.setObjectDynamicIntensity(Self.duckedObjectScale)
+
+        let burst = config.intervalBurstDuration
+        let gapUntilNext = config.intervalSeconds
+        let fadeDuration = min(Self.duckFadeDuration, gapUntilNext / 2.0)
+        guard fadeDuration >= 0.25 else { return }
+
+        // After the strike burst finishes, gradually fade Object back up to 100% over 3s.
+        let fadeIn = Timer(timeInterval: burst, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                guard self.state == .running else { return }
+                self.rampObjectDuck(to: 1.0, over: fadeDuration)
+            }
+        }
+        RunLoop.main.add(fadeIn, forMode: .common)
+        duckInTimer = fadeIn
+
+        // 3 seconds before the next strike hits, gradually slide Object down to 25%.
+        let fadeOutDelay = max(burst + fadeDuration, cycle - fadeDuration)
+        let fadeOut = Timer(timeInterval: fadeOutDelay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                guard self.state == .running else { return }
+                self.rampObjectDuck(to: Self.duckedObjectScale, over: fadeDuration)
+            }
+        }
+        RunLoop.main.add(fadeOut, forMode: .common)
+        duckOutTimer = fadeOut
+    }
+
+    private func rampObjectDuck(to target: Float, over duration: TimeInterval) {
+        duckRampTimer?.invalidate()
+        duckRampTimer = nil
+
+        let startScale = currentObjectDuckScale
+        guard duration > 0.05, abs(target - startScale) > 0.001 else {
+            currentObjectDuckScale = target
+            player.setObjectDynamicIntensity(target)
+            return
+        }
+
+        let startTime = Date()
+        let timer = Timer(timeInterval: Self.duckRampStepInterval, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            Task { @MainActor in
+                guard self.state == .running else {
+                    self.duckRampTimer?.invalidate()
+                    self.duckRampTimer = nil
+                    return
+                }
+                let elapsed = Date().timeIntervalSince(startTime)
+                let progress = min(1.0, max(0.0, elapsed / duration))
+                // Smooth cosine ease-in-out for an organic slide.
+                let eased = Float(0.5 - 0.5 * cos(Double.pi * progress))
+                let value = startScale + (target - startScale) * eased
+                self.currentObjectDuckScale = value
+                self.player.setObjectDynamicIntensity(value)
+
+                if progress >= 1.0 {
+                    self.duckRampTimer?.invalidate()
+                    self.duckRampTimer = nil
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        duckRampTimer = timer
     }
 
     // MARK: - Blackout
