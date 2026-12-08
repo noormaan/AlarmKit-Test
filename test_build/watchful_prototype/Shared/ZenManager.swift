@@ -305,7 +305,7 @@ public final class ZenManager: ObservableObject {
         guard let nextFire = futureDates.first else {
             return ZenLockScreenSnapshot(
                 status: "Inactive",
-                subtitle: "No strikes scheduled",
+                subtitle: "Zen at Rest",
                 isActive: false,
                 intervalMinutes: displayMins
             )
@@ -326,7 +326,7 @@ public final class ZenManager: ObservableObject {
 
         return ZenLockScreenSnapshot(
             status: "Active",
-            subtitle: "Next strike at \(formattedTime(nextFire))",
+            subtitle: "Strike at \(formattedTime(nextFire))",
             isActive: true,
             intervalMinutes: displayMins
         )
