@@ -135,7 +135,7 @@ struct ContentView: View {
 
                                 if (engine.state == .running || engine.state == .paused) && engine.isIntervalActive {
                                     Divider()
-                                    zazenRunningStatsRows(includeIntervalStats: true)
+                                    zazenRunningStatsRows
                                 }
 
                                 if intervalEnabled {
@@ -192,11 +192,6 @@ struct ContentView: View {
                                     .font(.headline)
                                     .disabled(engine.state != .idle)
 
-                                if (engine.state == .running || engine.state == .paused) && !engine.isIntervalActive {
-                                    Divider()
-                                    zazenRunningStatsRows(includeIntervalStats: false)
-                                }
-
                                 if objectEnabled {
                                     Divider()
                                     objectControlsView
@@ -237,18 +232,15 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private func zazenRunningStatsRows(includeIntervalStats: Bool) -> some View {
+    private var zazenRunningStatsRows: some View {
         VStack(spacing: 10) {
             LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
-            if includeIntervalStats {
+            Divider()
+            LabeledContent("Cues played", value: "\(engine.cueCount)")
+            if engine.state == .running {
                 Divider()
-                LabeledContent("Cues played", value: "\(engine.cueCount)")
-                if engine.state == .running {
-                    Divider()
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        LabeledContent("Next cue", value: "\(secondsUntilNextCue(at: context.date))s")
-                    }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    LabeledContent("Next cue", value: "\(secondsUntilNextCue(at: context.date))s")
                 }
             }
             if let notice = engine.missedCueNotice {
