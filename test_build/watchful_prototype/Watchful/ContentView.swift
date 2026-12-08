@@ -32,14 +32,22 @@ struct ContentView: View {
     private var canStartZazen: Bool {
         if !intervalEnabled && !objectEnabled { return false }
         if intervalEnabled && !objectEnabled && interval == 0 { return false }
+        if intervalEnabled && objectEnabled && interval < 60 { return false }
         return true
     }
 
-    /// Derived locally from the engine's cycle start, so no engine publishes per tick.
+    private func enforceMinimumPairedInterval() {
+        if intervalEnabled && objectEnabled && interval < 60 {
+            hours = 0
+            minutes = 1
+            seconds = 0
+        }
+    }
+
+    /// Derived locally from the engine's next scheduled strike date, so no engine publishes per tick.
     private func secondsUntilNextCue(at now: Date) -> Int {
-        guard let start = engine.cycleStart else { return 0 }
-        let elapsed = now.timeIntervalSince(start)
-        let remaining = max(0, engine.currentCueDuration + engine.currentInterval - elapsed)
+        guard let target = engine.nextStrikeDate else { return 0 }
+        let remaining = max(0, target.timeIntervalSince(now))
         return Int(remaining.rounded(.up))
     }
 
@@ -92,6 +100,15 @@ struct ContentView: View {
             if phase == .active {
                 Task { await zen.refreshOnForeground() }
             }
+        }
+        .onChange(of: objectEnabled) { _, _ in
+            enforceMinimumPairedInterval()
+        }
+        .onChange(of: intervalEnabled) { _, _ in
+            enforceMinimumPairedInterval()
+        }
+        .onChange(of: interval) { _, _ in
+            enforceMinimumPairedInterval()
         }
     }
 
@@ -208,17 +225,20 @@ struct ContentView: View {
                             Label("Why keep the screen on?", systemImage: "info.circle")
                                 .font(.footnote)
                         }
-                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
                     }
                     .frame(
-                        minHeight: (intervalEnabled && objectEnabled) ? max(0, proxy.size.height - 28) : nil,
+                        minHeight: (intervalEnabled && objectEnabled)
+                            ? max(0, proxy.size.height - (topCardMargin + zazenBottomMargin))
+                            : nil,
                         alignment: .top
                     )
                 }
                 .padding(.horizontal, 16)
             }
-            .contentMargins(.top, 12, for: .scrollContent)
-            .contentMargins(.bottom, 16, for: .scrollContent)
+            .contentMargins(.top, topCardMargin, for: .scrollContent)
+            .contentMargins(.bottom, zazenBottomMargin, for: .scrollContent)
             .scrollTargetBehavior(
                 ObjectTopSnapBehavior(
                     snapOffset: intervalSectionHeight + 16,
@@ -234,6 +254,9 @@ struct ContentView: View {
             stickyZazenActionBar
         }
     }
+
+    private let topCardMargin: CGFloat = 22
+    private let zazenBottomMargin: CGFloat = 76
 
     private var zazenRunningStatsRows: some View {
         VStack(spacing: 10) {
@@ -257,17 +280,19 @@ struct ContentView: View {
     }
 
     private func topStatusBarGradient(topInset: CGFloat) -> some View {
-        LinearGradient(
-            stops: [
-                .init(color: .black, location: 0.0),
-                .init(color: .black.opacity(0.88), location: 0.58),
-                .init(color: .black.opacity(0.42), location: 0.82),
-                .init(color: .clear, location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: max(54, topInset) + 22)
+        VStack(spacing: 0) {
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.50), location: 0.0),
+                    .init(color: .black.opacity(0.32), location: 0.65),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: topInset + topCardMargin)
+            Spacer(minLength: 0)
+        }
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
@@ -356,7 +381,7 @@ struct ContentView: View {
     private var objectControlsView: some View {
         VStack(spacing: 14) {
             if intervalEnabled && objectEnabled {
-                Text("Smooth only with Strikes · Dims to 25% during strikes")
+                Text("Smooth only · Min 1m Strikes · Fades out for strikes")
                     .font(.caption)
                     .foregroundStyle(Color.keisakuAccent)
                     .frame(maxWidth: .infinity)
@@ -478,7 +503,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
             }
-            .contentMargins(.top, 12, for: .scrollContent)
+            .contentMargins(.top, topCardMargin, for: .scrollContent)
             .contentMargins(.bottom, 16, for: .scrollContent)
             .overlay(alignment: .top) {
                 topStatusBarGradient(topInset: proxy.safeAreaInsets.top)

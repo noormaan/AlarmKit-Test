@@ -26,7 +26,8 @@ struct ZazenSessionConfig {
     }
 
     /// Object runs at full intensity; when paired with Strikes it uses Smooth mode and
-    /// dynamically ducks to 25% over 3s before each strike, then fades back in over 3s.
+    /// fades smoothly to 0% before each strike (3s fade + 2s pause), then fades back in
+    /// (2s pause + 3s fade) after the strike completes.
     var objectIntensityScale: Float {
         1.00
     }
@@ -60,6 +61,7 @@ final class SessionEngine: ObservableObject {
 
     /// Read by views to derive countdown / playhead without per-frame engine publishes.
     private(set) var cycleStart: Date?
+    private(set) var nextStrikeDate: Date?
     private(set) var objectLoopStart: Date?
     private(set) var activeConfig: ZazenSessionConfig?
 
@@ -68,8 +70,9 @@ final class SessionEngine: ObservableObject {
     var isIntervalActive: Bool { activeConfig?.intervalEnabled ?? false }
     var isObjectActive: Bool { activeConfig?.objectEnabled ?? false }
 
-    private static let duckedObjectScale: Float = 0.25
+    private static let duckedObjectScale: Float = 0.0
     private static let duckFadeDuration: TimeInterval = 3.0
+    private static let duckPauseDuration: TimeInterval = 2.0
     private static let duckRampStepInterval: TimeInterval = 0.05
 
     private let player = HapticPlayer()
@@ -122,7 +125,8 @@ final class SessionEngine: ObservableObject {
         stopIntervalPlayhead()
 
         var normalized = config
-        normalized.intervalSeconds = max(1, config.intervalSeconds)
+        let minInterval: TimeInterval = (config.intervalEnabled && config.objectEnabled) ? 60 : 1
+        normalized.intervalSeconds = max(minInterval, config.intervalSeconds)
         normalized.intervalCueDuration = max(0.1, config.intervalCueDuration)
         normalized.intervalCueGap = max(0.1, config.intervalCueGap)
 
@@ -144,6 +148,7 @@ final class SessionEngine: ObservableObject {
         isDimmed = false
         missedCueNotice = nil
         cycleStart = nil
+        nextStrikeDate = nil
         objectLoopStart = nil
         activeConfig = nil
         blackoutPaused = false
@@ -212,8 +217,7 @@ final class SessionEngine: ObservableObject {
 
     private func beginPlayback(for config: ZazenSessionConfig) {
         if config.objectEnabled {
-            let initialScale: Float = config.intervalEnabled ? Self.duckedObjectScale : 1.0
-            currentObjectDuckScale = initialScale
+            currentObjectDuckScale = 1.0
             objectLoopStart = Date()
             player.startObjectLoop(
                 cues: config.objectCues,
@@ -221,12 +225,20 @@ final class SessionEngine: ObservableObject {
                 gap: config.objectCueGap,
                 isSmooth: config.effectiveObjectIsSmooth,
                 intensityScale: config.objectIntensityScale,
-                initialDynamicScale: initialScale
+                initialDynamicScale: 1.0
             )
         }
         if config.intervalEnabled {
-            startCueTimer()
-            fireIntervalCue()
+            // Wait the full defined interval before the first strike hits (never fire immediately on Start).
+            let now = Date()
+            let firstDelay = config.intervalSeconds
+            cycleStart = now
+            nextStrikeDate = now.addingTimeInterval(firstDelay)
+            scheduleNextStrike(after: firstDelay)
+
+            if config.objectEnabled {
+                scheduleInitialObjectFadeOut(strikeDelay: firstDelay)
+            }
         }
     }
 
@@ -243,11 +255,11 @@ final class SessionEngine: ObservableObject {
         duckRampTimer?.invalidate(); duckRampTimer = nil
     }
 
-    // MARK: - Interval Cue Scheduling
+    // MARK: - Strikes Scheduling
 
-    private func startCueTimer() {
+    private func scheduleNextStrike(after delay: TimeInterval) {
         cueTimer?.invalidate()
-        let timer = Timer(timeInterval: cycle, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: max(0.1, delay), repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in self.fireIntervalCue() }
         }
@@ -258,12 +270,17 @@ final class SessionEngine: ObservableObject {
     private func fireIntervalCue() {
         guard state == .running, let config = activeConfig, config.intervalEnabled else { return }
 
+        let now = Date()
+        let nextDelay = config.intervalBurstDuration + config.intervalSeconds
         cueCount += 1
-        cycleStart = Date()
+        cycleStart = now
+        nextStrikeDate = now.addingTimeInterval(nextDelay)
         startIntervalPlayhead(duration: config.intervalBurstDuration)
 
+        scheduleNextStrike(after: nextDelay)
+
         if config.objectEnabled {
-            scheduleObjectDuckCycle(for: config)
+            schedulePostStrikeDuckCycle(for: config, nextStrikeDelay: nextDelay)
         }
 
         player.playIntervalBurst(
@@ -274,22 +291,40 @@ final class SessionEngine: ObservableObject {
         )
     }
 
-    // MARK: - Paired Object Ducking (3s fade to 25% before strike, 3s fade back to 100% after)
+    // MARK: - Paired Object Fade Envelope
+    // 5s before strike: 3s fade 100% -> 0%, 2s silent pause, strike hits, 2s silent pause, 3s fade 0% -> 100%.
 
-    private func scheduleObjectDuckCycle(for config: ZazenSessionConfig) {
+    private func scheduleInitialObjectFadeOut(strikeDelay: TimeInterval) {
+        clearDuckTimers()
+        let leadTime = Self.duckFadeDuration + Self.duckPauseDuration // 5.0s
+        let fadeOutDelay = max(0, strikeDelay - leadTime)
+        let fadeDuration = min(Self.duckFadeDuration, max(0.1, strikeDelay - Self.duckPauseDuration))
+
+        let fadeOut = Timer(timeInterval: fadeOutDelay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                guard self.state == .running else { return }
+                self.rampObjectDuck(to: Self.duckedObjectScale, over: fadeDuration)
+            }
+        }
+        RunLoop.main.add(fadeOut, forMode: .common)
+        duckOutTimer = fadeOut
+    }
+
+    private func schedulePostStrikeDuckCycle(for config: ZazenSessionConfig, nextStrikeDelay: TimeInterval) {
         clearDuckTimers()
 
-        // Hold Object gently at 25% while the strike burst plays.
+        // Hold Object completely silent (0%) while the strike burst plays.
         currentObjectDuckScale = Self.duckedObjectScale
         player.setObjectDynamicIntensity(Self.duckedObjectScale)
 
         let burst = config.intervalBurstDuration
-        let gapUntilNext = config.intervalSeconds
-        let fadeDuration = min(Self.duckFadeDuration, gapUntilNext / 2.0)
-        guard fadeDuration >= 0.25 else { return }
+        let fadeDuration = Self.duckFadeDuration
+        let pauseDuration = Self.duckPauseDuration
 
-        // After the strike burst finishes, gradually fade Object back up to 100% over 3s.
-        let fadeIn = Timer(timeInterval: burst, repeats: false) { [weak self] _ in
+        // Wait 2s after the strike ends, then fade Object back in 0% -> 100% over 3s.
+        let fadeInDelay = burst + pauseDuration
+        let fadeIn = Timer(timeInterval: fadeInDelay, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
                 guard self.state == .running else { return }
@@ -299,8 +334,8 @@ final class SessionEngine: ObservableObject {
         RunLoop.main.add(fadeIn, forMode: .common)
         duckInTimer = fadeIn
 
-        // 3 seconds before the next strike hits, gradually slide Object down to 25%.
-        let fadeOutDelay = max(burst + fadeDuration, cycle - fadeDuration)
+        // 5s before the next strike hits (3s fade + 2s silent pause), fade Object down 100% -> 0%.
+        let fadeOutDelay = max(fadeInDelay + fadeDuration, nextStrikeDelay - (fadeDuration + pauseDuration))
         let fadeOut = Timer(timeInterval: fadeOutDelay, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
