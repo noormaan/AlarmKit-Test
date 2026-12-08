@@ -428,6 +428,9 @@ public final class ZenManager: ObservableObject {
 
     public func applySettingsChange() async {
         guard isEnabled else { return }
+        if overrideActiveUntil != nil {
+            applyOffHoursOverrideIfNeeded(now: Date())
+        }
         await reconcileSchedule()
         reloadControlCenter()
     }
@@ -520,7 +523,7 @@ public final class ZenManager: ObservableObject {
             self.overrideActiveUntil = nil
         }
 
-        let earliest = max(now.addingTimeInterval(5), pausedUntil ?? now)
+        let earliest = max(now.addingTimeInterval(2), pausedUntil ?? now)
         let fireDates = computeUpcomingFireDates(
             now: now,
             earliestAllowed: earliest,
@@ -637,18 +640,18 @@ public final class ZenManager: ObservableObject {
             if nowMinutes < startMinutesOfDay {
                 // Early morning before today's `From`
                 let yesterday = cal.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart
-                prevEnd = yesterday.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
-                nextStart = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
+                prevEnd = dateOnDay(yesterday, minutesOfDay: endMinutesOfDay, calendar: cal)
+                nextStart = dateOnDay(todayStart, minutesOfDay: startMinutesOfDay, calendar: cal)
             } else {
                 // Late night after today's `To`
                 let tomorrow = cal.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart
-                prevEnd = todayStart.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
-                nextStart = tomorrow.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
+                prevEnd = dateOnDay(todayStart, minutesOfDay: endMinutesOfDay, calendar: cal)
+                nextStart = dateOnDay(tomorrow, minutesOfDay: startMinutesOfDay, calendar: cal)
             }
         } else {
             // Overnight active window: quiet gap is between `endMinutesOfDay` and `startMinutesOfDay` today.
-            prevEnd = todayStart.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
-            nextStart = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
+            prevEnd = dateOnDay(todayStart, minutesOfDay: endMinutesOfDay, calendar: cal)
+            nextStart = dateOnDay(todayStart, minutesOfDay: startMinutesOfDay, calendar: cal)
         }
 
         let sincePrevEnd = now.timeIntervalSince(prevEnd)
@@ -685,14 +688,16 @@ public final class ZenManager: ObservableObject {
         let candidateCap = maxCount * 4
 
         // If the user explicitly resumed Zen outside active hours, prepend override cues
-        // stepping from `now` until `overrideUntil`.
+        // aligned strictly to the `From`-time interval grid (so early-morning/late-night cues
+        // land on exact marks like 5:15, 5:30, 5:45, 6:00 and never shift on app foreground).
         if let overrideUntil, overrideUntil > earliestAllowed {
-            var cursor = now.addingTimeInterval(stepSeconds)
-            while cursor < earliestAllowed {
-                cursor = cursor.addingTimeInterval(stepSeconds)
-            }
-            while cursor <= overrideUntil {
-                gridSlots.append(cursor)
+            let gridAnchor = dateOnDay(todayStart, minutesOfDay: startMinutesOfDay, calendar: cal)
+            let stepsFromAnchor = ceil(earliestAllowed.timeIntervalSince(gridAnchor) / stepSeconds)
+            var cursor = gridAnchor.addingTimeInterval(stepsFromAnchor * stepSeconds)
+            while cursor <= overrideUntil && gridSlots.count < candidateCap {
+                if cursor >= earliestAllowed {
+                    gridSlots.append(cursor)
+                }
                 cursor = cursor.addingTimeInterval(stepSeconds)
             }
         }
@@ -700,16 +705,12 @@ public final class ZenManager: ObservableObject {
         if startMinutesOfDay < endMinutesOfDay {
             for dayOffset in 0...7 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart) else { continue }
-                let windowStart = day.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
-                let windowEnd = day.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
+                let windowStart = dateOnDay(day, minutesOfDay: startMinutesOfDay, calendar: cal)
+                let windowEnd = dateOnDay(day, minutesOfDay: endMinutesOfDay, calendar: cal)
                 var cursor = windowStart
                 while cursor <= windowEnd {
                     if cursor >= earliestAllowed {
-                        if let last = gridSlots.last, abs(cursor.timeIntervalSince(last)) < 60 {
-                            // Avoid duplicate cue right at the override -> windowStart boundary.
-                        } else {
-                            gridSlots.append(cursor)
-                        }
+                        gridSlots.append(cursor)
                         if gridSlots.count >= candidateCap { break }
                     }
                     cursor = cursor.addingTimeInterval(stepSeconds)
@@ -720,16 +721,12 @@ public final class ZenManager: ObservableObject {
             for dayOffset in -1...6 {
                 guard let day = cal.date(byAdding: .day, value: dayOffset, to: todayStart),
                       let nextDay = cal.date(byAdding: .day, value: 1, to: day) else { continue }
-                let windowStart = day.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
-                let windowEnd = nextDay.addingTimeInterval(TimeInterval(endMinutesOfDay * 60))
+                let windowStart = dateOnDay(day, minutesOfDay: startMinutesOfDay, calendar: cal)
+                let windowEnd = dateOnDay(nextDay, minutesOfDay: endMinutesOfDay, calendar: cal)
                 var cursor = windowStart
                 while cursor <= windowEnd {
                     if cursor >= earliestAllowed {
-                        if let last = gridSlots.last, abs(cursor.timeIntervalSince(last)) < 60 {
-                            // Avoid duplicate cue right at the override -> windowStart boundary.
-                        } else {
-                            gridSlots.append(cursor)
-                        }
+                        gridSlots.append(cursor)
                         if gridSlots.count >= candidateCap { break }
                     }
                     cursor = cursor.addingTimeInterval(stepSeconds)
@@ -737,10 +734,9 @@ public final class ZenManager: ObservableObject {
                 if gridSlots.count >= candidateCap { break }
             }
         } else {
-            var cursor = todayStart.addingTimeInterval(TimeInterval(startMinutesOfDay * 60))
-            while cursor < earliestAllowed {
-                cursor = cursor.addingTimeInterval(stepSeconds)
-            }
+            let anchor = dateOnDay(todayStart, minutesOfDay: startMinutesOfDay, calendar: cal)
+            let stepsFromAnchor = ceil(earliestAllowed.timeIntervalSince(anchor) / stepSeconds)
+            var cursor = anchor.addingTimeInterval(stepsFromAnchor * stepSeconds)
             for _ in 0..<candidateCap {
                 gridSlots.append(cursor)
                 cursor = cursor.addingTimeInterval(stepSeconds)
@@ -749,12 +745,22 @@ public final class ZenManager: ObservableObject {
 
         gridSlots.sort()
 
+        // Deduplicate any overlapping slots at the override -> daily window boundary.
+        var uniqueSlots: [Date] = []
+        uniqueSlots.reserveCapacity(gridSlots.count)
+        for slot in gridSlots {
+            if let last = uniqueSlots.last, abs(slot.timeIntervalSince(last)) < 60 {
+                continue
+            }
+            uniqueSlots.append(slot)
+        }
+
         // Apply the 3-alarms-then-1-hour-rest rule across the grid slots.
         var results: [Date] = []
         var burstCount = 0
         var nextAllowedDate = earliestAllowed
 
-        for slot in gridSlots {
+        for slot in uniqueSlots {
             guard slot >= nextAllowedDate else { continue }
             results.append(slot)
             if results.count >= maxCount { break }
@@ -771,10 +777,20 @@ public final class ZenManager: ObservableObject {
 
     // MARK: - Helpers
 
+    private func dateOnDay(_ dayStart: Date, minutesOfDay: Int, calendar: Calendar) -> Date {
+        let clamped = max(0, min(1439, minutesOfDay))
+        return calendar.date(
+            bySettingHour: clamped / 60,
+            minute: clamped % 60,
+            second: 0,
+            of: dayStart
+        ) ?? dayStart.addingTimeInterval(TimeInterval(clamped * 60))
+    }
+
     private func dateFromMinutesOfDay(_ minutes: Int) -> Date {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        return today.addingTimeInterval(TimeInterval(minutes * 60))
+        return dateOnDay(today, minutesOfDay: minutes, calendar: cal)
     }
 
     private func minutesOfDay(from date: Date) -> Int {

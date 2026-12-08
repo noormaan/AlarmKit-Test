@@ -13,6 +13,8 @@ final class HapticPlayer {
     private var objectPlayer: CHHapticAdvancedPatternPlayer?
     private(set) var isSupported = false
     private(set) var lastError: String?
+    /// Invoked on the main actor if iOS resets Core Haptics mid-session (e.g. phone call / audio interruption).
+    var onEngineReset: (() -> Void)?
 
     init() {
         isSupported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
@@ -129,10 +131,12 @@ final class HapticPlayer {
             }
             newEngine.resetHandler = { [weak self] in
                 DispatchQueue.main.async {
-                    self?.engine = nil
-                    self?.intervalPlayer = nil
-                    self?.objectPlayer = nil
-                    self?.ensureEngine()
+                    guard let self else { return }
+                    self.engine = nil
+                    self.intervalPlayer = nil
+                    self.objectPlayer = nil
+                    self.ensureEngine()
+                    self.onEngineReset?()
                 }
             }
             try newEngine.start()

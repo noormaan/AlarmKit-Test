@@ -385,9 +385,14 @@ struct ObjectPatternChart: View {
     private func barsAndNodesLayer(usableW: CGFloat, height: CGFloat) -> some View {
         let count = max(1, store.cues.count)
         let slotW = usableW / CGFloat(count)
-        let step = max(0.2, store.duration + store.gap)
-        let durRatio = CGFloat(store.duration / step)
-        let blockW = min(usableW - 8, max(8, slotW * durRatio))
+        let blockW: CGFloat
+        if count == 1 {
+            blockW = min(usableW - 8, max(8, slotW * 0.6))
+        } else {
+            let step = max(0.2, store.duration + store.gap)
+            let durRatio = CGFloat(store.duration / step)
+            blockW = min(usableW - 8, max(8, slotW * durRatio))
+        }
         let renderSmooth = store.allowSmooth && store.isSmooth
 
         return HStack(spacing: 0) {

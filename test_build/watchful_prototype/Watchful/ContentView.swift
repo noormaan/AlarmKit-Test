@@ -15,6 +15,9 @@ struct ContentView: View {
     @State private var minutes = 1
     @State private var seconds = 0
 
+    // Layout tracking for deterministic Object-card top snap
+    @State private var intervalSectionHeight: CGFloat = 0
+
     // Sheets
     @State private var showWhyNote = false
     @State private var showZenQuickControls = false
@@ -32,9 +35,9 @@ struct ContentView: View {
     }
 
     /// Derived locally from the engine's cycle start, so no engine publishes per tick.
-    private var secondsUntilNextCue: Int {
+    private func secondsUntilNextCue(at now: Date) -> Int {
         guard let start = engine.cycleStart else { return 0 }
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsed = now.timeIntervalSince(start)
         let remaining = max(0, engine.currentCueDuration + engine.currentInterval - elapsed)
         return Int(remaining.rounded(.up))
     }
@@ -44,17 +47,11 @@ struct ContentView: View {
     }
 
     private var intervalPlayStart: Date? {
-        if engine.state == .running && engine.isIntervalActive {
-            return engine.cycleStart
-        }
-        return engine.intervalPreviewStart
+        engine.intervalPlayheadStart
     }
 
     private var intervalPlayDuration: TimeInterval {
-        if engine.state == .running && engine.isIntervalActive {
-            return engine.activeConfig?.intervalBurstDuration ?? intervalStore.totalBurstDuration
-        }
-        return engine.intervalPreviewDuration > 0 ? engine.intervalPreviewDuration : intervalStore.totalBurstDuration
+        engine.intervalPlayheadDuration > 0 ? engine.intervalPlayheadDuration : intervalStore.totalBurstDuration
     }
 
     var body: some View {
@@ -119,7 +116,7 @@ struct ContentView: View {
         GeometryReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 16) {
-                    // Snap Target 1: Active Status (if running) + Interval Card
+                    // Section 1: Unsupported notice (if any) + Interval Card (with in-card running stats)
                     VStack(spacing: 16) {
                         if !engine.isSupported {
                             zazenCard {
@@ -129,37 +126,17 @@ struct ContentView: View {
                             }
                         }
 
-                        if engine.state == .running || engine.state == .paused {
-                            zazenCard {
-                                VStack(spacing: 10) {
-                                    LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
-                                    if engine.isIntervalActive {
-                                        Divider()
-                                        LabeledContent("Cues played", value: "\(engine.cueCount)")
-                                        if engine.state == .running {
-                                            Divider()
-                                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                                LabeledContent("Next cue", value: "\(secondsUntilNextCue)s")
-                                            }
-                                        }
-                                    }
-                                    if let notice = engine.missedCueNotice {
-                                        Divider()
-                                        Text(notice)
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                }
-                            }
-                        }
-
                         // Interval Card (separate gray container)
                         zazenCard {
                             VStack(spacing: 14) {
                                 Toggle("Interval", isOn: $intervalEnabled)
                                     .font(.headline)
                                     .disabled(engine.state != .idle)
+
+                                if (engine.state == .running || engine.state == .paused) && engine.isIntervalActive {
+                                    Divider()
+                                    zazenRunningStatsRows(includeIntervalStats: true)
+                                }
 
                                 if intervalEnabled {
                                     Divider()
@@ -201,15 +178,24 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .id("zazenIntervalTarget")
+                    .onGeometryChange(for: CGFloat.self) { geo in
+                        geo.size.height
+                    } action: { newHeight in
+                        intervalSectionHeight = newHeight
+                    }
 
-                    // Snap Target 2: Object Card (snaps cleanly to the top when scrolling down) + Footer
+                    // Section 2: Object Card (snaps cleanly to the top when scrolled into view) + Footer
                     VStack(alignment: .leading, spacing: 12) {
                         zazenCard {
                             VStack(spacing: 14) {
                                 Toggle("Object", isOn: $objectEnabled)
                                     .font(.headline)
                                     .disabled(engine.state != .idle)
+
+                                if (engine.state == .running || engine.state == .paused) && !engine.isIntervalActive {
+                                    Divider()
+                                    zazenRunningStatsRows(includeIntervalStats: false)
+                                }
 
                                 if objectEnabled {
                                     Divider()
@@ -230,19 +216,65 @@ struct ContentView: View {
                         minHeight: (intervalEnabled && objectEnabled) ? max(0, proxy.size.height - 28) : nil,
                         alignment: .top
                     )
-                    .id("zazenObjectTarget")
                 }
                 .padding(.horizontal, 16)
-                .scrollTargetLayout()
             }
             .contentMargins(.top, 12, for: .scrollContent)
             .contentMargins(.bottom, 16, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
+            .scrollTargetBehavior(
+                ObjectTopSnapBehavior(
+                    snapOffset: intervalSectionHeight + 16,
+                    isEnabled: intervalEnabled && objectEnabled
+                )
+            )
+            .overlay(alignment: .top) {
+                topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
+            }
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .safeAreaInset(edge: .bottom, spacing: 0) {
             stickyZazenActionBar
         }
+    }
+
+    @ViewBuilder
+    private func zazenRunningStatsRows(includeIntervalStats: Bool) -> some View {
+        VStack(spacing: 10) {
+            LabeledContent("Status", value: engine.state == .paused ? "Paused" : "Running")
+            if includeIntervalStats {
+                Divider()
+                LabeledContent("Cues played", value: "\(engine.cueCount)")
+                if engine.state == .running {
+                    Divider()
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        LabeledContent("Next cue", value: "\(secondsUntilNextCue(at: context.date))s")
+                    }
+                }
+            }
+            if let notice = engine.missedCueNotice {
+                Divider()
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func topStatusBarGradient(topInset: CGFloat) -> some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0.0),
+                .init(color: .black.opacity(0.88), location: 0.58),
+                .init(color: .black.opacity(0.42), location: 0.82),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: max(54, topInset) + 22)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
     }
 
     private func zazenCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -255,12 +287,13 @@ struct ContentView: View {
     }
 
     private let stickyActionWidth: CGFloat = 224
+    private let stickyActionHeight: CGFloat = 52
 
     private func stickyBottomBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         HStack {
             Spacer(minLength: 0)
             content()
-                .frame(width: stickyActionWidth)
+                .frame(width: stickyActionWidth, height: stickyActionHeight)
             Spacer(minLength: 0)
         }
         .padding(.top, 8)
@@ -290,8 +323,7 @@ struct ContentView: View {
                     Text("Start")
                         .font(.headline)
                         .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(
                             Color.keisakuAccent.opacity(canStartZazen ? 1.0 : 0.35),
                             in: Capsule()
@@ -308,15 +340,14 @@ struct ContentView: View {
                     Text("Stop")
                         .font(.headline)
                         .foregroundStyle(Color.keisakuAccent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(
                             Color(uiColor: .secondarySystemGroupedBackground),
                             in: Capsule()
                         )
                         .overlay(
                             Capsule()
-                                .stroke(Color.keisakuAccent, lineWidth: 1.5)
+                                .strokeBorder(Color.keisakuAccent, lineWidth: 1.5)
                         )
                 }
                 .buttonStyle(.plain)
@@ -329,7 +360,7 @@ struct ContentView: View {
 
     private var objectControlsView: some View {
         VStack(spacing: 14) {
-            if intervalEnabled && objectEnabled {
+            if intervalEnabled && interval > 0 && objectEnabled {
                 Text("Running with Interval · Object plays at 50% intensity")
                     .font(.caption)
                     .foregroundStyle(Color.keisakuAccent)
@@ -356,67 +387,72 @@ struct ContentView: View {
     // MARK: - Tab 2: Zen (Daily Mode)
 
     private var zenTab: some View {
-        Form {
-            Section {
-                if zen.isEnabled {
-                    LabeledContent("Status", value: zen.statusSummary)
-                }
-
-                Picker("Interval", selection: $zen.intervalMinutes) {
-                    ForEach(ZenManager.intervalOptions, id: \.self) { mins in
-                        Text("\(mins) min").tag(mins)
+        GeometryReader { proxy in
+            Form {
+                Section {
+                    if zen.isEnabled {
+                        LabeledContent("Status", value: zen.statusSummary)
                     }
-                }
-                .onChange(of: zen.intervalMinutes) { _, _ in
-                    Task { await zen.applySettingsChange() }
-                }
 
-                DatePicker(
-                    "From",
-                    selection: Binding(
-                        get: { zen.startTimeDate },
-                        set: { newDate in
-                            zen.startTimeDate = newDate
-                            Task { await zen.applySettingsChange() }
+                    Picker("Interval", selection: $zen.intervalMinutes) {
+                        ForEach(ZenManager.intervalOptions, id: \.self) { mins in
+                            Text("\(mins) min").tag(mins)
                         }
-                    ),
-                    displayedComponents: .hourAndMinute
-                )
-
-                DatePicker(
-                    "To",
-                    selection: Binding(
-                        get: { zen.endTimeDate },
-                        set: { newDate in
-                            zen.endTimeDate = newDate
-                            Task { await zen.applySettingsChange() }
-                        }
-                    ),
-                    displayedComponents: .hourAndMinute
-                )
-
-                Picker("Cue", selection: $zen.soundMode) {
-                    ForEach(ZenSoundMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
                     }
-                }
-                .onChange(of: zen.soundMode) { _, _ in
-                    Task { await zen.applySettingsChange() }
-                }
+                    .onChange(of: zen.intervalMinutes) { _, _ in
+                        Task { await zen.applySettingsChange() }
+                    }
 
-                Button {
-                    showZenQuickControls = true
-                } label: {
-                    Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
-                }
+                    DatePicker(
+                        "From",
+                        selection: Binding(
+                            get: { zen.startTimeDate },
+                            set: { newDate in
+                                zen.startTimeDate = newDate
+                                Task { await zen.applySettingsChange() }
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
 
-                if let error = zen.errorNotice {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(Color.keisakuAccent)
+                    DatePicker(
+                        "To",
+                        selection: Binding(
+                            get: { zen.endTimeDate },
+                            set: { newDate in
+                                zen.endTimeDate = newDate
+                                Task { await zen.applySettingsChange() }
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    Picker("Cue", selection: $zen.soundMode) {
+                        ForEach(ZenSoundMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .onChange(of: zen.soundMode) { _, _ in
+                        Task { await zen.applySettingsChange() }
+                    }
+
+                    Button {
+                        showZenQuickControls = true
+                    } label: {
+                        Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
+                    }
+
+                    if let error = zen.errorNotice {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(Color.keisakuAccent)
+                    }
+                } footer: {
+                    Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
                 }
-            } footer: {
-                Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
+            }
+            .overlay(alignment: .top) {
+                topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -435,8 +471,7 @@ struct ContentView: View {
                     Text("Start")
                         .font(.headline)
                         .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.keisakuAccent, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -456,15 +491,14 @@ struct ContentView: View {
                     Text(isZenPaused ? "Paused" : "Stop")
                         .font(.headline)
                         .foregroundStyle(Color.keisakuAccent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 15)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(
                             Color(uiColor: .secondarySystemGroupedBackground),
                             in: Capsule()
                         )
                         .overlay(
                             Capsule()
-                                .stroke(Color.keisakuAccent, lineWidth: 1.5)
+                                .strokeBorder(Color.keisakuAccent, lineWidth: 1.5)
                         )
                 }
                 .buttonStyle(.plain)
@@ -559,6 +593,34 @@ struct ContentView: View {
                     Button("Done") { showWhyNote = false }
                 }
             }
+        }
+    }
+}
+
+/// Snaps the Object card cleanly to the top of the viewport as it approaches the top edge,
+/// while still allowing free scrolling inside a tall Interval card or past Object's top.
+private struct ObjectTopSnapBehavior: ScrollTargetBehavior {
+    let snapOffset: CGFloat
+    let isEnabled: Bool
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard isEnabled, snapOffset > 0 else { return }
+        let proposedY = target.rect.minY
+
+        // Allow free scrolling further down inside the Object card.
+        if proposedY > snapOffset + 24 {
+            return
+        }
+
+        // Approaching Object's top edge -> snap Object flush to top.
+        if proposedY >= snapOffset - 130 {
+            target.rect.origin.y = snapOffset
+        } else if context.velocity.dy > 0.35, proposedY > snapOffset * 0.45 {
+            // Downward flick past halfway of Interval -> snap straight to Object top.
+            target.rect.origin.y = snapOffset
+        } else if context.velocity.dy < -0.35, proposedY < snapOffset * 0.55 {
+            // Upward flick -> snap cleanly back to top of Interval.
+            target.rect.origin.y = 0
         }
     }
 }

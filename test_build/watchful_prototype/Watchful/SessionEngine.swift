@@ -50,8 +50,8 @@ final class SessionEngine: ObservableObject {
     @Published private(set) var isDimmed = false
     @Published private(set) var cueCount = 0
     @Published private(set) var missedCueNotice: String?
-    @Published private(set) var intervalPreviewStart: Date?
-    @Published private(set) var intervalPreviewDuration: TimeInterval = 0
+    @Published private(set) var intervalPlayheadStart: Date?
+    @Published private(set) var intervalPlayheadDuration: TimeInterval = 0
 
     /// Read by views to derive countdown / playhead without per-frame engine publishes.
     private(set) var cycleStart: Date?
@@ -66,7 +66,7 @@ final class SessionEngine: ObservableObject {
     private let player = HapticPlayer()
     private var cueTimer: Timer?
     private var blackoutTimer: Timer?
-    private var previewEndTimer: Timer?
+    private var playheadEndTimer: Timer?
     private var stateObservers: [NSObjectProtocol] = []
     private var blackoutPaused = false
 
@@ -75,6 +75,17 @@ final class SessionEngine: ObservableObject {
     private var cycle: TimeInterval { currentCueDuration + currentInterval }
 
     init() {
+        player.onEngineReset = { [weak self] in
+            guard let self, self.state == .running, let config = self.activeConfig, config.objectEnabled else { return }
+            self.objectLoopStart = Date()
+            self.player.startObjectLoop(
+                cues: config.objectCues,
+                duration: config.objectCueDuration,
+                gap: config.objectCueGap,
+                isSmooth: config.objectIsSmooth,
+                intensityScale: config.objectIntensityScale
+            )
+        }
         observeAppLifecycle()
     }
 
@@ -82,7 +93,7 @@ final class SessionEngine: ObservableObject {
         stateObservers.forEach(NotificationCenter.default.removeObserver)
         cueTimer?.invalidate()
         blackoutTimer?.invalidate()
-        previewEndTimer?.invalidate()
+        playheadEndTimer?.invalidate()
     }
 
     // MARK: - Control
@@ -91,7 +102,7 @@ final class SessionEngine: ObservableObject {
         guard state == .idle else { return }
         guard config.intervalEnabled || config.objectEnabled else { return }
 
-        stopIntervalPreview()
+        stopIntervalPlayhead()
 
         var normalized = config
         normalized.intervalSeconds = max(1, config.intervalSeconds)
@@ -110,7 +121,7 @@ final class SessionEngine: ObservableObject {
 
     func stop() {
         clearTimers()
-        stopIntervalPreview()
+        stopIntervalPlayhead()
         player.stop()
         state = .idle
         isDimmed = false
@@ -129,33 +140,37 @@ final class SessionEngine: ObservableObject {
         let safeG = max(0.1, gap)
         let burst = max(0.1, Double(cues.count) * safeD + Double(max(0, cues.count - 1)) * safeG)
 
-        previewEndTimer?.invalidate()
         player.stopPattern()
-        intervalPreviewStart = Date()
-        intervalPreviewDuration = burst
+        startIntervalPlayhead(duration: burst)
         player.playIntervalBurst(
             cues: cues,
             duration: safeD,
             gap: safeG,
             sharpness: Float(sharpness)
         )
+    }
+
+    private func startIntervalPlayhead(duration burst: TimeInterval) {
+        playheadEndTimer?.invalidate()
+        intervalPlayheadStart = Date()
+        intervalPlayheadDuration = burst
 
         let timer = Timer(timeInterval: burst + 0.05, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                self.intervalPreviewStart = nil
-                self.intervalPreviewDuration = 0
+                self.intervalPlayheadStart = nil
+                self.intervalPlayheadDuration = 0
             }
         }
         RunLoop.main.add(timer, forMode: .common)
-        previewEndTimer = timer
+        playheadEndTimer = timer
     }
 
-    private func stopIntervalPreview() {
-        previewEndTimer?.invalidate()
-        previewEndTimer = nil
-        intervalPreviewStart = nil
-        intervalPreviewDuration = 0
+    private func stopIntervalPlayhead() {
+        playheadEndTimer?.invalidate()
+        playheadEndTimer = nil
+        intervalPlayheadStart = nil
+        intervalPlayheadDuration = 0
     }
 
     func noteInteraction() {
@@ -217,6 +232,7 @@ final class SessionEngine: ObservableObject {
 
         cueCount += 1
         cycleStart = Date()
+        startIntervalPlayhead(duration: config.intervalBurstDuration)
         player.playIntervalBurst(
             cues: config.intervalCues,
             duration: config.intervalCueDuration,
@@ -270,6 +286,7 @@ final class SessionEngine: ObservableObject {
                 guard self.state == .running else { return }
                 self.state = .paused
                 self.clearTimers()
+                self.stopIntervalPlayhead()
                 self.player.stop()
                 self.isDimmed = false
                 self.setScreenAwake(false)
