@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Mini Custom Block-Chart Icon
 
@@ -31,7 +32,7 @@ struct HapticEditorView: View {
     let playStart: Date?
     let playDuration: TimeInterval
     let isLooping: Bool
-    let summaryTitle: String
+    let summaryTitle: String?
     let summaryDuration: TimeInterval
     var forceSmooth: Bool = false
     var isCollapsible: Bool = false
@@ -45,8 +46,8 @@ struct HapticEditorView: View {
         playStart: Date?,
         playDuration: TimeInterval,
         isLooping: Bool,
-        summaryTitle: String,
-        summaryDuration: TimeInterval,
+        summaryTitle: String? = nil,
+        summaryDuration: TimeInterval = 0,
         forceSmooth: Bool = false,
         isCollapsible: Bool = false,
         isExpanded: Binding<Bool> = .constant(true),
@@ -83,7 +84,7 @@ struct HapticEditorView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(Color.white.opacity(0.08), lineWidth: 1)
@@ -127,8 +128,8 @@ struct HapticEditorView: View {
                 }
             }
 
+            // Chart & Sliders (collapsed under Edit when isCollapsible is true)
             if !isCollapsible || isExpanded {
-                // Interactive Chart
                 ObjectPatternChart(
                     store: store,
                     isDisabled: isDisabled,
@@ -201,8 +202,10 @@ struct HapticEditorView: View {
                     .opacity(store.cues.count < 2 ? 0.45 : 1.0)
                 }
                 .disabled(isDisabled)
+            }
 
-                // Duration Summary Pill
+            // Optional Duration Summary Pill (shown in Object, omitted in Strikes)
+            if let summaryTitle {
                 HStack {
                     Text(summaryTitle)
                         .font(.subheadline)
@@ -254,6 +257,7 @@ struct ObjectPatternChart: View {
     var forceSmooth: Bool = false
 
     @State private var activeDragIndex: Int?
+    @State private var selectionFeedback = UISelectionFeedbackGenerator()
 
     private let chartPadding: CGFloat = 12
     private let canvasHeight: CGFloat = 170
@@ -320,13 +324,18 @@ struct ObjectPatternChart: View {
                             let raw = Int(floor((localX / usableW) * CGFloat(count)))
                             colIndex = max(0, min(count - 1, raw))
                             activeDragIndex = colIndex
+                            selectionFeedback.prepare()
                         }
 
                         let localY = value.location.y - chartPadding
                         let relY = 1.0 - (localY / canvasHeight)
                         let clamped = max(0.0, min(1.0, relY))
-                        let snapped = Int((clamped * 100.0 / 5.0).rounded()) * 5
-                        store.setCueIntensity(at: colIndex, to: snapped)
+                        let snapped = Int((clamped * 10.0).rounded()) * 10
+                        if store.cues[colIndex] != snapped {
+                            selectionFeedback.selectionChanged()
+                            selectionFeedback.prepare()
+                            store.setCueIntensity(at: colIndex, to: snapped)
+                        }
                     }
                     .onEnded { _ in
                         activeDragIndex = nil
