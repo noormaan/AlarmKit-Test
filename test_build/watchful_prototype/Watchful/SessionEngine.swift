@@ -25,16 +25,15 @@ struct ZazenSessionConfig {
         return max(0.1, Double(intervalCues.count) * d + Double(max(0, intervalCues.count - 1)) * g)
     }
 
-    /// Object runs at full intensity; when paired with Strikes it uses Smooth mode and
-    /// fades smoothly to 0% before each strike (3s fade + 2s pause), then fades back in
-    /// (2s pause + 3s fade) after the strike completes.
+    /// Object always runs at full intensity. When paired with Strikes, no strike haptic fires;
+    /// instead Object silences for `intervalBurstDuration` (with 3s fade in/out in Smooth mode,
+    /// or instant stop/restart in Sharp mode).
     var objectIntensityScale: Float {
         1.00
     }
 
-    /// Paired mode (Strikes + Object) always runs Object in Smooth mode.
     var effectiveObjectIsSmooth: Bool {
-        intervalEnabled ? true : objectIsSmooth
+        objectIsSmooth
     }
 
     var objectLoopDuration: TimeInterval {
@@ -233,14 +232,14 @@ final class SessionEngine: ObservableObject {
             )
         }
         if config.intervalEnabled {
-            // Wait the full defined interval before the first strike hits (never fire immediately on Start).
+            // Wait the full defined interval before the first strike / silence window.
             let now = Date()
             let firstDelay = config.intervalSeconds
             cycleStart = now
             nextStrikeDate = now.addingTimeInterval(firstDelay)
             scheduleNextStrike(after: firstDelay)
 
-            if config.objectEnabled {
+            if config.objectEnabled && config.effectiveObjectIsSmooth {
                 scheduleInitialObjectFadeOut(strikeDelay: firstDelay)
             }
         }
@@ -284,25 +283,26 @@ final class SessionEngine: ObservableObject {
         scheduleNextStrike(after: nextDelay)
 
         if config.objectEnabled {
-            schedulePostStrikeDuckCycle(for: config, nextStrikeDelay: nextDelay)
+            // Paired mode: no strike haptic fires; silence Object for Total Duration of Strikes.
+            schedulePairedObjectSilence(for: config, nextStrikeDelay: nextDelay)
+        } else {
+            player.playIntervalBurst(
+                cues: config.intervalCues,
+                duration: config.intervalCueDuration,
+                gap: config.intervalCueGap,
+                sharpness: Float(config.intervalSharpness)
+            )
         }
-
-        player.playIntervalBurst(
-            cues: config.intervalCues,
-            duration: config.intervalCueDuration,
-            gap: config.intervalCueGap,
-            sharpness: Float(config.intervalSharpness)
-        )
     }
 
-    // MARK: - Paired Object Fade Envelope
-    // 5s before strike: 3s fade 100% -> 0%, 2s silent pause, strike hits, 2s silent pause, 3s fade 0% -> 100%.
+    // MARK: - Paired Object Silence Window
+    // Sharp: instant stop for `intervalBurstDuration`, then instant restart.
+    // Smooth: 3s fade-out -> silent for `intervalBurstDuration` -> 3s fade-in.
 
     private func scheduleInitialObjectFadeOut(strikeDelay: TimeInterval) {
         clearDuckTimers()
-        let leadTime = Self.duckFadeDuration + Self.duckPauseDuration // 5.0s
-        let fadeOutDelay = max(0, strikeDelay - leadTime)
-        let fadeDuration = min(Self.duckFadeDuration, max(0.1, strikeDelay - Self.duckPauseDuration))
+        let fadeDuration = min(Self.duckFadeDuration, max(0.1, strikeDelay))
+        let fadeOutDelay = max(0, strikeDelay - fadeDuration)
 
         let fadeOut = Timer(timeInterval: fadeOutDelay, repeats: false) { [weak self] _ in
             guard let self else { return }
@@ -315,40 +315,46 @@ final class SessionEngine: ObservableObject {
         duckOutTimer = fadeOut
     }
 
-    private func schedulePostStrikeDuckCycle(for config: ZazenSessionConfig, nextStrikeDelay: TimeInterval) {
+    private func schedulePairedObjectSilence(for config: ZazenSessionConfig, nextStrikeDelay: TimeInterval) {
         clearDuckTimers()
 
-        // Hold Object completely silent (0%) while the strike burst plays.
+        // Hold Object completely silent (0% / hardware-muted) for Total Duration of Strikes.
         currentObjectDuckScale = Self.duckedObjectScale
         player.setObjectDynamicIntensity(Self.duckedObjectScale)
 
-        let burst = config.intervalBurstDuration
+        let silenceDuration = config.intervalBurstDuration
+        let isSmooth = config.effectiveObjectIsSmooth
         let fadeDuration = Self.duckFadeDuration
-        let pauseDuration = Self.duckPauseDuration
 
-        // Wait 2s after the strike ends, then fade Object back in 0% -> 100% over 3s.
-        let fadeInDelay = burst + pauseDuration
-        let fadeIn = Timer(timeInterval: fadeInDelay, repeats: false) { [weak self] _ in
+        // After Total Duration elapses, resume Object (gradual 3s fade-in for Smooth, instant for Sharp).
+        let resumeTimer = Timer(timeInterval: silenceDuration, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
                 guard self.state == .running else { return }
-                self.rampObjectDuck(to: 1.0, over: fadeDuration)
+                if isSmooth {
+                    self.rampObjectDuck(to: 1.0, over: fadeDuration)
+                } else {
+                    self.currentObjectDuckScale = 1.0
+                    self.player.setObjectDynamicIntensity(1.0)
+                }
             }
         }
-        RunLoop.main.add(fadeIn, forMode: .common)
-        duckInTimer = fadeIn
+        RunLoop.main.add(resumeTimer, forMode: .common)
+        duckInTimer = resumeTimer
 
-        // 5s before the next strike hits (3s fade + 2s silent pause), fade Object down 100% -> 0%.
-        let fadeOutDelay = max(fadeInDelay + fadeDuration, nextStrikeDelay - (fadeDuration + pauseDuration))
-        let fadeOut = Timer(timeInterval: fadeOutDelay, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                guard self.state == .running else { return }
-                self.rampObjectDuck(to: Self.duckedObjectScale, over: fadeDuration)
+        // For Smooth mode only, begin a 3s fade-out 3s before the next silence window starts.
+        if isSmooth {
+            let fadeOutDelay = max(silenceDuration + fadeDuration, nextStrikeDelay - fadeDuration)
+            let fadeOut = Timer(timeInterval: fadeOutDelay, repeats: false) { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in
+                    guard self.state == .running else { return }
+                    self.rampObjectDuck(to: Self.duckedObjectScale, over: fadeDuration)
+                }
             }
+            RunLoop.main.add(fadeOut, forMode: .common)
+            duckOutTimer = fadeOut
         }
-        RunLoop.main.add(fadeOut, forMode: .common)
-        duckOutTimer = fadeOut
     }
 
     private func rampObjectDuck(to target: Float, over duration: TimeInterval) {
