@@ -218,7 +218,7 @@ public final class ZenManager: ObservableObject {
             return "Paused until \(formattedTime(pausedUntil))"
         }
         if let nextFireDate {
-            return "Next cue at \(formattedTime(nextFireDate))"
+            return "Next strike at \(formattedTime(nextFireDate))"
         }
         return "Active"
     }
@@ -305,7 +305,7 @@ public final class ZenManager: ObservableObject {
         guard let nextFire = futureDates.first else {
             return ZenLockScreenSnapshot(
                 status: "Inactive",
-                subtitle: "No cues scheduled",
+                subtitle: "No strikes scheduled",
                 isActive: false,
                 intervalMinutes: displayMins
             )
@@ -313,7 +313,7 @@ public final class ZenManager: ObservableObject {
 
         let secondsUntilNext = nextFire.timeIntervalSince(date)
 
-        // If the next cue is beyond one regular interval (manual pause, 3-miss 1h rest,
+        // If the next strike is beyond one regular interval (manual pause, 3-miss 1h rest,
         // or outside daily timeframe), show Paused with translucent dial.
         if secondsUntilNext > intervalSec + 10 * 60 {
             return ZenLockScreenSnapshot(
@@ -326,7 +326,7 @@ public final class ZenManager: ObservableObject {
 
         return ZenLockScreenSnapshot(
             status: "Active",
-            subtitle: "Next cue at \(formattedTime(nextFire))",
+            subtitle: "Next strike at \(formattedTime(nextFire))",
             isActive: true,
             intervalMinutes: displayMins
         )

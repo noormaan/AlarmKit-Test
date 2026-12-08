@@ -22,7 +22,7 @@ targets:
         CFBundleVersion: "26"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
-        NSAlarmKitUsageDescription: "Keisaku uses system alarms for Zen awareness cues."
+        NSAlarmKitUsageDescription: "Keisaku uses system alarms for Zen awareness strikes."
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     dependencies:

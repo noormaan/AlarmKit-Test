@@ -23,7 +23,7 @@ struct ZenStatusTimelineProvider: TimelineProvider {
             date: Date(),
             snapshot: ZenLockScreenSnapshot(
                 status: "Active",
-                subtitle: "Next cue at 7:15 PM",
+                subtitle: "Next strike at 7:15 PM",
                 isActive: true
             )
         )

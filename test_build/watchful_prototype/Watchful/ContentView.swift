@@ -436,8 +436,8 @@ struct ContentView: View {
 
                             Divider()
 
-                            LabeledContent("Cue") {
-                                Picker("Cue", selection: $zen.soundMode) {
+                            LabeledContent("Strike") {
+                                Picker("Strike", selection: $zen.soundMode) {
                                     ForEach(ZenSoundMode.allCases) { mode in
                                         Text(mode.title).tag(mode)
                                     }
@@ -602,7 +602,7 @@ struct ContentView: View {
                         .font(.headline)
                     Text("""
                     On iPhone, custom haptics stop as soon as the app leaves the screen. If you lock \
-                    the phone or switch apps during Zazen, cues will not fire.
+                    the phone or switch apps during Zazen, strikes will not fire.
 
                     That is why Keisaku keeps the screen awake during Zazen, and blacks it out after \
                     10 seconds of no touch instead. On OLED iPhones those black pixels are genuinely off, \

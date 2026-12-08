@@ -6,7 +6,7 @@ import Foundation
 
 public struct AwareStopIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Aware"
-    public static var description = IntentDescription("Acknowledges a Zen cue and keeps the regular interval running.")
+    public static var description = IntentDescription("Acknowledges a Zen strike and keeps the regular interval running.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = false
 
@@ -153,7 +153,7 @@ public struct ResumeZenIntent: LiveActivityIntent {
 
 public struct SetZenInterval5MinIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Set Zen Interval to 5 Min"
-    public static var description = IntentDescription("Sets Keisaku Zen cue interval to 5 minutes.")
+    public static var description = IntentDescription("Sets Keisaku Zen strike interval to 5 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
@@ -167,7 +167,7 @@ public struct SetZenInterval5MinIntent: LiveActivityIntent {
 
 public struct SetZenInterval10MinIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Set Zen Interval to 10 Min"
-    public static var description = IntentDescription("Sets Keisaku Zen cue interval to 10 minutes.")
+    public static var description = IntentDescription("Sets Keisaku Zen strike interval to 10 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
@@ -181,7 +181,7 @@ public struct SetZenInterval10MinIntent: LiveActivityIntent {
 
 public struct SetZenInterval15MinIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Set Zen Interval to 15 Min"
-    public static var description = IntentDescription("Sets Keisaku Zen cue interval to 15 minutes.")
+    public static var description = IntentDescription("Sets Keisaku Zen strike interval to 15 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
@@ -195,7 +195,7 @@ public struct SetZenInterval15MinIntent: LiveActivityIntent {
 
 public struct SetZenInterval30MinIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Set Zen Interval to 30 Min"
-    public static var description = IntentDescription("Sets Keisaku Zen cue interval to 30 minutes.")
+    public static var description = IntentDescription("Sets Keisaku Zen strike interval to 30 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
@@ -209,7 +209,7 @@ public struct SetZenInterval30MinIntent: LiveActivityIntent {
 
 public struct SetZenInterval60MinIntent: LiveActivityIntent {
     public static var title: LocalizedStringResource = "Set Zen Interval to 60 Min"
-    public static var description = IntentDescription("Sets Keisaku Zen cue interval to 60 minutes.")
+    public static var description = IntentDescription("Sets Keisaku Zen strike interval to 60 minutes.")
     public static var openAppWhenRun: Bool = false
     public static var isDiscoverable: Bool = true
 
