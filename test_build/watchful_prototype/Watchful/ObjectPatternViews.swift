@@ -202,21 +202,21 @@ struct HapticEditorView: View {
                     .opacity(store.cues.count < 2 ? 0.45 : 1.0)
                 }
                 .disabled(isDisabled)
-            }
 
-            // Optional Duration Summary Pill (shown in Object, omitted in Strikes)
-            if let summaryTitle {
-                HStack {
-                    Text(summaryTitle)
-                        .font(.subheadline)
-                    Spacer()
-                    Text(String(format: "%.1fs", summaryDuration))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color.keisakuAccent)
+                // Optional Duration Summary Pill
+                if let summaryTitle {
+                    HStack {
+                        Text(summaryTitle)
+                            .font(.subheadline)
+                        Spacer()
+                        Text(String(format: "%.1fs", summaryDuration))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.keisakuAccent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
     }

@@ -171,7 +171,7 @@ struct ContentView: View {
                                         playStart: intervalPlayStart,
                                         playDuration: intervalPlayDuration,
                                         isLooping: false,
-                                        summaryTitle: nil,
+                                        summaryTitle: "Total Duration",
                                         summaryDuration: intervalStore.totalBurstDuration,
                                         isCollapsible: true,
                                         isExpanded: $strikeEditorExpanded,
