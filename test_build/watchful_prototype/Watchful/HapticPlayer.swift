@@ -11,6 +11,16 @@ final class HapticPlayer {
     private var engine: CHHapticEngine?
     private var intervalPlayer: CHHapticPatternPlayer?
     private var objectPlayer: CHHapticAdvancedPatternPlayer?
+
+    // Live Smooth-mode driver (avoids CHHapticParameterCurve overriding sendParameters fade-outs)
+    private var smoothDriverTimer: Timer?
+    private var isDrivingSmooth = false
+    private var smoothCues: [Int] = []
+    private var smoothLoopDuration: TimeInterval = 1.0
+    private var smoothLoopStart: Date = Date()
+    private var smoothIntensityScale: Float = 1.0
+    private var objectDynamicScale: Float = 1.0
+
     private(set) var isSupported = false
     private(set) var lastError: String?
     /// Invoked on the main actor if iOS resets Core Haptics mid-session (e.g. phone call / audio interruption).
@@ -57,6 +67,7 @@ final class HapticPlayer {
         gap: TimeInterval,
         isSmooth: Bool,
         intensityScale: Float,
+        loopStart: Date = Date(),
         initialDynamicScale: Float = 1.0
     ) {
         guard isSupported else { return }
@@ -65,26 +76,50 @@ final class HapticPlayer {
         ensureEngine()
         guard let engine else { return }
 
+        let totalLoop = max(0.2, Double(cues.count) * (max(0.1, duration) + max(0.1, gap)))
+        objectDynamicScale = max(0.0, min(1.0, initialDynamicScale))
+
         do {
-            guard let pattern = try Cue.makeObjectLoopPattern(
-                cues: cues,
-                duration: duration,
-                gap: gap,
-                isSmooth: isSmooth,
-                intensityScale: intensityScale
-            ) else {
-                return
+            if isSmooth {
+                guard cues.contains(where: { $0 > 0 }) else { return }
+                let carrierDuration: TimeInterval = 20.0
+                let pattern = try Cue.makeSmoothCarrierPattern(duration: carrierDuration)
+                let advPlayer = try engine.makeAdvancedPlayer(with: pattern)
+                advPlayer.loopEnabled = true
+                advPlayer.loopEnd = carrierDuration
+                objectPlayer = advPlayer
+
+                isDrivingSmooth = true
+                smoothCues = cues
+                smoothLoopDuration = totalLoop
+                smoothLoopStart = loopStart
+                smoothIntensityScale = max(0.0, min(1.0, intensityScale))
+
+                try advPlayer.start(atTime: CHHapticTimeImmediate)
+                applySmoothSample(at: Date())
+                startSmoothDriver()
+                lastError = nil
+            } else {
+                guard let pattern = try Cue.makeObjectLoopPattern(
+                    cues: cues,
+                    duration: duration,
+                    gap: gap,
+                    isSmooth: false,
+                    intensityScale: intensityScale
+                ) else {
+                    return
+                }
+                let advPlayer = try engine.makeAdvancedPlayer(with: pattern)
+                advPlayer.loopEnabled = true
+                advPlayer.loopEnd = totalLoop
+                objectPlayer = advPlayer
+                isDrivingSmooth = false
+                try advPlayer.start(atTime: CHHapticTimeImmediate)
+                if objectDynamicScale < 0.999 {
+                    setObjectDynamicIntensity(objectDynamicScale)
+                }
+                lastError = nil
             }
-            let totalLoop = Double(cues.count) * (max(0.1, duration) + max(0.1, gap))
-            let advPlayer = try engine.makeAdvancedPlayer(with: pattern)
-            advPlayer.loopEnabled = true
-            advPlayer.loopEnd = totalLoop
-            objectPlayer = advPlayer
-            try advPlayer.start(atTime: CHHapticTimeImmediate)
-            if initialDynamicScale < 0.999 {
-                setObjectDynamicIntensity(initialDynamicScale)
-            }
-            lastError = nil
         } catch {
             lastError = error.localizedDescription
         }
@@ -92,17 +127,83 @@ final class HapticPlayer {
 
     /// Dynamically scales the running Object loop intensity (0.0...1.0) for smooth ducking fades.
     func setObjectDynamicIntensity(_ scale: Float) {
-        guard let objectPlayer else { return }
         let clamped = max(0.0, min(1.0, scale))
-        let param = CHHapticDynamicParameter(
-            parameterID: .hapticIntensityControl,
-            value: clamped,
-            relativeTime: 0
-        )
-        try? objectPlayer.sendParameters([param], atTime: CHHapticTimeImmediate)
+        objectDynamicScale = clamped
+        guard let objectPlayer else { return }
+
+        if isDrivingSmooth {
+            applySmoothSample(at: Date())
+        } else {
+            objectPlayer.isMuted = clamped <= 0.001
+            let param = CHHapticDynamicParameter(
+                parameterID: .hapticIntensityControl,
+                value: clamped,
+                relativeTime: 0
+            )
+            try? objectPlayer.sendParameters([param], atTime: CHHapticTimeImmediate)
+        }
+    }
+
+    private func startSmoothDriver() {
+        smoothDriverTimer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.applySmoothSample(at: Date())
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        smoothDriverTimer = timer
+    }
+
+    private func applySmoothSample(at now: Date) {
+        guard isDrivingSmooth, let objectPlayer else { return }
+
+        if objectDynamicScale <= 0.001 {
+            if !objectPlayer.isMuted {
+                let zero = CHHapticDynamicParameter(
+                    parameterID: .hapticIntensityControl,
+                    value: 0.0,
+                    relativeTime: 0
+                )
+                try? objectPlayer.sendParameters([zero], atTime: CHHapticTimeImmediate)
+                objectPlayer.isMuted = true
+            }
+            return
+        }
+
+        let elapsed = max(0.0, now.timeIntervalSince(smoothLoopStart))
+        let phase = (elapsed.truncatingRemainder(dividingBy: smoothLoopDuration)) / smoothLoopDuration
+        let curveLevel = Cue.sampleSmoothCurve(cues: smoothCues, loopPhase: phase)
+        let finalLevel = max(0.0, min(1.0, curveLevel * smoothIntensityScale * objectDynamicScale))
+
+        if finalLevel <= 0.002 {
+            if !objectPlayer.isMuted {
+                let zero = CHHapticDynamicParameter(
+                    parameterID: .hapticIntensityControl,
+                    value: 0.0,
+                    relativeTime: 0
+                )
+                try? objectPlayer.sendParameters([zero], atTime: CHHapticTimeImmediate)
+                objectPlayer.isMuted = true
+            }
+        } else {
+            if objectPlayer.isMuted {
+                objectPlayer.isMuted = false
+            }
+            let param = CHHapticDynamicParameter(
+                parameterID: .hapticIntensityControl,
+                value: finalLevel,
+                relativeTime: 0
+            )
+            try? objectPlayer.sendParameters([param], atTime: CHHapticTimeImmediate)
+        }
     }
 
     func stopObjectLoop() {
+        smoothDriverTimer?.invalidate()
+        smoothDriverTimer = nil
+        isDrivingSmooth = false
         try? objectPlayer?.stop(atTime: CHHapticTimeImmediate)
         objectPlayer = nil
     }
@@ -128,6 +229,7 @@ final class HapticPlayer {
     }
 
     deinit {
+        smoothDriverTimer?.invalidate()
         engine?.stop(completionHandler: nil)
     }
 
@@ -140,14 +242,21 @@ final class HapticPlayer {
             newEngine.isMutedForHaptics = false
             newEngine.stoppedHandler = { [weak self] _ in
                 DispatchQueue.main.async {
-                    self?.engine = nil
-                    self?.intervalPlayer = nil
-                    self?.objectPlayer = nil
+                    guard let self else { return }
+                    self.smoothDriverTimer?.invalidate()
+                    self.smoothDriverTimer = nil
+                    self.isDrivingSmooth = false
+                    self.engine = nil
+                    self.intervalPlayer = nil
+                    self.objectPlayer = nil
                 }
             }
             newEngine.resetHandler = { [weak self] in
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    self.smoothDriverTimer?.invalidate()
+                    self.smoothDriverTimer = nil
+                    self.isDrivingSmooth = false
                     self.engine = nil
                     self.intervalPlayer = nil
                     self.objectPlayer = nil

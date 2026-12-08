@@ -61,6 +61,57 @@ enum Cue {
         return try CHHapticPattern(events: events, parameters: [])
     }
 
+    /// Pure continuous carrier pattern for Smooth Object mode (no internal `CHHapticParameterCurve`),
+    /// so live `sendParameters(.hapticIntensityControl)` has uncontested real-time control for both
+    /// the smooth Catmull-Rom wave and 0% strike fade-outs.
+    static func makeSmoothCarrierPattern(duration: TimeInterval = 20.0) throws -> CHHapticPattern {
+        let clamped = max(1.0, min(25.0, duration))
+        let carrier = CHHapticEvent(
+            eventType: .hapticContinuous,
+            parameters: [
+                .init(parameterID: .hapticIntensity, value: 1.0),
+                .init(parameterID: .hapticSharpness, value: 0.45)
+            ],
+            relativeTime: 0,
+            duration: clamped
+        )
+        return try CHHapticPattern(events: [carrier], parameters: [])
+    }
+
+    /// Evaluates the periodic Catmull-Rom smooth curve (0.0...1.0) for `cues` (0...100%)
+    /// at normalized `loopPhase` in [0, 1), matching the visual Smooth chart in `ObjectPatternChart`.
+    static func sampleSmoothCurve(cues: [Int], loopPhase: Double) -> Float {
+        let n = cues.count
+        guard n > 0 else { return 0 }
+        if n == 1 { return max(0, min(1, Float(cues[0]) / 100.0)) }
+
+        let phase = loopPhase - floor(loopPhase) // [0, 1)
+        var pos = phase * Double(n) - 0.5
+        pos = pos.truncatingRemainder(dividingBy: Double(n))
+        if pos < 0 { pos += Double(n) }
+
+        let i1 = Int(floor(pos)) % n
+        let t = pos - floor(pos)
+        let i0 = (i1 - 1 + n) % n
+        let i2 = (i1 + 1) % n
+        let i3 = (i1 + 2) % n
+
+        let y0 = Double(max(0, min(100, cues[i0]))) / 100.0
+        let y1 = Double(max(0, min(100, cues[i1]))) / 100.0
+        let y2 = Double(max(0, min(100, cues[i2]))) / 100.0
+        let y3 = Double(max(0, min(100, cues[i3]))) / 100.0
+
+        let t2 = t * t
+        let t3 = t2 * t
+        let raw = 0.5 * (
+            (2.0 * y1) +
+            (-y0 + y2) * t +
+            (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3) * t2 +
+            (-y0 + 3.0 * y1 - 3.0 * y2 + y3) * t3
+        )
+        return Float(max(0.0, min(1.0, raw)))
+    }
+
     /// Builds a single loop of an Object meditation pattern.
     /// - Parameters:
     ///   - cues: Intensity percentages (0...100), count 2...10.

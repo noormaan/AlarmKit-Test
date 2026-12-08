@@ -93,13 +93,15 @@ final class SessionEngine: ObservableObject {
     init() {
         player.onEngineReset = { [weak self] in
             guard let self, self.state == .running, let config = self.activeConfig, config.objectEnabled else { return }
-            self.objectLoopStart = Date()
+            let restartDate = Date()
+            self.objectLoopStart = restartDate
             self.player.startObjectLoop(
                 cues: config.objectCues,
                 duration: config.objectCueDuration,
                 gap: config.objectCueGap,
                 isSmooth: config.effectiveObjectIsSmooth,
                 intensityScale: config.objectIntensityScale,
+                loopStart: restartDate,
                 initialDynamicScale: self.currentObjectDuckScale
             )
         }
@@ -217,14 +219,16 @@ final class SessionEngine: ObservableObject {
 
     private func beginPlayback(for config: ZazenSessionConfig) {
         if config.objectEnabled {
+            let startDate = Date()
             currentObjectDuckScale = 1.0
-            objectLoopStart = Date()
+            objectLoopStart = startDate
             player.startObjectLoop(
                 cues: config.objectCues,
                 duration: config.objectCueDuration,
                 gap: config.objectCueGap,
                 isSmooth: config.effectiveObjectIsSmooth,
                 intensityScale: config.objectIntensityScale,
+                loopStart: startDate,
                 initialDynamicScale: 1.0
             )
         }
