@@ -8,6 +8,18 @@ Format: newest first. Each entry says what was decided, why, and what it costs.
 
 ---
 
+## 2026-12-08 — Strikes terminology, fade-to-0% paired Object ducking, 10% chart ticks, & new #636363 icon grey
+
+**Decided.**
+- **Brand palette:** Accent **`#FFA600`** (HSB 39.06°, 100%, 100%) and brand grey **`#636363`** on pure black. Updated `Watchful/AppIcon.icon/Assets/App_Icon.svg` with the diagonal `#FFA600` Keisaku stick and 6 radial `#636363` dial ticks.
+- **Terminology:** Renamed Zazen `Interval` → **`Strikes`** (`Strikes` slider, `Strike Patterns`, no `Total Duration` pill, collapsible under `#FFA600` `Edit ⌄`), Object `Cues` → **`Points`** and `Total Loop` → **`Loop Duration`**, Zen `Cue` → **`Strike`**, and Lock Screen widget subtitles to **`Strike at X`** (Active) / **`Zen at Rest`** (Inactive).
+- **Zazen Strikes & Paired Object rules:**
+  - First strike waits the full interval after pressing `Start` (no immediate strike).
+  - Removed the 50% Object cap; when Strikes is ON, Object locks to **Smooth**, requires a **1-minute minimum** Strikes interval, and runs a clean fade-to-zero envelope around every strike: **3s fade `100% → 0%`** → **2s silent pause** → **Strike** → **2s silent pause** → **3s fade `0% → 100%`** (driven live at 30 Hz without a conflicting `CHHapticParameterCurve`, hardware-muted at `0%`).
+  - Haptic Editor supports **`0.0s – 3.0s` Gap** (keeping `0.1s` minimum visual separation on chart blocks), **10% intensity increments** (`0% – 100%`) across both dragging and presets, and subtle `UISelectionFeedbackGenerator` ticks when dragging blocks/points.
+
+---
+
 ## 2026-12-04 — Renamed to Keisaku, #FFA600 accent, "Be Conscious", text-only Lock Screen widget
 
 **Decided.**
