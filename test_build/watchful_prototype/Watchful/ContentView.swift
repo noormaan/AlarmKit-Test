@@ -381,8 +381,10 @@ struct ContentView: View {
     private var objectControlsView: some View {
         VStack(spacing: 14) {
             if intervalEnabled && objectEnabled {
-                Text("Smooth only · Min 1m Strikes · Fades out for strikes")
-                    .font(.caption)
+                Text("Smooth only with Strikes On · Fades out for Strikes")
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(Color.keisakuAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
