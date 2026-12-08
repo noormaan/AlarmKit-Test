@@ -76,7 +76,7 @@ final class HapticPlayer {
         ensureEngine()
         guard let engine else { return }
 
-        let totalLoop = max(0.2, Double(cues.count) * (max(0.1, duration) + max(0.1, gap)))
+        let totalLoop = max(0.2, Double(cues.count) * (max(0.1, duration) + max(0.0, gap)))
         objectDynamicScale = max(0.0, min(1.0, initialDynamicScale))
 
         do {

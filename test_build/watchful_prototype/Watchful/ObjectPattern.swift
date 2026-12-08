@@ -9,7 +9,7 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
     var cues: [Int]
     /// Duration of each cue in seconds (0.1...2.0).
     var duration: Double
-    /// Gap between cues in seconds (0.1...3.0).
+    /// Gap between cues in seconds (0.0...3.0).
     var gap: Double
     /// `false` = Sharp (silent gaps between cues), `true` = Smooth (continuous glide, Object only).
     var isSmooth: Bool
@@ -17,13 +17,13 @@ struct ObjectPattern: Identifiable, Codable, Equatable {
 
     /// Full repeating loop duration for Object Mode (each cue has half-gap on each side).
     var totalLoopDuration: TimeInterval {
-        max(0.2, Double(cues.count) * (duration + gap))
+        max(0.2, Double(cues.count) * (duration + max(0.0, gap)))
     }
 
     /// One-shot burst duration for Interval Mode (gaps only appear between cues).
     var totalBurstDuration: TimeInterval {
         guard !cues.isEmpty else { return 0.1 }
-        return max(0.1, Double(cues.count) * duration + Double(max(0, cues.count - 1)) * gap)
+        return max(0.1, Double(cues.count) * duration + Double(max(0, cues.count - 1)) * max(0.0, gap))
     }
 
     static let defaults: [ObjectPattern] = [
@@ -196,7 +196,7 @@ final class ObjectPatternStore: ObservableObject {
         if let savedCues = d.array(forKey: cuesKey) as? [Int], savedCues.count >= self.minCueCount {
             self.cues = Array(savedCues.prefix(10)).map { max(0, min(100, $0)) }
             self.duration = d.object(forKey: durationKey) != nil ? max(0.1, min(2.0, d.double(forKey: durationKey))) : first.duration
-            self.gap = d.object(forKey: gapKey) != nil ? max(0.1, min(3.0, d.double(forKey: gapKey))) : first.gap
+            self.gap = d.object(forKey: gapKey) != nil ? max(0.0, min(3.0, d.double(forKey: gapKey))) : first.gap
             let savedSmooth = d.object(forKey: isSmoothKey) != nil ? d.bool(forKey: isSmoothKey) : first.isSmooth
             self.isSmooth = allowSmooth ? savedSmooth : false
             if let idStr = d.string(forKey: activeIDKey), let uuid = UUID(uuidString: idStr) {
@@ -221,12 +221,12 @@ final class ObjectPatternStore: ObservableObject {
     }
 
     var totalLoopDuration: TimeInterval {
-        max(0.2, Double(cues.count) * (duration + gap))
+        max(0.2, Double(cues.count) * (duration + max(0.0, gap)))
     }
 
     var totalBurstDuration: TimeInterval {
         guard !cues.isEmpty else { return 0.1 }
-        return max(0.1, Double(cues.count) * duration + Double(max(0, cues.count - 1)) * gap)
+        return max(0.1, Double(cues.count) * duration + Double(max(0, cues.count - 1)) * max(0.0, gap))
     }
 
     func select(_ pattern: ObjectPattern) {
@@ -264,7 +264,7 @@ final class ObjectPatternStore: ObservableObject {
     }
 
     func setGap(_ value: Double) {
-        gap = (max(0.1, min(3.0, value)) * 10).rounded() / 10
+        gap = (max(0.0, min(3.0, value)) * 10).rounded() / 10
         markCustom()
     }
 

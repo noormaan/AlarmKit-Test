@@ -21,7 +21,7 @@ struct ZazenSessionConfig {
     var intervalBurstDuration: TimeInterval {
         guard !intervalCues.isEmpty else { return 0.1 }
         let d = max(0.1, intervalCueDuration)
-        let g = max(0.1, intervalCueGap)
+        let g = max(0.0, intervalCueGap)
         return max(0.1, Double(intervalCues.count) * d + Double(max(0, intervalCues.count - 1)) * g)
     }
 
@@ -38,7 +38,7 @@ struct ZazenSessionConfig {
     }
 
     var objectLoopDuration: TimeInterval {
-        max(0.2, Double(objectCues.count) * (max(0.1, objectCueDuration) + max(0.1, objectCueGap)))
+        max(0.2, Double(objectCues.count) * (max(0.1, objectCueDuration) + max(0.0, objectCueGap)))
     }
 }
 
@@ -130,7 +130,7 @@ final class SessionEngine: ObservableObject {
         let minInterval: TimeInterval = (config.intervalEnabled && config.objectEnabled) ? 60 : 1
         normalized.intervalSeconds = max(minInterval, config.intervalSeconds)
         normalized.intervalCueDuration = max(0.1, config.intervalCueDuration)
-        normalized.intervalCueGap = max(0.1, config.intervalCueGap)
+        normalized.intervalCueGap = max(0.0, config.intervalCueGap)
 
         activeConfig = normalized
         cueCount = 0
@@ -161,7 +161,7 @@ final class SessionEngine: ObservableObject {
     func previewIntervalPattern(cues: [Int], duration: TimeInterval, gap: TimeInterval, sharpness: Double = Cue.defaultSharpness) {
         guard state == .idle, !cues.isEmpty else { return }
         let safeD = max(0.1, duration)
-        let safeG = max(0.1, gap)
+        let safeG = max(0.0, gap)
         let burst = max(0.1, Double(cues.count) * safeD + Double(max(0, cues.count - 1)) * safeG)
 
         player.stopPattern()

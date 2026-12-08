@@ -37,7 +37,7 @@ enum Cue {
     ) throws -> CHHapticPattern? {
         guard !cues.isEmpty else { return nil }
         let safeDuration = max(0.1, duration)
-        let safeGap = max(0.1, gap)
+        let safeGap = max(0.0, gap)
         let clampedSharpness = max(0.0, min(1.0, sharpness))
         let step = safeDuration + safeGap
 
@@ -128,7 +128,7 @@ enum Cue {
     ) throws -> CHHapticPattern? {
         guard !cues.isEmpty else { return nil }
         let safeDuration = max(0.1, duration)
-        let safeGap = max(0.1, gap)
+        let safeGap = max(0.0, gap)
         let step = safeDuration + safeGap
         let totalLoop = Double(cues.count) * step
         let scale = max(0.0, min(1.0, intensityScale))

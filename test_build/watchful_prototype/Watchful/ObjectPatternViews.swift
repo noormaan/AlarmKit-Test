@@ -194,7 +194,7 @@ struct HapticEditorView: View {
                                 get: { store.gap },
                                 set: { store.setGap($0) }
                             ),
-                            in: 0.1...3.0,
+                            in: 0.0...3.0,
                             step: 0.1
                         )
                         .disabled(store.cues.count < 2)
@@ -456,7 +456,9 @@ struct ObjectPatternChart: View {
         if count == 1 {
             blockW = min(usableW - 8, max(8, slotW * 0.6))
         } else {
-            let step = max(0.2, store.duration + store.gap)
+            // Keep at least the 0.1s visual separation between blocks even when gap is 0.0s.
+            let visualGap = max(0.1, store.gap)
+            let step = max(0.2, store.duration + visualGap)
             let durRatio = CGFloat(store.duration / step)
             blockW = min(usableW - 8, max(8, slotW * durRatio))
         }
