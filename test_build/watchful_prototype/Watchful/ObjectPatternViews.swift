@@ -570,12 +570,15 @@ struct ObjectPatternsSheet: View {
                             _ = store.saveCurrent(named: draftName)
                             draftName = ""
                         } label: {
-                            Label("Save", systemImage: "square.and.arrow.down")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color.keisakuAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.down")
+                                Text("Save")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.keisakuAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }

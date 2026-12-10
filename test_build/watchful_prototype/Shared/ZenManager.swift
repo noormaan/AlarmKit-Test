@@ -57,6 +57,41 @@ public struct ZenControlSnapshot: Sendable {
     }
 }
 
+public struct ZenTitleItem: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var text: String
+    public var isBuiltIn: Bool
+
+    public init(id: UUID = UUID(), text: String, isBuiltIn: Bool = false) {
+        self.id = id
+        self.text = text
+        self.isBuiltIn = isBuiltIn
+    }
+
+    public static let defaults: [ZenTitleItem] = [
+        ZenTitleItem(
+            id: UUID(uuidString: "30000000-0000-0000-0000-000000000001")!,
+            text: "Conscious Now",
+            isBuiltIn: true
+        ),
+        ZenTitleItem(
+            id: UUID(uuidString: "30000000-0000-0000-0000-000000000002")!,
+            text: "Be Present",
+            isBuiltIn: true
+        ),
+        ZenTitleItem(
+            id: UUID(uuidString: "30000000-0000-0000-0000-000000000003")!,
+            text: "Return to Now",
+            isBuiltIn: true
+        ),
+        ZenTitleItem(
+            id: UUID(uuidString: "30000000-0000-0000-0000-000000000004")!,
+            text: "Just This Breath",
+            isBuiltIn: true
+        )
+    ]
+}
+
 /// Manages Zen mode: AlarmKit alarms at a fixed 5–120 min interval inside the user's
 /// active daily window, with support for temporary pauses (1h / 2h / 3h), silent
 /// Control Center cycling, Shortcuts actions, and automatic pausing while Zazen runs.
@@ -86,6 +121,16 @@ public final class ZenManager: ObservableObject {
 
     @Published public var soundMode: ZenSoundMode {
         didSet { defaults.set(soundMode.rawValue, forKey: Keys.soundMode) }
+    }
+
+    @Published public private(set) var savedTitles: [ZenTitleItem]
+    @Published public private(set) var activeTitleID: UUID
+
+    public var activeAlarmTitle: String {
+        if let match = savedTitles.first(where: { $0.id == activeTitleID }) {
+            return match.text
+        }
+        return savedTitles.first?.text ?? "Conscious Now"
     }
 
     @Published public private(set) var pausedUntil: Date? {
@@ -141,6 +186,8 @@ public final class ZenManager: ObservableObject {
         static let overrideActiveUntil = "zen.overrideActiveUntil"
         static let scheduledIDs = "zen.scheduledIDs"
         static let lastObservedIntervalMinutes = "zen.lastObservedIntervalMinutes"
+        static let savedTitles = "zen.savedTitles.v1"
+        static let activeTitleID = "zen.activeTitleID"
     }
 
     private init() {
@@ -188,6 +235,85 @@ public final class ZenManager: ObservableObject {
         } else {
             self.overrideActiveUntil = nil
         }
+
+        let loadedTitles: [ZenTitleItem]
+        if let data = d.data(forKey: Keys.savedTitles),
+           let decoded = try? JSONDecoder().decode([ZenTitleItem].self, from: data),
+           !decoded.isEmpty {
+            loadedTitles = decoded
+        } else {
+            loadedTitles = ZenTitleItem.defaults
+        }
+        self.savedTitles = loadedTitles
+
+        if let idStr = d.string(forKey: Keys.activeTitleID),
+           let uuid = UUID(uuidString: idStr),
+           loadedTitles.contains(where: { $0.id == uuid }) {
+            self.activeTitleID = uuid
+        } else {
+            self.activeTitleID = loadedTitles[0].id
+        }
+    }
+
+    // MARK: - Alarm Titles
+
+    public func selectTitle(_ item: ZenTitleItem) async {
+        guard savedTitles.contains(where: { $0.id == item.id }) else { return }
+        let changed = activeTitleID != item.id
+        activeTitleID = item.id
+        persistTitles()
+        if changed && isEnabled {
+            await reconcileSchedule()
+            reloadControlCenter()
+        }
+    }
+
+    public func addTitle(_ rawText: String) async {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let limited = String(trimmed.prefix(32))
+
+        if let existing = savedTitles.first(where: { $0.text.caseInsensitiveCompare(limited) == .orderedSame }) {
+            await selectTitle(existing)
+            return
+        }
+
+        let created = ZenTitleItem(id: UUID(), text: limited, isBuiltIn: false)
+        savedTitles.append(created)
+        activeTitleID = created.id
+        persistTitles()
+        if isEnabled {
+            await reconcileSchedule()
+            reloadControlCenter()
+        }
+    }
+
+    public func moveTitles(from source: IndexSet, to destination: Int) {
+        savedTitles.move(fromOffsets: source, toOffset: destination)
+        persistTitles()
+    }
+
+    public func deleteTitles(at offsets: IndexSet) async {
+        let prevActive = activeTitleID
+        for index in offsets.sorted(by: >) {
+            guard savedTitles.indices.contains(index), !savedTitles[index].isBuiltIn else { continue }
+            savedTitles.remove(at: index)
+        }
+        if !savedTitles.contains(where: { $0.id == activeTitleID }), let first = savedTitles.first {
+            activeTitleID = first.id
+        }
+        persistTitles()
+        if prevActive != activeTitleID && isEnabled {
+            await reconcileSchedule()
+            reloadControlCenter()
+        }
+    }
+
+    private func persistTitles() {
+        if let data = try? JSONEncoder().encode(savedTitles) {
+            defaults.set(data, forKey: Keys.savedTitles)
+        }
+        defaults.set(activeTitleID.uuidString, forKey: Keys.activeTitleID)
     }
 
     // MARK: - DatePicker bindings
@@ -537,18 +663,19 @@ public final class ZenManager: ObservableObject {
             return
         }
 
+        let alarmTitle = activeAlarmTitle
         let stopButton = AlarmButton(
             text: "Aware",
             textColor: .white,
             systemImageName: "circle.inset.filled"
         )
         let alert = AlarmPresentation.Alert(
-            title: "Conscious Now",
+            title: LocalizedStringResource(stringLiteral: alarmTitle),
             stopButton: stopButton
         )
         let attributes = AlarmAttributes(
             presentation: AlarmPresentation(alert: alert),
-            metadata: WatchfulAlarmMetadata(label: "Conscious Now"),
+            metadata: WatchfulAlarmMetadata(label: alarmTitle),
             tintColor: .keisakuAccent
         )
 

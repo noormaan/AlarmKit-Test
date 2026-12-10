@@ -22,8 +22,11 @@ struct ContentView: View {
     // Sheets
     @State private var showWhyNote = false
     @State private var showZenQuickControls = false
+    @State private var showZenTitles = false
     @State private var showIntervalPatterns = false
     @State private var showObjectPatterns = false
+    @State private var draftZenTitle: String = ""
+    @State private var zenTitlesEditMode: EditMode = .inactive
 
     private var interval: TimeInterval {
         TimeInterval(hours * 3600 + minutes * 60 + seconds)
@@ -52,7 +55,7 @@ struct ContentView: View {
     }
 
     private var anySheetPresented: Bool {
-        showWhyNote || showZenQuickControls || showIntervalPatterns || showObjectPatterns
+        showWhyNote || showZenQuickControls || showZenTitles || showIntervalPatterns || showObjectPatterns
     }
 
     private var intervalPlayStart: Date? {
@@ -81,6 +84,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showZenQuickControls) {
             zenQuickControlSheet
+        }
+        .sheet(isPresented: $showZenTitles) {
+            zenTitlesSheet
         }
         .sheet(isPresented: $showIntervalPatterns) {
             ObjectPatternsSheet(store: intervalStore, isPresented: $showIntervalPatterns)
@@ -419,8 +425,8 @@ struct ContentView: View {
                                 Divider()
                             }
 
-                            LabeledContent("Interval") {
-                                Picker("Interval", selection: $zen.intervalMinutes) {
+                            LabeledContent("Strike") {
+                                Picker("Strike", selection: $zen.intervalMinutes) {
                                     ForEach(ZenManager.intervalOptions, id: \.self) { mins in
                                         Text("\(mins) min").tag(mins)
                                     }
@@ -463,8 +469,8 @@ struct ContentView: View {
 
                             Divider()
 
-                            LabeledContent("Strike") {
-                                Picker("Strike", selection: $zen.soundMode) {
+                            LabeledContent("Medium") {
+                                Picker("Medium", selection: $zen.soundMode) {
                                     ForEach(ZenSoundMode.allCases) { mode in
                                         Text(mode.title).tag(mode)
                                     }
@@ -476,6 +482,25 @@ struct ContentView: View {
                             .onChange(of: zen.soundMode) { _, _ in
                                 Task { await zen.applySettingsChange() }
                             }
+
+                            Divider()
+
+                            Button {
+                                showZenTitles = true
+                            } label: {
+                                LabeledContent("Title") {
+                                    HStack(spacing: 5) {
+                                        Text(zen.activeAlarmTitle)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
 
                             Divider()
 
@@ -561,6 +586,105 @@ struct ContentView: View {
                 .contentShape(Capsule())
             }
         }
+    }
+
+    // MARK: - Zen Strike Title Sheet
+
+    private var zenTitlesSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(zen.savedTitles) { item in
+                        Button {
+                            Task {
+                                await zen.selectTitle(item)
+                                showZenTitles = false
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text(item.text)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if zen.activeTitleID == item.id {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Color.keisakuAccent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .deleteDisabled(item.isBuiltIn)
+                    }
+                    .onMove { zen.moveTitles(from: $0, to: $1) }
+                    .onDelete { offsets in
+                        Task { await zen.deleteTitles(at: offsets) }
+                    }
+                } header: {
+                    Text("Saved Titles")
+                } footer: {
+                    Text("Shown on the Lock Screen when Zen strikes. Tap Reorder to drag, or swipe left to delete custom titles.")
+                }
+
+                Section {
+                    HStack(spacing: 10) {
+                        TextField("Write alarm title…", text: $draftZenTitle)
+                            .textInputAutocapitalization(.sentences)
+                            .onSubmit {
+                                let text = draftZenTitle
+                                draftZenTitle = ""
+                                Task { await zen.addTitle(text) }
+                            }
+
+                        Button {
+                            let text = draftZenTitle
+                            draftZenTitle = ""
+                            Task { await zen.addTitle(text) }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus")
+                                Text("Add")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.keisakuAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(draftZenTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1.0)
+                        .disabled(draftZenTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                } header: {
+                    Text("Add New Title")
+                } footer: {
+                    Text("Keep it short so it reads clearly on the Lock Screen and StandBy.")
+                }
+            }
+            .environment(\.editMode, $zenTitlesEditMode)
+            .navigationTitle("Strike Title")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(zenTitlesEditMode == .active ? "Finish" : "Reorder") {
+                        withAnimation {
+                            zenTitlesEditMode = (zenTitlesEditMode == .active) ? .inactive : .active
+                        }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        showZenTitles = false
+                    }
+                }
+            }
+            .onAppear {
+                zenTitlesEditMode = .inactive
+                draftZenTitle = ""
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     // MARK: - Zen Quick Control Sheet
