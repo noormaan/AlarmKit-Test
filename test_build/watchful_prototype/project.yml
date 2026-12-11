@@ -19,10 +19,12 @@ targets:
       properties:
         CFBundleDisplayName: Keisaku
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "34"
+        CFBundleVersion: "35"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSAlarmKitUsageDescription: "Keisaku uses system alarms for Zen awareness strikes."
+        UIAppFonts:
+          - Nunito-VariableFont_wght.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
     dependencies:
@@ -49,7 +51,7 @@ targets:
       properties:
         CFBundleDisplayName: Keisaku Zen Widget
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "34"
+        CFBundleVersion: "35"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

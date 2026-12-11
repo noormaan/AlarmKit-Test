@@ -5,21 +5,64 @@ import UIKit
 
 struct MiniPatternChart: View {
     let cues: [Int]
-    var width: CGFloat = 34
-    var height: CGFloat = 16
+    var width: CGFloat = 26
+    var height: CGFloat = 14
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(Array(cues.enumerated()), id: \.offset) { _, pct in
                 let fraction = pct == 0 ? 0.12 : max(0.16, CGFloat(pct) / 100.0)
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(Color.keisakuAccent)
-                    .opacity(pct == 0 ? 0.25 : 1.0)
-                    .frame(maxWidth: 5, minHeight: 2)
-                    .frame(height: max(2, height * fraction))
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 999,
+                    bottomLeadingRadius: 0.5,
+                    bottomTrailingRadius: 0.5,
+                    topTrailingRadius: 999,
+                    style: .continuous
+                )
+                .fill(Color.keisakuAccent)
+                .opacity(pct == 0 ? 0.25 : 1.0)
+                .frame(maxWidth: 4.5, minHeight: 2)
+                .frame(height: max(2, height * fraction))
             }
         }
         .frame(width: width, height: height, alignment: .bottom)
+    }
+}
+
+// MARK: - Open-Bottom Rounded-Top Block Shape (Sharp Mode)
+
+/// Outline-only Sharp bar with a completely rounded top arch that scales across all widths/heights
+/// and ends cleanly at open bottom endpoints with no bottom closing line.
+struct OpenTopRoundedArch: Shape {
+    let lineWidth: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let half = lineWidth / 2.0
+        let left = rect.minX + half
+        let right = rect.maxX - half
+        let top = rect.minY + half
+        let bottom = rect.maxY
+        let innerW = max(0, right - left)
+        let innerH = max(0, bottom - top)
+        let r = min(innerW / 2.0, innerH)
+        let k = r * 0.55228475
+
+        var path = Path()
+        path.move(to: CGPoint(x: left, y: bottom))
+        path.addLine(to: CGPoint(x: left, y: top + r))
+        path.addCurve(
+            to: CGPoint(x: left + r, y: top),
+            control1: CGPoint(x: left, y: top + r - k),
+            control2: CGPoint(x: left + r - k, y: top)
+        )
+        path.addLine(to: CGPoint(x: right - r, y: top))
+        path.addCurve(
+            to: CGPoint(x: right, y: top + r),
+            control1: CGPoint(x: right - r + k, y: top),
+            control2: CGPoint(x: right, y: top + r - k)
+        )
+        path.addLine(to: CGPoint(x: right, y: bottom))
+        return path
     }
 }
 
@@ -29,7 +72,7 @@ enum HapticEditorCollapseMode {
     case none
     /// Strikes: hides chart, sliders, and summary behind a top-right Edit button.
     case entireEditor
-    /// Object: keeps chart visible, shows connected summary pill + Edit button below chart, hides 3 sliders under Edit.
+    /// Object: keeps chart visible, shows inline Loop Duration + Edit button below chart, hides 3 sliders under Edit.
     case slidersOnly
 }
 
@@ -76,27 +119,21 @@ struct HapticEditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            // Top bar: Pattern Selector (left) + Sharp/Smooth toggle OR borderless #FFA600 Edit toggle (right)
+        VStack(spacing: KeisakuStyle.rowGap) {
+            // Top bar: Borderless Pattern Selector (left) + Outline Sharp/Smooth toggle OR borderless #FFA600 Edit toggle (right)
             HStack(spacing: 8) {
                 Button(action: onOpenPatterns) {
                     HStack(spacing: 8) {
-                        MiniPatternChart(cues: store.cues, width: 30, height: 15)
+                        MiniPatternChart(cues: store.cues, width: 26, height: 14)
                         Text(store.activePatternName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+                            .font(.keisaku(14.5))
+                            .foregroundStyle(.white)
                             .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                        KeisakuChevron(color: .keisakuSub)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                    )
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isDisabled)
@@ -104,15 +141,13 @@ struct HapticEditorView: View {
                 Spacer()
 
                 if store.allowSmooth {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 0) {
                         stylePillButton(title: "Sharp", smoothValue: false)
                         stylePillButton(title: "Smooth", smoothValue: true)
                     }
-                    .padding(2)
-                    .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                    .background(
+                        Capsule()
+                            .strokeBorder(Color.keisakuStrokeMuted, lineWidth: KeisakuStyle.strokeWidth)
                     )
                     .disabled(isDisabled)
                 } else if collapseMode == .entireEditor {
@@ -133,25 +168,19 @@ struct HapticEditorView: View {
                 )
             }
 
-            // Object footer row right under chart: connected Loop Duration pill (left) + Edit toggle (right)
+            // Object footer row right under chart: inline Loop Duration (left) + Edit toggle (right)
             if collapseMode == .slidersOnly {
                 HStack(spacing: 8) {
                     if let summaryTitle {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 6) {
                             Text(summaryTitle)
-                                .font(.footnote)
-                                .foregroundStyle(.primary)
+                                .font(.keisaku(14.5))
+                                .foregroundStyle(Color.keisakuSub)
                             Text(String(format: "%.1fs", summaryDuration))
-                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .font(.keisaku(14.5))
+                                .monospacedDigit()
                                 .foregroundStyle(Color.keisakuAccent)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                        )
                     }
 
                     Spacer()
@@ -163,62 +192,67 @@ struct HapticEditorView: View {
             // Sliders (shown when uncollapsed or expanded)
             if collapseMode == .none || isExpanded {
                 VStack(spacing: 10) {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 5) {
                         HStack {
                             Text(store.countSliderLabel)
+                                .foregroundStyle(.white)
                             Spacer()
                             Text("\(store.cues.count)")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.keisakuSub)
                                 .monospacedDigit()
                         }
-                        .font(.subheadline)
-                        Slider(
+                        .font(.keisaku(14.5))
+                        KeisakuSlider(
                             value: Binding(
                                 get: { Double(store.cues.count) },
                                 set: { store.setCueCount(Int($0.rounded())) }
                             ),
-                            in: Double(store.minCueCount)...10.0,
-                            step: 1
+                            range: Double(store.minCueCount)...10.0,
+                            step: 1,
+                            isDisabled: isDisabled
                         )
                     }
 
-                    VStack(spacing: 4) {
+                    VStack(spacing: 5) {
                         HStack {
                             Text("Duration")
+                                .foregroundStyle(.white)
                             Spacer()
                             Text(String(format: "%.1fs", store.duration))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.keisakuSub)
                                 .monospacedDigit()
                         }
-                        .font(.subheadline)
-                        Slider(
+                        .font(.keisaku(14.5))
+                        KeisakuSlider(
                             value: Binding(
                                 get: { store.duration },
                                 set: { store.setDuration($0) }
                             ),
-                            in: 0.1...2.0,
-                            step: 0.1
+                            range: 0.1...2.0,
+                            step: 0.1,
+                            isDisabled: isDisabled
                         )
                     }
 
-                    VStack(spacing: 4) {
+                    VStack(spacing: 5) {
                         HStack {
                             Text("Gap")
+                                .foregroundStyle(.white)
                             Spacer()
                             Text(store.cues.count < 2 ? "—" : String(format: "%.1fs", store.gap))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.keisakuSub)
                                 .monospacedDigit()
                         }
-                        .font(.subheadline)
-                        Slider(
+                        .font(.keisaku(14.5))
+                        KeisakuSlider(
                             value: Binding(
                                 get: { store.gap },
                                 set: { store.setGap($0) }
                             ),
-                            in: 0.0...3.0,
-                            step: 0.1
+                            range: 0.0...3.0,
+                            step: 0.1,
+                            isDisabled: isDisabled || store.cues.count < 2
                         )
-                        .disabled(store.cues.count < 2)
                     }
                     .opacity(store.cues.count < 2 ? 0.45 : 1.0)
                 }
@@ -228,15 +262,17 @@ struct HapticEditorView: View {
                 if collapseMode != .slidersOnly, let summaryTitle {
                     HStack {
                         Text(summaryTitle)
-                            .font(.subheadline)
+                            .font(.keisaku(14.5))
+                            .foregroundStyle(.white)
                         Spacer()
                         Text(String(format: "%.1fs", summaryDuration))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(.keisaku(14.5))
+                            .monospacedDigit()
                             .foregroundStyle(Color.keisakuAccent)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(Color(red: 38/255, green: 38/255, blue: 41/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
@@ -248,16 +284,15 @@ struct HapticEditorView: View {
                 isExpanded.toggle()
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Text("Edit")
-                    .font(.subheadline.weight(.semibold))
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    .font(.keisaku(14.5))
+                KeisakuChevron(color: .keisakuAccent, rotated: isExpanded)
             }
             .foregroundStyle(Color.keisakuAccent)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -268,25 +303,36 @@ struct HapticEditorView: View {
         let isLockedOut = forceSmooth && !smoothValue
         return Button {
             guard !isLockedOut else { return }
-            store.setSmooth(smoothValue)
+            withAnimation(.easeInOut(duration: 0.16)) {
+                store.setSmooth(smoothValue)
+            }
         } label: {
             Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isSelected ? .black : .secondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
+                .font(.keisaku(12.5))
+                .foregroundStyle(isSelected ? .white : Color.keisakuSub)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4.5)
                 .background(
-                    isSelected ? Color.keisakuAccent : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    isSelected ? Color.keisakuCard : Color.clear,
+                    in: Capsule()
                 )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isSelected ? Color.keisakuAccent : Color.clear,
+                            lineWidth: KeisakuStyle.strokeWidth
+                        )
+                )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .zIndex(isSelected ? 1 : 0)
         .opacity(isLockedOut ? 0.35 : 1.0)
         .disabled(isLockedOut)
     }
 }
 
-// MARK: - Interactive Haptic Pattern Chart (Sharp blocks & Smooth edge-to-edge curve)
+// MARK: - Interactive Haptic Pattern Chart (Outline Sharp arches & Outline Smooth curve/points)
 
 struct ObjectPatternChart: View {
     @ObservedObject var store: ObjectPatternStore
@@ -300,36 +346,40 @@ struct ObjectPatternChart: View {
     @State private var activeDragIndex: Int?
     @State private var selectionFeedback = UISelectionFeedbackGenerator()
 
-    private let chartPadding: CGFloat = 12
-    private let canvasHeight: CGFloat = 170
+    private let chartPadding: CGFloat = KeisakuStyle.chartPadding
+    private let canvasHeight: CGFloat = KeisakuStyle.chartHeight
 
     var body: some View {
+        let renderSmooth = forceSmooth || (store.allowSmooth && store.isSmooth)
+
         GeometryReader { outerGeo in
             let containerW = outerGeo.size.width
             let containerH = outerGeo.size.height
             let usableW = max(1, containerW - chartPadding * 2)
 
             ZStack(alignment: .topLeading) {
-                // 1. Subtle 10%-step horizontal grid lines (no axis numbers)
+                // 1. Subtle 10%-step horizontal dashed grid lines (no axis numbers)
                 gridLayer(width: usableW, height: canvasHeight)
                     .offset(x: chartPadding, y: chartPadding)
 
-                // 2. Smooth mode: edge-to-edge curve + static top-to-bottom vertical fade
-                if forceSmooth || (store.allowSmooth && store.isSmooth) {
-                    smoothCurveLayer(
+                // 2. Smooth mode (outline curve + chart-bg-filled outlined points, unified global fade)
+                //    OR Sharp mode (open-bottom rounded-top outline arches, unified global fade)
+                if renderSmooth {
+                    smoothCurveAndPointsLayer(
                         containerW: containerW,
                         containerH: containerH,
                         padX: chartPadding,
                         usableW: usableW
                     )
+                } else {
+                    sharpBlocksLayer(
+                        containerW: containerW,
+                        containerH: containerH,
+                        usableW: usableW
+                    )
                 }
 
-                // 3. Cue blocks (Sharp) or centered draggable nodes (Smooth)
-                barsAndNodesLayer(usableW: usableW, height: canvasHeight)
-                    .frame(width: usableW, height: canvasHeight)
-                    .offset(x: chartPadding, y: chartPadding)
-
-                // 4. Playhead aligned to the full chart container height
+                // 3. Playhead aligned to the full chart container height
                 if isPlaying, let loopStart {
                     TimelineView(.animation) { context in
                         let elapsed = max(0, context.date.timeIntervalSince(loopStart))
@@ -384,11 +434,25 @@ struct ObjectPatternChart: View {
             )
         }
         .frame(height: canvasHeight + chartPadding * 2)
-        .background(Color(red: 18/255, green: 18/255, blue: 20/255))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.keisakuChartBg)
+        .clipShape(RoundedRectangle(cornerRadius: KeisakuStyle.chartRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: KeisakuStyle.chartRadius, style: .continuous)
+                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+        )
+    }
+
+    /// Global top-to-bottom opacity fade: 100% at top grid line (and above) -> 0% at lower edge of chart container.
+    private func globalFadeMask(containerH: CGFloat) -> some View {
+        let topStop = containerH > 0 ? min(1.0, max(0.0, chartPadding / containerH)) : 0.0
+        return LinearGradient(
+            stops: [
+                .init(color: .black, location: 0.0),
+                .init(color: .black, location: topStop),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
         )
     }
 
@@ -401,8 +465,8 @@ struct ObjectPatternChart: View {
                 path.addLine(to: CGPoint(x: size.width, y: y))
                 context.stroke(
                     path,
-                    with: .color(Color.white.opacity(0.07)),
-                    style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                    with: .color(Color.keisakuDivider),
+                    style: StrokeStyle(lineWidth: KeisakuStyle.strokeWidth, dash: [3, 3])
                 )
             }
         }
@@ -410,7 +474,7 @@ struct ObjectPatternChart: View {
         .allowsHitTesting(false)
     }
 
-    private func smoothCurveLayer(
+    private func smoothCurveAndPointsLayer(
         containerW: CGFloat,
         containerH: CGFloat,
         padX: CGFloat,
@@ -459,43 +523,46 @@ struct ObjectPatternChart: View {
             return p
         }()
 
-        let areaPath: Path = {
-            guard count > 0 else { return Path() }
-            var p = curvePath
-            let lastX = pts[0].x + usableW
-            let firstX = pts[count - 1].x - usableW
-            p.addLine(to: CGPoint(x: lastX, y: containerH))
-            p.addLine(to: CGPoint(x: firstX, y: containerH))
-            p.closeSubpath()
-            return p
-        }()
-
+        // Composite curve + chart-bg-filled outlined points first so each point's opaque center
+        // hides the curve cleanly before applying the global 100% -> 0% vertical fade mask.
         return ZStack {
-            // Static top-to-bottom vertical gradient pinned to the full chart container
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color.keisakuAccent.opacity(0.34), Color.keisakuAccent.opacity(0.0)],
-                        startPoint: .top,
-                        endPoint: .bottom
+            curvePath
+                .stroke(
+                    Color.keisakuAccent,
+                    style: StrokeStyle(
+                        lineWidth: KeisakuStyle.strokeWidth,
+                        lineCap: .round,
+                        lineJoin: .round
                     )
                 )
-                .frame(width: containerW, height: containerH)
-                .mask(areaPath)
 
-            curvePath
-                .stroke(Color.keisakuAccent, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            ForEach(Array(pts.enumerated()), id: \.offset) { _, point in
+                Circle()
+                    .fill(Color.keisakuChartBg)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
+                    )
+                    .frame(width: 11, height: 11)
+                    .position(point)
+            }
         }
         .frame(width: containerW, height: containerH)
+        .compositingGroup()
+        .mask(globalFadeMask(containerH: containerH))
         .allowsHitTesting(false)
     }
 
-    private func barsAndNodesLayer(usableW: CGFloat, height: CGFloat) -> some View {
+    private func sharpBlocksLayer(
+        containerW: CGFloat,
+        containerH: CGFloat,
+        usableW: CGFloat
+    ) -> some View {
         let count = max(1, store.cues.count)
         let slotW = usableW / CGFloat(count)
         let blockW: CGFloat
         if count == 1 {
-            blockW = min(usableW - 8, max(8, slotW * 0.6))
+            blockW = min(usableW - 8, max(8, slotW * 0.56))
         } else {
             // Keep at least the 0.1s visual separation between blocks even when gap is 0.0s.
             let visualGap = max(0.1, store.gap)
@@ -503,49 +570,33 @@ struct ObjectPatternChart: View {
             let durRatio = CGFloat(store.duration / step)
             blockW = min(usableW - 8, max(8, slotW * durRatio))
         }
-        let renderSmooth = forceSmooth || (store.allowSmooth && store.isSmooth)
 
-        return HStack(spacing: 0) {
-            ForEach(Array(store.cues.enumerated()), id: \.offset) { index, pct in
-                let barH = height * (CGFloat(pct) / 100.0)
-                let isDragging = activeDragIndex == index
+        return ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                ForEach(Array(store.cues.enumerated()), id: \.offset) { _, pct in
+                    let barH = canvasHeight * (CGFloat(pct) / 100.0)
+                    let strokeColor: Color = pct == 0 ? .keisakuStrokeMuted : .keisakuAccent
 
-                ZStack(alignment: .bottom) {
-                    if !renderSmooth {
-                        // Flat #FFA600 block centered symmetrically inside its slot
-                        ZStack(alignment: .top) {
-                            RoundedRectangle(cornerRadius: pct == 0 ? 3 : 7, style: .continuous)
-                                .fill(pct == 0 ? Color.white.opacity(0.18) : Color.keisakuAccent)
-                                .frame(width: blockW, height: max(4, barH))
-                                .shadow(
-                                    color: isDragging && pct > 0 ? Color.keisakuAccent.opacity(0.55) : .clear,
-                                    radius: 8
+                    ZStack(alignment: .bottom) {
+                        OpenTopRoundedArch(lineWidth: KeisakuStyle.strokeWidth)
+                            .stroke(
+                                strokeColor,
+                                style: StrokeStyle(
+                                    lineWidth: KeisakuStyle.strokeWidth,
+                                    lineCap: .butt,
+                                    lineJoin: .round
                                 )
-
-                            if pct >= 10 {
-                                Capsule()
-                                    .fill(Color.black.opacity(0.30))
-                                    .frame(width: min(18, blockW * 0.55), height: 3)
-                                    .padding(.top, 4)
-                            }
-                        }
-                    } else {
-                        // Centered draggable node sitting cleanly on the Smooth curve
-                        let nodeSize: CGFloat = isDragging ? 15 : 12
-                        Circle()
-                            .fill(isDragging ? Color.keisakuAccent : Color.white)
-                            .frame(width: nodeSize, height: nodeSize)
-                            .overlay(
-                                Circle()
-                                    .stroke(isDragging ? Color.white : Color.keisakuAccent, lineWidth: 2.5)
                             )
-                            .shadow(color: .black.opacity(0.45), radius: 3)
-                            .offset(y: -(barH - nodeSize / 2))
+                            .frame(width: blockW, height: max(4, barH))
                     }
+                    .frame(width: slotW, height: canvasHeight, alignment: .bottom)
                 }
-                .frame(width: slotW, height: height, alignment: .bottom)
             }
+            .frame(width: usableW, height: canvasHeight)
+            .offset(x: chartPadding, y: chartPadding)
         }
+        .frame(width: containerW, height: containerH, alignment: .topLeading)
+        .mask(globalFadeMask(containerH: containerH))
         .allowsHitTesting(false)
     }
 }
@@ -569,22 +620,22 @@ struct ObjectPatternsSheet: View {
                             isPresented = false
                         } label: {
                             HStack(spacing: 12) {
-                                MiniPatternChart(cues: pattern.cues, width: 40, height: 18)
+                                MiniPatternChart(cues: pattern.cues, width: 36, height: 18)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pattern.name)
-                                        .font(.body.weight(.medium))
+                                        .font(.keisaku(14.5))
                                         .foregroundStyle(.primary)
                                     Text(patternSubtitle(for: pattern))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .font(.keisaku(11.5))
+                                        .foregroundStyle(Color.keisakuSub)
                                 }
 
                                 Spacer()
 
                                 if store.activePatternID == pattern.id {
                                     Image(systemName: "checkmark")
-                                        .font(.body.weight(.semibold))
+                                        .font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(Color.keisakuAccent)
                                 }
                             }
@@ -597,13 +648,16 @@ struct ObjectPatternsSheet: View {
                     .onDelete { store.delete(at: $0) }
                 } header: {
                     Text("Saved Patterns")
+                        .font(.keisaku(11, weight: .regular))
                 } footer: {
                     Text("Tap Reorder to drag patterns into your preferred order. Swipe left to delete custom patterns.")
+                        .font(.keisaku(11.5))
                 }
 
                 Section {
                     HStack(spacing: 10) {
                         TextField("Pattern name", text: $draftName)
+                            .font(.keisaku(14))
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
 
@@ -615,7 +669,7 @@ struct ObjectPatternsSheet: View {
                                 Image(systemName: "square.and.arrow.down")
                                 Text("Save")
                             }
-                            .font(.subheadline.weight(.semibold))
+                            .font(.keisaku(14, weight: .medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -625,8 +679,10 @@ struct ObjectPatternsSheet: View {
                     }
                 } header: {
                     Text("Save Current Pattern")
+                        .font(.keisaku(11, weight: .regular))
                 } footer: {
                     Text("Saving with an existing name overwrites that pattern in place.")
+                        .font(.keisaku(11.5))
                 }
             }
             .environment(\.editMode, $editMode)
@@ -639,11 +695,13 @@ struct ObjectPatternsSheet: View {
                             editMode = (editMode == .active) ? .inactive : .active
                         }
                     }
+                    .font(.keisaku(14.5, weight: .regular))
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         isPresented = false
                     }
+                    .font(.keisaku(14.5, weight: .regular))
                 }
             }
             .onAppear {

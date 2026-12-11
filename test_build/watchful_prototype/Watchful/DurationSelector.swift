@@ -1,31 +1,119 @@
 import SwiftUI
+import UIKit
 
-/// Shared wheel styling so the three selectors read as one control group.
-private struct Wheel: View {
-    let title: String
-    let range: Range<Int>
+/// Horizontal 7-slot ruler row for either Minutes or Seconds (00...59 wrapping).
+private struct HorizontalRulerRow: View {
+    enum Style {
+        case minutes
+        case seconds
+    }
+
+    let style: Style
     @Binding var value: Int
+    let onWillChange: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var dragStartValue: Int?
+    @State private var isHorizontalDragging = false
+    @State private var selectionFeedback = UISelectionFeedbackGenerator()
+
+    private let offsets = [-3, -2, -1, 0, 1, 2, 3]
+    private let dragStepPoints: CGFloat = 34
+
     var body: some View {
-        VStack(spacing: 2) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Picker(title, selection: $value) {
-                ForEach(range, id: \.self) { n in
-                    Text(String(format: "%02d", n))
-                        .font(.title3.monospacedDigit())
-                        .tag(n)
+        HStack(spacing: 0) {
+            ForEach(offsets, id: \.self) { offset in
+                let displayVal = ((value + offset) % 60 + 60) % 60
+                Button {
+                    guard isEnabled, offset != 0 else { return }
+                    onWillChange()
+                    selectionFeedback.selectionChanged()
+                    selectionFeedback.prepare()
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        value = displayVal
+                    }
+                } label: {
+                    Text(String(format: "%02d", displayVal))
+                        .font(.keisaku(fontSize(for: offset), weight: .light, fixed: true))
+                        .monospacedDigit()
+                        .foregroundStyle(color(for: offset))
+                        .opacity(opacity(for: offset))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, style == .minutes ? 2 : 3)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .disabled(!isEnabled)
             }
-            .pickerStyle(.wheel)
-            .frame(maxWidth: .infinity)
-            .frame(height: 100)
-            // No .clipped(): it can swallow drag gestures on the wheel.
         }
+        .frame(height: style == .minutes ? 40 : 28)
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .onChanged { drag in
+                    guard isEnabled else { return }
+                    if !isHorizontalDragging {
+                        // Ignore vertical scrolls so the parent ScrollView stays smooth.
+                        guard abs(drag.translation.width) > abs(drag.translation.height) * 1.15 else { return }
+                        isHorizontalDragging = true
+                        dragStartValue = value
+                        selectionFeedback.prepare()
+                    }
+                    guard let startVal = dragStartValue else { return }
+                    // Swiping left moves higher values from the right into the center.
+                    let deltaSteps = Int((-drag.translation.width / dragStepPoints).rounded())
+                    let nextVal = ((startVal + deltaSteps) % 60 + 60) % 60
+                    if nextVal != value {
+                        onWillChange()
+                        selectionFeedback.selectionChanged()
+                        selectionFeedback.prepare()
+                        value = nextVal
+                    }
+                }
+                .onEnded { _ in
+                    isHorizontalDragging = false
+                    dragStartValue = nil
+                }
+        )
+        .onAppear {
+            selectionFeedback.prepare()
+        }
+    }
+
+    private func fontSize(for offset: Int) -> CGFloat {
+        switch style {
+        case .minutes:
+            if offset == 0 { return 34 }
+            if abs(offset) == 1 { return 22.5 }
+            return 21
+        case .seconds:
+            if offset == 0 { return 21 }
+            return 12.5
+        }
+    }
+
+    private func color(for offset: Int) -> Color {
+        switch style {
+        case .minutes:
+            if offset == 0 { return .keisakuAccent }
+            if abs(offset) == 1 { return Color(red: 85/255, green: 85/255, blue: 90/255) }
+            return Color(red: 63/255, green: 63/255, blue: 68/255)
+        case .seconds:
+            if offset == 0 { return .white }
+            if abs(offset) == 1 { return Color(red: 79/255, green: 79/255, blue: 85/255) }
+            return Color(red: 54/255, green: 54/255, blue: 58/255)
+        }
+    }
+
+    private func opacity(for offset: Int) -> Double {
+        guard abs(offset) == 3 else { return 1.0 }
+        return style == .minutes ? 0.48 : 0.38
     }
 }
 
-/// Hour / minute / second selectors plus the derived interval readout.
+/// Minimalist horizontal Minutes & Seconds ruler selector matching the Nunito design.
 struct DurationSelector: View {
     @Binding var hours: Int
     @Binding var minutes: Int
@@ -36,28 +124,25 @@ struct DurationSelector: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 0) {
-                Wheel(title: "HH", range: 0..<24, value: $hours)
-                Wheel(title: "MM", range: 0..<60, value: $minutes)
-                Wheel(title: "SS", range: 0..<60, value: $seconds)
+        VStack(spacing: 6) {
+            Text("MINUTES")
+                .font(.keisaku(9.5, weight: .light, fixed: true))
+                .tracking(1.1)
+                .foregroundStyle(Color.keisakuSub.opacity(0.78))
+
+            HorizontalRulerRow(style: .minutes, value: $minutes) {
+                if hours != 0 { hours = 0 }
             }
-            .frame(height: 120)
 
-            Text(summary)
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(totalInterval > 0 ? .primary : .secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
+            HorizontalRulerRow(style: .seconds, value: $seconds) {
+                if hours != 0 { hours = 0 }
+            }
+
+            Text("SECONDS")
+                .font(.keisaku(9.5, weight: .light, fixed: true))
+                .tracking(1.1)
+                .foregroundStyle(Color.keisakuSub.opacity(0.78))
         }
-    }
-
-    private var summary: String {
-        guard totalInterval > 0 else { return "Set an interval above zero" }
-        let h = hours, m = minutes, s = seconds
-        var parts: [String] = []
-        if h > 0 { parts.append("\(h)h") }
-        if m > 0 { parts.append("\(m)m") }
-        if s > 0 { parts.append("\(s)s") }
-        return "Strike every " + parts.joined(separator: " ")
+        .padding(.vertical, 2)
     }
 }
