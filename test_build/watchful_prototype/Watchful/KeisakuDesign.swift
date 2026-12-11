@@ -58,7 +58,7 @@ enum KeisakuTracking {
     case text
     /// 2.5% of font size (0.025em / Illustrator +25) — numeric values & ruler digits
     case number
-    /// 50% of font size (0.50em / Illustrator +500, 10x text) — MINUTES / SECONDS labels
+    /// 25% of font size (0.25em / Illustrator +250) — MINUTES / SECONDS labels
     case micro
     case none
 
@@ -66,7 +66,7 @@ enum KeisakuTracking {
         switch self {
         case .text:   return fontSize * 0.05
         case .number: return fontSize * 0.025
-        case .micro:  return fontSize * 0.50
+        case .micro:  return fontSize * 0.25
         case .none:   return 0
         }
     }
