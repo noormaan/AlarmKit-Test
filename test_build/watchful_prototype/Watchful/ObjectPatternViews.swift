@@ -461,14 +461,15 @@ struct ObjectPatternChart: View {
         )
     }
 
-    /// Global top-to-bottom opacity fade: 100% at top grid line (and above) -> 0% at lower edge of chart container.
-    private func globalFadeMask(containerH: CGFloat) -> some View {
+    /// Global top-to-bottom color gradient: accent (#FFA600) at top grid line (and above)
+    /// smoothly transitioning to the chart background color (#0F0F11) at the lower edge of the chart container.
+    private func globalStrokeGradient(topColor: Color = .keisakuAccent, containerH: CGFloat) -> LinearGradient {
         let topStop = containerH > 0 ? min(1.0, max(0.0, chartPadding / containerH)) : 0.0
         return LinearGradient(
             stops: [
-                .init(color: .black, location: 0.0),
-                .init(color: .black, location: topStop),
-                .init(color: .clear, location: 1.0)
+                .init(color: topColor, location: 0.0),
+                .init(color: topColor, location: topStop),
+                .init(color: .keisakuChartBg, location: 1.0)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -542,33 +543,48 @@ struct ObjectPatternChart: View {
             return p
         }()
 
-        // Composite curve + chart-bg-filled outlined points first so each point's opaque center
-        // hides the curve cleanly before applying the global 100% -> 0% vertical fade mask.
+        // 100% opaque global accent -> chartBg color gradient on curve & point rings,
+        // with opaque chart-bg circle interiors blocking the curve and grid lines cleanly.
         return ZStack {
-            curvePath
-                .stroke(
-                    Color.keisakuAccent,
-                    style: StrokeStyle(
-                        lineWidth: KeisakuStyle.strokeWidth,
-                        lineCap: .round,
-                        lineJoin: .round
-                    )
+            Rectangle()
+                .fill(globalStrokeGradient(containerH: containerH))
+                .frame(width: containerW, height: containerH)
+                .mask(
+                    curvePath
+                        .stroke(
+                            Color.black,
+                            style: StrokeStyle(
+                                lineWidth: KeisakuStyle.strokeWidth,
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                        .frame(width: containerW, height: containerH)
                 )
 
             ForEach(Array(pts.enumerated()), id: \.offset) { _, point in
                 Circle()
                     .fill(Color.keisakuChartBg)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
-                    )
                     .frame(width: 11, height: 11)
                     .position(point)
             }
+
+            Rectangle()
+                .fill(globalStrokeGradient(containerH: containerH))
+                .frame(width: containerW, height: containerH)
+                .mask(
+                    ZStack {
+                        ForEach(Array(pts.enumerated()), id: \.offset) { _, point in
+                            Circle()
+                                .strokeBorder(Color.black, lineWidth: KeisakuStyle.strokeWidth)
+                                .frame(width: 11, height: 11)
+                                .position(point)
+                        }
+                    }
+                    .frame(width: containerW, height: containerH)
+                )
         }
         .frame(width: containerW, height: containerH)
-        .compositingGroup()
-        .mask(globalFadeMask(containerH: containerH))
         .allowsHitTesting(false)
     }
 
@@ -591,15 +607,44 @@ struct ObjectPatternChart: View {
         }
 
         return ZStack(alignment: .topLeading) {
-            HStack(spacing: 0) {
-                ForEach(Array(store.cues.enumerated()), id: \.offset) { _, pct in
-                    let barH = canvasHeight * (CGFloat(pct) / 100.0)
-                    let strokeColor: Color = pct == 0 ? .keisakuStrokeMuted : .keisakuAccent
+            Rectangle()
+                .fill(globalStrokeGradient(topColor: .keisakuAccent, containerH: containerH))
+                .frame(width: containerW, height: containerH)
+                .mask(
+                    sharpArchMask(usableW: usableW, slotW: slotW, blockW: blockW, zeroOnly: false)
+                        .frame(width: containerW, height: containerH, alignment: .topLeading)
+                )
 
-                    ZStack(alignment: .bottom) {
+            if store.cues.contains(0) {
+                Rectangle()
+                    .fill(globalStrokeGradient(topColor: .keisakuStrokeMuted, containerH: containerH))
+                    .frame(width: containerW, height: containerH)
+                    .mask(
+                        sharpArchMask(usableW: usableW, slotW: slotW, blockW: blockW, zeroOnly: true)
+                            .frame(width: containerW, height: containerH, alignment: .topLeading)
+                    )
+            }
+        }
+        .frame(width: containerW, height: containerH, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+
+    private func sharpArchMask(
+        usableW: CGFloat,
+        slotW: CGFloat,
+        blockW: CGFloat,
+        zeroOnly: Bool
+    ) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(store.cues.enumerated()), id: \.offset) { _, pct in
+                let matches = zeroOnly ? (pct == 0) : (pct > 0)
+                let barH = canvasHeight * (CGFloat(pct) / 100.0)
+
+                ZStack(alignment: .bottom) {
+                    if matches {
                         OpenTopRoundedArch(lineWidth: KeisakuStyle.strokeWidth)
                             .stroke(
-                                strokeColor,
+                                Color.black,
                                 style: StrokeStyle(
                                     lineWidth: KeisakuStyle.strokeWidth,
                                     lineCap: .butt,
@@ -608,15 +653,12 @@ struct ObjectPatternChart: View {
                             )
                             .frame(width: blockW, height: max(4, barH))
                     }
-                    .frame(width: slotW, height: canvasHeight, alignment: .bottom)
                 }
+                .frame(width: slotW, height: canvasHeight, alignment: .bottom)
             }
-            .frame(width: usableW, height: canvasHeight)
-            .offset(x: chartPadding, y: chartPadding)
         }
-        .frame(width: containerW, height: containerH, alignment: .topLeading)
-        .mask(globalFadeMask(containerH: containerH))
-        .allowsHitTesting(false)
+        .frame(width: usableW, height: canvasHeight)
+        .offset(x: chartPadding, y: chartPadding)
     }
 }
 
