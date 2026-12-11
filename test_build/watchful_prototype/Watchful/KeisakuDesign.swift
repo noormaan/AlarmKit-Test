@@ -297,3 +297,85 @@ struct ZenDockIcon: View {
             .frame(width: 19, height: 19)
     }
 }
+
+// MARK: - Thin 1pt Linked / Unlinked Chain Icon (Proportional Points Resampling)
+
+struct KeisakuLinkShape: Shape {
+    let isLinked: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 24.0
+        let sy = rect.height / 24.0
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+
+        let r: CGFloat = 4.5
+        let k: CGFloat = r * 0.55228475
+        let leftCenterX: CGFloat = isLinked ? 7.0 : 6.0
+        let leftEndX: CGFloat = isLinked ? 9.5 : 8.5
+        let rightCenterX: CGFloat = isLinked ? 17.0 : 18.0
+        let rightEndX: CGFloat = isLinked ? 14.5 : 15.5
+
+        var path = Path()
+
+        // Left half-capsule link
+        path.move(to: pt(leftEndX, 16.5))
+        path.addLine(to: pt(leftCenterX, 16.5))
+        path.addCurve(
+            to: pt(leftCenterX - r, 12.0),
+            control1: pt(leftCenterX - k, 16.5),
+            control2: pt(leftCenterX - r, 12.0 + k)
+        )
+        path.addCurve(
+            to: pt(leftCenterX, 7.5),
+            control1: pt(leftCenterX - r, 12.0 - k),
+            control2: pt(leftCenterX - k, 7.5)
+        )
+        path.addLine(to: pt(leftEndX, 7.5))
+
+        // Right half-capsule link
+        path.move(to: pt(rightEndX, 7.5))
+        path.addLine(to: pt(rightCenterX, 7.5))
+        path.addCurve(
+            to: pt(rightCenterX + r, 12.0),
+            control1: pt(rightCenterX + k, 7.5),
+            control2: pt(rightCenterX + r, 12.0 - k)
+        )
+        path.addCurve(
+            to: pt(rightCenterX, 16.5),
+            control1: pt(rightCenterX + r, 12.0 + k),
+            control2: pt(rightCenterX + k, 16.5)
+        )
+        path.addLine(to: pt(rightEndX, 16.5))
+
+        if isLinked {
+            // Center connecting bridge
+            path.move(to: pt(8.5, 12.0))
+            path.addLine(to: pt(15.5, 12.0))
+        } else {
+            // Clean diagonal unlink slash
+            path.move(to: pt(14.0, 6.0))
+            path.addLine(to: pt(10.0, 18.0))
+        }
+
+        return path
+    }
+}
+
+struct KeisakuLinkIcon: View {
+    let isLinked: Bool
+
+    var body: some View {
+        KeisakuLinkShape(isLinked: isLinked)
+            .stroke(
+                isLinked ? Color.keisakuAccent : Color.keisakuSub,
+                style: StrokeStyle(
+                    lineWidth: KeisakuStyle.strokeWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: 16, height: 16)
+    }
+}

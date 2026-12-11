@@ -196,9 +196,25 @@ struct HapticEditorView: View {
             if collapseMode == .none || isExpanded {
                 VStack(spacing: 10) {
                     VStack(spacing: 5) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(store.countSliderLabel)
                                 .foregroundStyle(.white)
+                            Button {
+                                let feedback = UISelectionFeedbackGenerator()
+                                feedback.selectionChanged()
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    store.togglePatternLinked()
+                                }
+                            } label: {
+                                KeisakuLinkIcon(isLinked: store.isPatternLinked)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 2)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isDisabled)
+                            .accessibilityLabel(store.isPatternLinked ? "Proportional pattern link on" : "Proportional pattern link off")
+
                             Spacer()
                             Text("\(store.cues.count)")
                                 .foregroundStyle(Color.keisakuSub)

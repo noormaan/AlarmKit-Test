@@ -122,6 +122,11 @@ final class ObjectPatternStore: ObservableObject {
     @Published var duration: Double
     @Published var gap: Double
     @Published var isSmooth: Bool
+    @Published var isPatternLinked: Bool
+
+    /// Anchor shape used when `isPatternLinked` is true so sliding point count back and forth
+    /// scales proportionally without cumulative rounding drift.
+    private var linkedSourceCues: [Int] = []
 
     private let defaults = UserDefaults.standard
     private let patternsKey: String
@@ -130,6 +135,7 @@ final class ObjectPatternStore: ObservableObject {
     private let durationKey: String
     private let gapKey: String
     private let isSmoothKey: String
+    private let isLinkedKey: String
 
     static func makeObjectStore() -> ObjectPatternStore {
         ObjectPatternStore(
@@ -150,7 +156,7 @@ final class ObjectPatternStore: ObservableObject {
             allowSmooth: false,
             minCueCount: 1,
             sheetTitle: "Strike Patterns",
-            countSliderLabel: "Strikes",
+            countSliderLabel: "Points",
             unitSingular: "strike",
             unitPlural: "strikes",
             builtInDefaults: ObjectPattern.intervalDefaults
@@ -180,6 +186,7 @@ final class ObjectPatternStore: ObservableObject {
         self.durationKey = "\(storagePrefix).duration"
         self.gapKey = "\(storagePrefix).gap"
         self.isSmoothKey = "\(storagePrefix).isSmooth"
+        self.isLinkedKey = "\(storagePrefix).isPatternLinked"
 
         let d = UserDefaults.standard
         let snap10: (Int) -> Int = { val in
@@ -220,6 +227,8 @@ final class ObjectPatternStore: ObservableObject {
             self.gap = first.gap
             self.isSmooth = allowSmooth ? true : false
         }
+        self.isPatternLinked = d.object(forKey: isLinkedKey) != nil ? d.bool(forKey: isLinkedKey) : true
+        self.linkedSourceCues = self.cues
     }
 
     var activePatternName: String {
@@ -241,19 +250,64 @@ final class ObjectPatternStore: ObservableObject {
     func select(_ pattern: ObjectPattern) {
         activePatternID = pattern.id
         cues = pattern.cues
+        linkedSourceCues = pattern.cues
         duration = pattern.duration
         gap = pattern.gap
         isSmooth = allowSmooth ? pattern.isSmooth : false
         persistEditor()
     }
 
+    func togglePatternLinked() {
+        isPatternLinked.toggle()
+        linkedSourceCues = cues
+        defaults.set(isPatternLinked, forKey: isLinkedKey)
+    }
+
+    /// Endpoint-aligned proportional linear resampling onto `targetCount` points, snapped to 10% steps.
+    static func resampleCues(_ source: [Int], to targetCount: Int) -> [Int] {
+        guard !source.isEmpty else { return Array(repeating: 80, count: max(1, targetCount)) }
+        let m = source.count
+        let n = max(1, targetCount)
+        if m == 1 {
+            return Array(repeating: source[0], count: n)
+        }
+        if n == m {
+            return source
+        }
+        if n == 1 {
+            let midPos = Double(m - 1) / 2.0
+            let lo = Int(floor(midPos))
+            let hi = min(m - 1, lo + 1)
+            let frac = midPos - Double(lo)
+            let raw = Double(source[lo]) * (1.0 - frac) + Double(source[hi]) * frac
+            let snapped = Int((raw / 10.0).rounded(.toNearestOrAwayFromZero)) * 10
+            return [max(0, min(100, snapped))]
+        }
+        return (0..<n).map { idx in
+            let pos = (Double(idx) / Double(n - 1)) * Double(m - 1)
+            let lo = Int(floor(pos))
+            let hi = min(m - 1, lo + 1)
+            let frac = pos - Double(lo)
+            let raw = Double(source[lo]) * (1.0 - frac) + Double(source[hi]) * frac
+            let snapped = Int((raw / 10.0).rounded(.toNearestOrAwayFromZero)) * 10
+            return max(0, min(100, snapped))
+        }
+    }
+
     func setCueCount(_ count: Int) {
         let clamped = max(minCueCount, min(10, count))
-        while cues.count < clamped {
-            cues.append(cues.last ?? 80)
-        }
-        while cues.count > clamped {
-            cues.removeLast()
+        guard clamped != cues.count else { return }
+        if isPatternLinked {
+            let source = linkedSourceCues.isEmpty ? cues : linkedSourceCues
+            cues = Self.resampleCues(source, to: clamped)
+        } else {
+            while cues.count < clamped {
+                cues.append(cues.last ?? 80)
+            }
+            while cues.count > clamped {
+                cues.removeLast()
+            }
+            linkedSourceCues = cues
         }
         markCustom()
     }
@@ -264,6 +318,7 @@ final class ObjectPatternStore: ObservableObject {
         let snapped = min(100, ((clamped + 5) / 10) * 10)
         if cues[index] != snapped {
             cues[index] = snapped
+            linkedSourceCues = cues
             markCustom()
         }
     }
