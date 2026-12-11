@@ -9,20 +9,13 @@ struct MiniPatternChart: View {
     var height: CGFloat = 14
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
+        let spacing: CGFloat = cues.count > 7 ? 1.5 : 2.5
+        HStack(alignment: .bottom, spacing: spacing) {
             ForEach(Array(cues.enumerated()), id: \.offset) { _, pct in
-                let fraction = pct == 0 ? 0.12 : max(0.16, CGFloat(pct) / 100.0)
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 999,
-                    bottomLeadingRadius: 0.5,
-                    bottomTrailingRadius: 0.5,
-                    topTrailingRadius: 999,
-                    style: .continuous
-                )
-                .fill(Color.keisakuAccent)
-                .opacity(pct == 0 ? 0.25 : 1.0)
-                .frame(maxWidth: 4.5, minHeight: 2)
-                .frame(height: max(2, height * fraction))
+                let fraction = pct == 0 ? 0.14 : max(0.18, CGFloat(pct) / 100.0)
+                Capsule()
+                    .fill(pct == 0 ? Color.keisakuStrokeMuted : Color.keisakuAccent)
+                    .frame(width: KeisakuStyle.strokeWidth, height: max(2, height * fraction))
             }
         }
         .frame(width: width, height: height, alignment: .bottom)
