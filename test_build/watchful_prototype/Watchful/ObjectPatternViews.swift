@@ -89,6 +89,7 @@ struct HapticEditorView: View {
     var collapseMode: HapticEditorCollapseMode = .none
     @Binding var isExpanded: Bool
     let onOpenPatterns: () -> Void
+    let onTestHaptic: (() -> Void)?
 
     init(
         store: ObjectPatternStore,
@@ -102,7 +103,8 @@ struct HapticEditorView: View {
         forceSmooth: Bool = false,
         collapseMode: HapticEditorCollapseMode = .none,
         isExpanded: Binding<Bool> = .constant(true),
-        onOpenPatterns: @escaping () -> Void
+        onOpenPatterns: @escaping () -> Void,
+        onTestHaptic: (() -> Void)? = nil
     ) {
         self.store = store
         self.isDisabled = isDisabled
@@ -116,6 +118,7 @@ struct HapticEditorView: View {
         self.collapseMode = collapseMode
         self._isExpanded = isExpanded
         self.onOpenPatterns = onOpenPatterns
+        self.onTestHaptic = onTestHaptic
     }
 
     var body: some View {
@@ -258,17 +261,36 @@ struct HapticEditorView: View {
                 }
                 .disabled(isDisabled)
 
-                // Inline Duration Summary (no container) for Strikes (entireEditor) and .none modes
+                // Inline Duration Summary (left) + optional Test Haptic (right) for Strikes (entireEditor) and .none modes
                 if collapseMode != .slidersOnly, let summaryTitle {
-                    HStack(spacing: 6) {
-                        Text(summaryTitle)
-                            .font(.keisaku(14.5))
-                            .foregroundStyle(Color.keisakuSub)
-                        Text(String(format: "%.1fs", summaryDuration))
-                            .font(.keisaku(14.5))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.keisakuAccent)
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Text(summaryTitle)
+                                .font(.keisaku(14.5))
+                                .foregroundStyle(Color.keisakuSub)
+                            Text(String(format: "%.1fs", summaryDuration))
+                                .font(.keisaku(14.5))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.keisakuAccent)
+                        }
+
                         Spacer()
+
+                        if let onTestHaptic {
+                            Button(action: onTestHaptic) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "waveform")
+                                        .font(.system(size: 13, weight: .light))
+                                    Text("Test Haptic")
+                                        .font(.keisaku(14.5))
+                                }
+                                .foregroundStyle(Color.keisakuAccent)
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isDisabled)
+                        }
                     }
                 }
             }

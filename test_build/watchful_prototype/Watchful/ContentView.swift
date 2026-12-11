@@ -252,26 +252,16 @@ struct ContentView: View {
                                         summaryDuration: intervalStore.totalBurstDuration,
                                         collapseMode: .entireEditor,
                                         isExpanded: $strikeEditorExpanded,
-                                        onOpenPatterns: { showIntervalPatterns = true }
-                                    )
-
-                                    if strikeEditorExpanded && engine.state == .idle {
-                                        Button {
+                                        onOpenPatterns: { showIntervalPatterns = true },
+                                        onTestHaptic: engine.state == .idle ? {
                                             engine.previewIntervalPattern(
                                                 cues: intervalStore.cues,
                                                 duration: intervalStore.duration,
                                                 gap: intervalStore.gap,
                                                 sharpness: Cue.defaultSharpness
                                             )
-                                        } label: {
-                                            Label("Test Haptic", systemImage: "waveform")
-                                                .font(.keisaku(14.5))
-                                                .foregroundStyle(Color.keisakuAccent)
-                                                .frame(maxWidth: .infinity)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .padding(.top, 2)
-                                    }
+                                        } : nil
+                                    )
                                 }
                                 .saturation(intervalEnabled ? 1.0 : 0.0)
                                 .brightness(intervalEnabled ? 0.0 : -0.12)
