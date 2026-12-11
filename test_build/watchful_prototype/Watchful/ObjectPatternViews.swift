@@ -123,7 +123,7 @@ struct HapticEditorView: View {
                         MiniPatternChart(cues: store.cues, width: 26, height: 14)
                         Text(store.activePatternName)
                             .font(.keisaku(14.5))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.keisakuSub)
                             .lineLimit(1)
                         KeisakuChevron(color: .keisakuSub)
                     }
