@@ -243,58 +243,32 @@ struct KeisakuSlider: View {
     }
 }
 
-// MARK: - Thin 1pt Dock Icons (matching SVG preview)
+// MARK: - Thin Japanese Kanji Dock Icons (坐禅 & 禅)
 
-struct ZazenDockIcon: View {
+struct KeisakuKanjiDockIcon: View {
+    let kanji: String
+    let size: CGFloat
+
     var body: some View {
-        ZStack {
-            Circle()
-                .strokeBorder(lineWidth: KeisakuStyle.strokeWidth)
-                .frame(width: 15, height: 15)
-            Circle()
-                .fill()
-                .frame(width: 5.5, height: 5.5)
-        }
-        .frame(width: 19, height: 19)
+        Text(kanji)
+            .font(.system(size: size, weight: .thin))
+            .tracking(kanji.count > 1 ? 0.3 : 0)
+            .environment(\.locale, Locale(identifier: "ja_JP"))
+            .frame(height: 20)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
-struct ZenBellShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 24.0
-        let sy = rect.height / 24.0
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
-        }
-
-        var path = Path()
-        // Bell dome & flare (Lucide 24x24 bell geometry using explicit Beziers)
-        path.move(to: pt(18, 8))
-        path.addCurve(to: pt(12, 2), control1: pt(18, 4.686), control2: pt(15.314, 2))
-        path.addCurve(to: pt(6, 8), control1: pt(8.686, 2), control2: pt(6, 4.686))
-        path.addCurve(to: pt(3, 17), control1: pt(6, 15), control2: pt(3, 17))
-        path.addLine(to: pt(21, 17))
-        path.addCurve(to: pt(18, 8), control1: pt(21, 17), control2: pt(18, 15))
-
-        // Clapper arc at bottom
-        path.move(to: pt(13.73, 21))
-        path.addCurve(to: pt(10.27, 21), control1: pt(13.0, 22.2), control2: pt(11.0, 22.2))
-
-        return path
+struct ZazenDockIcon: View {
+    var body: some View {
+        KeisakuKanjiDockIcon(kanji: "坐禅", size: 14.5)
     }
 }
 
 struct ZenDockIcon: View {
     var body: some View {
-        ZenBellShape()
-            .stroke(
-                style: StrokeStyle(
-                    lineWidth: KeisakuStyle.strokeWidth,
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            .frame(width: 19, height: 19)
+        KeisakuKanjiDockIcon(kanji: "禅", size: 18)
     }
 }
 

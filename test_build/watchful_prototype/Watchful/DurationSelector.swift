@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Horizontal 7-slot ruler row for either Minutes or Seconds (00...59 wrapping).
+/// Horizontal ruler row for either Minutes or Seconds (00...59 wrapping).
+/// Shows 7 slots (3 on each side) when idle, or 3 slots (1 on each side) when compact/active.
 private struct HorizontalRulerRow: View {
     enum Style {
         case minutes
@@ -9,15 +10,19 @@ private struct HorizontalRulerRow: View {
     }
 
     let style: Style
+    let isCompact: Bool
     @Binding var value: Int
     let onWillChange: () -> Void
 
     @Environment(\.isEnabled) private var isEnabled
     @State private var dragStartValue: Int?
     @State private var isHorizontalDragging = false
+    @State private var gestureRejected = false
     @State private var selectionFeedback = UISelectionFeedbackGenerator()
 
-    private let offsets = [-3, -2, -1, 0, 1, 2, 3]
+    private var offsets: [Int] {
+        isCompact ? [-1, 0, 1] : [-3, -2, -1, 0, 1, 2, 3]
+    }
     private let dragStepPoints: CGFloat = 34
 
     var body: some View {
@@ -53,13 +58,17 @@ private struct HorizontalRulerRow: View {
         .simultaneousGesture(
             DragGesture(minimumDistance: 10)
                 .onChanged { drag in
-                    guard isEnabled else { return }
+                    guard isEnabled, !gestureRejected else { return }
                     if !isHorizontalDragging {
-                        // Ignore vertical scrolls so the parent ScrollView stays smooth.
-                        guard abs(drag.translation.width) > abs(drag.translation.height) * 1.15 else { return }
-                        isHorizontalDragging = true
-                        dragStartValue = value
-                        selectionFeedback.prepare()
+                        // Decide gesture axis once at drag start so vertical scrolls never alter time mid-scroll.
+                        if abs(drag.translation.width) > abs(drag.translation.height) * 1.15 {
+                            isHorizontalDragging = true
+                            dragStartValue = value
+                            selectionFeedback.prepare()
+                        } else {
+                            gestureRejected = true
+                            return
+                        }
                     }
                     guard let startVal = dragStartValue else { return }
                     // Swiping left moves higher values from the right into the center.
@@ -74,6 +83,7 @@ private struct HorizontalRulerRow: View {
                 }
                 .onEnded { _ in
                     isHorizontalDragging = false
+                    gestureRejected = false
                     dragStartValue = nil
                 }
         )
@@ -118,6 +128,7 @@ struct DurationSelector: View {
     @Binding var hours: Int
     @Binding var minutes: Int
     @Binding var seconds: Int
+    var isCompact: Bool = false
 
     var totalInterval: TimeInterval {
         TimeInterval(hours * 3600 + minutes * 60 + seconds)
@@ -130,11 +141,11 @@ struct DurationSelector: View {
                 .tracking(1.1)
                 .foregroundStyle(Color.keisakuSub.opacity(0.78))
 
-            HorizontalRulerRow(style: .minutes, value: $minutes) {
+            HorizontalRulerRow(style: .minutes, isCompact: isCompact, value: $minutes) {
                 if hours != 0 { hours = 0 }
             }
 
-            HorizontalRulerRow(style: .seconds, value: $seconds) {
+            HorizontalRulerRow(style: .seconds, isCompact: isCompact, value: $seconds) {
                 if hours != 0 { hours = 0 }
             }
 

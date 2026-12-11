@@ -61,6 +61,19 @@ struct ContentView: View {
         return Int(remaining.rounded(.up))
     }
 
+    private func formattedCountdown(_ totalSeconds: Int) -> String {
+        if totalSeconds >= 60 {
+            let m = totalSeconds / 60
+            let s = totalSeconds % 60
+            return s == 0 ? "\(m)m" : "\(m)m \(s)s"
+        }
+        return "\(totalSeconds)s"
+    }
+
+    private var isStrikesSessionActive: Bool {
+        (engine.state == .running || engine.state == .paused) && engine.isIntervalActive
+    }
+
     private var anySheetPresented: Bool {
         showWhyNote || showZenQuickControls || showZenTitles || showIntervalPatterns || showObjectPatterns
     }
@@ -217,7 +230,7 @@ struct ContentView: View {
                             }
                         }
 
-                        // Strikes Card (borderless dark card, always open)
+                        // Strikes Card (dark card with 1pt divider outline, always open)
                         zazenCard(isOff: !intervalEnabled) {
                             VStack(spacing: KeisakuStyle.rowGap) {
                                 HStack(spacing: 8) {
@@ -228,16 +241,41 @@ struct ContentView: View {
                                     KeisakuToggle(isOn: $intervalEnabled, isDisabled: engine.state != .idle)
                                 }
 
-                                if (engine.state == .running || engine.state == .paused) && engine.isIntervalActive {
-                                    KeisakuDivider()
-                                    zazenRunningStatsRows
-                                }
-
                                 VStack(spacing: KeisakuStyle.rowGap) {
                                     KeisakuDivider()
 
-                                    DurationSelector(hours: $hours, minutes: $minutes, seconds: $seconds)
+                                    // Full-width 7-slot ruler when idle; compact 3-slot ruler on left + live stats on right when active
+                                    HStack(alignment: .center, spacing: isStrikesSessionActive ? 12 : 0) {
+                                        DurationSelector(
+                                            hours: $hours,
+                                            minutes: $minutes,
+                                            seconds: $seconds,
+                                            isCompact: isStrikesSessionActive
+                                        )
+                                        .frame(width: isStrikesSessionActive ? 132 : nil)
+                                        .frame(maxWidth: isStrikesSessionActive ? 132 : .infinity)
                                         .disabled(engine.state != .idle || !intervalEnabled)
+
+                                        if isStrikesSessionActive {
+                                            Rectangle()
+                                                .fill(Color.keisakuDivider)
+                                                .frame(width: KeisakuStyle.strokeWidth)
+
+                                            zazenRunningStatsColumn
+                                                .frame(maxWidth: .infinity)
+                                                .transition(.opacity)
+                                        }
+                                    }
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .animation(.easeInOut(duration: 0.28), value: isStrikesSessionActive)
+
+                                    if isStrikesSessionActive, let notice = engine.missedCueNotice {
+                                        KeisakuDivider()
+                                        Text(notice)
+                                            .font(.keisaku(12))
+                                            .foregroundStyle(Color.keisakuSub)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
 
                                     KeisakuDivider()
 
@@ -351,37 +389,38 @@ struct ContentView: View {
     private let topCardMargin: CGFloat = KeisakuStyle.topMargin
     private let zazenBottomMargin: CGFloat = 56
 
-    private var zazenRunningStatsRows: some View {
-        VStack(spacing: 10) {
+    private var zazenRunningStatsColumn: some View {
+        VStack(spacing: 8) {
             statsRow(title: "Status", value: engine.state == .paused ? "Paused" : "Running")
             KeisakuDivider()
             statsRow(title: "Strikes played", value: "\(engine.cueCount)")
             if engine.state == .running {
                 KeisakuDivider()
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    statsRow(title: "Next strike", value: "\(secondsUntilNextCue(at: context.date))s")
+                    statsRow(
+                        title: "Next strike",
+                        value: formattedCountdown(secondsUntilNextCue(at: context.date)),
+                        isAccent: true
+                    )
                 }
-            }
-            if let notice = engine.missedCueNotice {
-                KeisakuDivider()
-                Text(notice)
-                    .font(.keisaku(12))
-                    .foregroundStyle(Color.keisakuSub)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private func statsRow(title: String, value: String) -> some View {
-        HStack {
+    private func statsRow(title: String, value: String, isAccent: Bool = false) -> some View {
+        HStack(spacing: 6) {
             Text(title)
-                .foregroundStyle(.white)
-            Spacer()
-            Text(value)
                 .foregroundStyle(Color.keisakuSub)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 4)
+            Text(value)
+                .foregroundStyle(isAccent ? Color.keisakuAccent : .white)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .font(.keisaku(14.5))
+        .font(.keisaku(13))
     }
 
     /// Top status-bar fade in exact screen background color, ending cleanly at the top edge of cards.
@@ -409,6 +448,10 @@ struct ContentView: View {
             .background(
                 isOff ? Color.keisakuCardOff : Color.keisakuCard,
                 in: RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+                    .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
             )
             .animation(.easeInOut(duration: 0.2), value: isOff)
     }
