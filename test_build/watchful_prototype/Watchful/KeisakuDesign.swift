@@ -9,6 +9,7 @@ extension Color {
     static let keisakuCardOff = Color(red: 15/255, green: 15/255, blue: 17/255)         // #0F0F11
     static let keisakuChartBg = Color(red: 15/255, green: 15/255, blue: 17/255)         // #0F0F11
     static let keisakuDivider = Color.white.opacity(0.06)                               // rgba(255,255,255,0.06)
+    static let keisakuText = Color(red: 179/255, green: 179/255, blue: 179/255)         // #B3B3B3 (30% gray light grey)
     static let keisakuSub = Color(red: 122/255, green: 122/255, blue: 128/255)          // #7A7A80
     static let keisakuGrey = Color(red: 99/255, green: 99/255, blue: 99/255)            // #636363
     static let keisakuStrokeMuted = Color(red: 77/255, green: 77/255, blue: 77/255)     // #4D4D4D

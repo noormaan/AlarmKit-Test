@@ -111,7 +111,7 @@ private struct HorizontalRulerRow: View {
             if abs(offset) == 1 { return Color(red: 85/255, green: 85/255, blue: 90/255) }
             return Color(red: 63/255, green: 63/255, blue: 68/255)
         case .seconds:
-            if offset == 0 { return .white }
+            if offset == 0 { return .keisakuText }
             if abs(offset) == 1 { return Color(red: 79/255, green: 79/255, blue: 85/255) }
             return Color(red: 54/255, green: 54/255, blue: 58/255)
         }

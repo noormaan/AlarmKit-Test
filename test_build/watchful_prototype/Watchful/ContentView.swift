@@ -236,7 +236,7 @@ struct ContentView: View {
                                 HStack(spacing: 8) {
                                     Text("Strikes")
                                         .font(.keisaku(20))
-                                        .foregroundStyle(intervalEnabled ? .white : Color.keisakuTitleOff)
+                                        .foregroundStyle(intervalEnabled ? Color.keisakuText : Color.keisakuTitleOff)
                                     Spacer()
                                     KeisakuToggle(isOn: $intervalEnabled, isDisabled: engine.state != .idle)
                                 }
@@ -320,7 +320,7 @@ struct ContentView: View {
                                 HStack(spacing: 8) {
                                     Text("Object")
                                         .font(.keisaku(20))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.keisakuText)
 
                                     if intervalEnabled && objectEnabled {
                                         Text("Object stops for Strikes")
@@ -415,7 +415,7 @@ struct ContentView: View {
                 .minimumScaleFactor(0.85)
             Spacer(minLength: 4)
             Text(value)
-                .foregroundStyle(isAccent ? Color.keisakuAccent : .white)
+                .foregroundStyle(isAccent ? Color.keisakuAccent : Color.keisakuText)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -542,7 +542,7 @@ struct ContentView: View {
                             if zen.isEnabled {
                                 HStack {
                                     Text("Status")
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.keisakuText)
                                     Spacer()
                                     Text(zen.statusSummary)
                                         .foregroundStyle(Color.keisakuSub)
@@ -554,7 +554,7 @@ struct ContentView: View {
                             HStack {
                                 Text("Strike")
                                     .font(.keisaku(14.5))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.keisakuText)
                                 Spacer()
                                 Picker("Strike", selection: $zen.intervalMinutes) {
                                     ForEach(ZenManager.intervalOptions, id: \.self) { mins in
@@ -583,7 +583,7 @@ struct ContentView: View {
                             ) {
                                 Text("From")
                                     .font(.keisaku(14.5))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.keisakuText)
                             }
 
                             KeisakuDivider()
@@ -600,7 +600,7 @@ struct ContentView: View {
                             ) {
                                 Text("To")
                                     .font(.keisaku(14.5))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.keisakuText)
                             }
 
                             KeisakuDivider()
@@ -608,7 +608,7 @@ struct ContentView: View {
                             HStack {
                                 Text("Medium")
                                     .font(.keisaku(14.5))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.keisakuText)
                                 Spacer()
                                 Picker("Medium", selection: $zen.soundMode) {
                                     ForEach(ZenSoundMode.allCases) { mode in
@@ -631,7 +631,7 @@ struct ContentView: View {
                                 HStack {
                                     Text("Title")
                                         .font(.keisaku(14.5))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.keisakuText)
                                     Spacer()
                                     HStack(spacing: 5) {
                                         Text(zen.activeAlarmTitle)
@@ -749,7 +749,7 @@ struct ContentView: View {
                             HStack(spacing: 12) {
                                 Text(item.text)
                                     .font(.keisaku(14.5))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color.keisakuText)
                                 Spacer()
                                 if zen.activeTitleID == item.id {
                                     Image(systemName: "checkmark")
@@ -847,6 +847,7 @@ struct ContentView: View {
                 Section {
                     HStack {
                         Text("Current Status")
+                            .foregroundStyle(Color.keisakuText)
                         Spacer()
                         Text(zen.statusSummary)
                             .foregroundStyle(Color.keisakuSub)
@@ -916,6 +917,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Haptics need the app on screen")
                         .font(.keisaku(18, weight: .regular))
+                        .foregroundStyle(Color.keisakuText)
                     Text("""
                     On iPhone, custom haptics stop as soon as the app leaves the screen. If you lock \
                     the phone or switch apps during Zazen, strikes will not fire.

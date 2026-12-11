@@ -191,7 +191,7 @@ struct HapticEditorView: View {
                     VStack(spacing: 5) {
                         HStack(spacing: 6) {
                             Text(store.countSliderLabel)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.keisakuText)
                             Button {
                                 let feedback = UISelectionFeedbackGenerator()
                                 feedback.selectionChanged()
@@ -228,7 +228,7 @@ struct HapticEditorView: View {
                     VStack(spacing: 5) {
                         HStack {
                             Text("Duration")
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.keisakuText)
                             Spacer()
                             Text(String(format: "%.1fs", store.duration))
                                 .foregroundStyle(Color.keisakuSub)
@@ -249,7 +249,7 @@ struct HapticEditorView: View {
                     VStack(spacing: 5) {
                         HStack {
                             Text("Gap")
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.keisakuText)
                             Spacer()
                             Text(store.cues.count < 2 ? "—" : String(format: "%.1fs", store.gap))
                                 .foregroundStyle(Color.keisakuSub)
@@ -337,7 +337,7 @@ struct HapticEditorView: View {
         } label: {
             Text(title)
                 .font(.keisaku(12.5))
-                .foregroundStyle(isSelected ? .white : Color.keisakuSub)
+                .foregroundStyle(isSelected ? Color.keisakuText : Color.keisakuSub)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 4.5)
                 .background(
@@ -694,7 +694,7 @@ struct ObjectPatternsSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pattern.name)
                                         .font(.keisaku(14.5))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color.keisakuText)
                                     Text(patternSubtitle(for: pattern))
                                         .font(.keisaku(11.5))
                                         .foregroundStyle(Color.keisakuSub)
