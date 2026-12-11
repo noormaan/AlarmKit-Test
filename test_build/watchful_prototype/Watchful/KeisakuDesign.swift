@@ -53,6 +53,25 @@ enum KeisakuFontWeight {
     }
 }
 
+enum KeisakuTracking {
+    /// 5% of font size (0.05em / Illustrator +50) — all regular UI text
+    case text
+    /// 2.5% of font size (0.025em / Illustrator +25) — numeric values & ruler digits
+    case number
+    /// 50% of font size (0.50em / Illustrator +500, 10x text) — MINUTES / SECONDS labels
+    case micro
+    case none
+
+    func points(for fontSize: CGFloat) -> CGFloat {
+        switch self {
+        case .text:   return fontSize * 0.05
+        case .number: return fontSize * 0.025
+        case .micro:  return fontSize * 0.50
+        case .none:   return 0
+        }
+    }
+}
+
 extension Font {
     static func keisaku(
         _ size: CGFloat,
@@ -64,6 +83,19 @@ extension Font {
         } else {
             return .custom(weight.postScriptName, size: size)
         }
+    }
+}
+
+extension View {
+    func keisakuFont(
+        _ size: CGFloat,
+        weight: KeisakuFontWeight = .light,
+        tracking: KeisakuTracking = .text,
+        fixed: Bool = false
+    ) -> some View {
+        self
+            .font(.keisaku(size, weight: weight, fixed: fixed))
+            .tracking(tracking.points(for: size))
     }
 }
 

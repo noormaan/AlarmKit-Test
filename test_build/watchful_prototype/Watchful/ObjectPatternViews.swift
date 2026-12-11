@@ -122,7 +122,7 @@ struct HapticEditorView: View {
                     HStack(spacing: 8) {
                         MiniPatternChart(cues: store.cues, width: 26, height: 14)
                         Text(store.activePatternName)
-                            .font(.keisaku(14.5))
+                            .keisakuFont(14.5)
                             .foregroundStyle(Color.keisakuSub)
                             .lineLimit(1)
                         KeisakuChevron(color: .keisakuSub)
@@ -170,10 +170,10 @@ struct HapticEditorView: View {
                     if let summaryTitle {
                         HStack(spacing: 6) {
                             Text(summaryTitle)
-                                .font(.keisaku(14.5))
+                                .keisakuFont(14.5)
                                 .foregroundStyle(Color.keisakuSub)
                             Text(String(format: "%.1fs", summaryDuration))
-                                .font(.keisaku(14.5))
+                                .keisakuFont(14.5, tracking: .number)
                                 .monospacedDigit()
                                 .foregroundStyle(Color.keisakuAccent)
                         }
@@ -191,6 +191,7 @@ struct HapticEditorView: View {
                     VStack(spacing: 5) {
                         HStack(spacing: 6) {
                             Text(store.countSliderLabel)
+                                .keisakuFont(14.5)
                                 .foregroundStyle(Color.keisakuText)
                             Button {
                                 let feedback = UISelectionFeedbackGenerator()
@@ -210,10 +211,10 @@ struct HapticEditorView: View {
 
                             Spacer()
                             Text("\(store.cues.count)")
+                                .keisakuFont(14.5, tracking: .number)
                                 .foregroundStyle(Color.keisakuSub)
                                 .monospacedDigit()
                         }
-                        .font(.keisaku(14.5))
                         KeisakuSlider(
                             value: Binding(
                                 get: { Double(store.cues.count) },
@@ -228,13 +229,14 @@ struct HapticEditorView: View {
                     VStack(spacing: 5) {
                         HStack {
                             Text("Duration")
+                                .keisakuFont(14.5)
                                 .foregroundStyle(Color.keisakuText)
                             Spacer()
                             Text(String(format: "%.1fs", store.duration))
+                                .keisakuFont(14.5, tracking: .number)
                                 .foregroundStyle(Color.keisakuSub)
                                 .monospacedDigit()
                         }
-                        .font(.keisaku(14.5))
                         KeisakuSlider(
                             value: Binding(
                                 get: { store.duration },
@@ -249,13 +251,14 @@ struct HapticEditorView: View {
                     VStack(spacing: 5) {
                         HStack {
                             Text("Gap")
+                                .keisakuFont(14.5)
                                 .foregroundStyle(Color.keisakuText)
                             Spacer()
                             Text(store.cues.count < 2 ? "—" : String(format: "%.1fs", store.gap))
+                                .keisakuFont(14.5, tracking: .number)
                                 .foregroundStyle(Color.keisakuSub)
                                 .monospacedDigit()
                         }
-                        .font(.keisaku(14.5))
                         KeisakuSlider(
                             value: Binding(
                                 get: { store.gap },
@@ -275,10 +278,10 @@ struct HapticEditorView: View {
                     HStack(spacing: 8) {
                         HStack(spacing: 6) {
                             Text(summaryTitle)
-                                .font(.keisaku(14.5))
+                                .keisakuFont(14.5)
                                 .foregroundStyle(Color.keisakuSub)
                             Text(String(format: "%.1fs", summaryDuration))
-                                .font(.keisaku(14.5))
+                                .keisakuFont(14.5, tracking: .number)
                                 .monospacedDigit()
                                 .foregroundStyle(Color.keisakuAccent)
                         }
@@ -291,7 +294,7 @@ struct HapticEditorView: View {
                                     Image(systemName: "waveform")
                                         .font(.system(size: 13, weight: .light))
                                     Text("Test Haptic")
-                                        .font(.keisaku(14.5))
+                                        .keisakuFont(14.5)
                                 }
                                 .foregroundStyle(Color.keisakuAccent)
                                 .padding(.vertical, 2)
@@ -314,7 +317,7 @@ struct HapticEditorView: View {
         } label: {
             HStack(spacing: 5) {
                 Text("Edit")
-                    .font(.keisaku(14.5))
+                    .keisakuFont(14.5)
                 KeisakuChevron(color: .keisakuAccent, rotated: isExpanded)
             }
             .foregroundStyle(Color.keisakuAccent)
@@ -336,7 +339,7 @@ struct HapticEditorView: View {
             }
         } label: {
             Text(title)
-                .font(.keisaku(12.5))
+                .keisakuFont(12.5)
                 .foregroundStyle(isSelected ? Color.keisakuText : Color.keisakuSub)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 4.5)
@@ -693,10 +696,10 @@ struct ObjectPatternsSheet: View {
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pattern.name)
-                                        .font(.keisaku(14.5))
+                                        .keisakuFont(14.5)
                                         .foregroundStyle(Color.keisakuText)
                                     Text(patternSubtitle(for: pattern))
-                                        .font(.keisaku(11.5))
+                                        .keisakuFont(11.5)
                                         .foregroundStyle(Color.keisakuSub)
                                 }
 
@@ -717,16 +720,16 @@ struct ObjectPatternsSheet: View {
                     .onDelete { store.delete(at: $0) }
                 } header: {
                     Text("Saved Patterns")
-                        .font(.keisaku(11, weight: .regular))
+                        .keisakuFont(11, weight: .regular)
                 } footer: {
                     Text("Tap Reorder to drag patterns into your preferred order. Swipe left to delete custom patterns.")
-                        .font(.keisaku(11.5))
+                        .keisakuFont(11.5)
                 }
 
                 Section {
                     HStack(spacing: 10) {
                         TextField("Pattern name", text: $draftName)
-                            .font(.keisaku(14))
+                            .keisakuFont(14)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
 
@@ -738,7 +741,7 @@ struct ObjectPatternsSheet: View {
                                 Image(systemName: "square.and.arrow.down")
                                 Text("Save")
                             }
-                            .font(.keisaku(14, weight: .medium))
+                            .keisakuFont(14, weight: .medium)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -748,10 +751,10 @@ struct ObjectPatternsSheet: View {
                     }
                 } header: {
                     Text("Save Current Pattern")
-                        .font(.keisaku(11, weight: .regular))
+                        .keisakuFont(11, weight: .regular)
                 } footer: {
                     Text("Saving with an existing name overwrites that pattern in place.")
-                        .font(.keisaku(11.5))
+                        .keisakuFont(11.5)
                 }
             }
             .environment(\.editMode, $editMode)
@@ -764,13 +767,13 @@ struct ObjectPatternsSheet: View {
                             editMode = (editMode == .active) ? .inactive : .active
                         }
                     }
-                    .font(.keisaku(14.5, weight: .regular))
+                    .keisakuFont(14.5, weight: .regular)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         isPresented = false
                     }
-                    .font(.keisaku(14.5, weight: .regular))
+                    .keisakuFont(14.5, weight: .regular)
                 }
             }
             .onAppear {

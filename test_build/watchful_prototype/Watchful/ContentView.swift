@@ -190,7 +190,7 @@ struct ContentView: View {
             VStack(spacing: 1.5) {
                 icon()
                 Text(title)
-                    .font(.keisaku(9.5, weight: .light, fixed: true))
+                    .keisakuFont(9.5, weight: .light, fixed: true)
             }
             .foregroundStyle(isActive ? Color.keisakuAccent : Color.keisakuSub)
             .frame(width: dockButtonSize, height: dockButtonSize)
@@ -224,7 +224,7 @@ struct ContentView: View {
                         if !engine.isSupported {
                             zazenCard {
                                 Label("This device does not support haptics.", systemImage: "exclamationmark.triangle")
-                                    .font(.keisaku(14))
+                                    .keisakuFont(14)
                                     .foregroundStyle(Color.keisakuAccent)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -235,7 +235,7 @@ struct ContentView: View {
                             VStack(spacing: KeisakuStyle.rowGap) {
                                 HStack(spacing: 8) {
                                     Text("Strikes")
-                                        .font(.keisaku(20))
+                                        .keisakuFont(20)
                                         .foregroundStyle(intervalEnabled ? Color.keisakuText : Color.keisakuTitleOff)
                                     Spacer()
                                     KeisakuToggle(isOn: $intervalEnabled, isDisabled: engine.state != .idle)
@@ -272,7 +272,7 @@ struct ContentView: View {
                                     if isStrikesSessionActive, let notice = engine.missedCueNotice {
                                         KeisakuDivider()
                                         Text(notice)
-                                            .font(.keisaku(12))
+                                            .keisakuFont(12)
                                             .foregroundStyle(Color.keisakuSub)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                     }
@@ -319,12 +319,12 @@ struct ContentView: View {
                             VStack(spacing: KeisakuStyle.rowGap) {
                                 HStack(spacing: 8) {
                                     Text("Object")
-                                        .font(.keisaku(20))
+                                        .keisakuFont(20)
                                         .foregroundStyle(Color.keisakuText)
 
                                     if intervalEnabled && objectEnabled {
                                         Text("Object stops for Strikes")
-                                            .font(.keisaku(10.5))
+                                            .keisakuFont(10.5)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.85)
                                             .foregroundStyle(Color.keisakuSub)
@@ -357,7 +357,7 @@ struct ContentView: View {
                                 Image(systemName: "info.circle")
                                     .font(.system(size: 11, weight: .light))
                                 Text("Why keep the screen on?")
-                                    .font(.keisaku(10.5))
+                                    .keisakuFont(10.5)
                             }
                             .foregroundStyle(Color.keisakuSub)
                         }
@@ -393,34 +393,41 @@ struct ContentView: View {
         VStack(spacing: 8) {
             statsRow(title: "Status", value: engine.state == .paused ? "Paused" : "Running")
             KeisakuDivider()
-            statsRow(title: "Strikes played", value: "\(engine.cueCount)")
+            statsRow(title: "Strikes played", value: "\(engine.cueCount)", isNumeric: true)
             if engine.state == .running {
                 KeisakuDivider()
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     statsRow(
                         title: "Next strike",
                         value: formattedCountdown(secondsUntilNextCue(at: context.date)),
-                        isAccent: true
+                        isAccent: true,
+                        isNumeric: true
                     )
                 }
             }
         }
     }
 
-    private func statsRow(title: String, value: String, isAccent: Bool = false) -> some View {
+    private func statsRow(
+        title: String,
+        value: String,
+        isAccent: Bool = false,
+        isNumeric: Bool = false
+    ) -> some View {
         HStack(spacing: 6) {
             Text(title)
+                .keisakuFont(13)
                 .foregroundStyle(Color.keisakuSub)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
             Spacer(minLength: 4)
             Text(value)
+                .keisakuFont(13, tracking: isNumeric ? .number : .text)
                 .foregroundStyle(isAccent ? Color.keisakuAccent : Color.keisakuText)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
-        .font(.keisaku(13))
     }
 
     /// Top status-bar fade in exact screen background color, ending cleanly at the top edge of cards.
@@ -477,7 +484,7 @@ struct ContentView: View {
                 engine.start(config: config)
             } label: {
                 Text("Start")
-                    .font(.keisaku(17, weight: .medium, fixed: true))
+                    .keisakuFont(17, weight: .medium, fixed: true)
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
@@ -495,7 +502,7 @@ struct ContentView: View {
                 Task { await zen.resumeFromZazen() }
             } label: {
                 Text("Stop")
-                    .font(.keisaku(17, weight: .medium, fixed: true))
+                    .keisakuFont(17, weight: .medium, fixed: true)
                     .foregroundStyle(Color.keisakuAccent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
@@ -547,13 +554,13 @@ struct ContentView: View {
                                     Text(zen.statusSummary)
                                         .foregroundStyle(Color.keisakuSub)
                                 }
-                                .font(.keisaku(14.5))
+                                .keisakuFont(14.5)
                                 KeisakuDivider()
                             }
 
                             HStack {
                                 Text("Strike")
-                                    .font(.keisaku(14.5))
+                                    .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuText)
                                 Spacer()
                                 Picker("Strike", selection: $zen.intervalMinutes) {
@@ -582,7 +589,7 @@ struct ContentView: View {
                                 displayedComponents: .hourAndMinute
                             ) {
                                 Text("From")
-                                    .font(.keisaku(14.5))
+                                    .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuText)
                             }
 
@@ -599,7 +606,7 @@ struct ContentView: View {
                                 displayedComponents: .hourAndMinute
                             ) {
                                 Text("To")
-                                    .font(.keisaku(14.5))
+                                    .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuText)
                             }
 
@@ -607,7 +614,7 @@ struct ContentView: View {
 
                             HStack {
                                 Text("Medium")
-                                    .font(.keisaku(14.5))
+                                    .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuText)
                                 Spacer()
                                 Picker("Medium", selection: $zen.soundMode) {
@@ -630,12 +637,12 @@ struct ContentView: View {
                             } label: {
                                 HStack {
                                     Text("Title")
-                                        .font(.keisaku(14.5))
+                                        .keisakuFont(14.5)
                                         .foregroundStyle(Color.keisakuText)
                                     Spacer()
                                     HStack(spacing: 5) {
                                         Text(zen.activeAlarmTitle)
-                                            .font(.keisaku(14.5))
+                                            .keisakuFont(14.5)
                                             .foregroundStyle(Color.keisakuSub)
                                             .lineLimit(1)
                                         KeisakuChevron(color: .keisakuSub)
@@ -652,7 +659,7 @@ struct ContentView: View {
                                 showZenQuickControls = true
                             } label: {
                                 Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
-                                    .font(.keisaku(14.5))
+                                    .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuAccent)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -662,7 +669,7 @@ struct ContentView: View {
                             if let error = zen.errorNotice {
                                 KeisakuDivider()
                                 Text(error)
-                                    .font(.keisaku(12))
+                                    .keisakuFont(12)
                                     .foregroundStyle(Color.keisakuAccent)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -670,7 +677,7 @@ struct ContentView: View {
                     }
 
                     Text("Zen pauses automatically while Zazen is running, and stays silent outside your chosen hours. Add \"Keisaku Zen\" to Control Center for quick pause controls.")
-                        .font(.keisaku(10.5))
+                        .keisakuFont(10.5)
                         .foregroundStyle(Color.keisakuSub)
                         .lineSpacing(3)
                         .padding(.horizontal, 8)
@@ -694,7 +701,7 @@ struct ContentView: View {
                 Task { await zen.setEnabled(true) }
             } label: {
                 Text("Start")
-                    .font(.keisaku(17, weight: .medium, fixed: true))
+                    .keisakuFont(17, weight: .medium, fixed: true)
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.keisakuAccent, in: Capsule())
@@ -715,7 +722,7 @@ struct ContentView: View {
                 }
             } label: {
                 Text(isZenPaused ? "Paused" : "Stop")
-                    .font(.keisaku(17, weight: .medium, fixed: true))
+                    .keisakuFont(17, weight: .medium, fixed: true)
                     .foregroundStyle(Color.keisakuAccent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
@@ -748,7 +755,7 @@ struct ContentView: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Text(item.text)
-                                    .font(.keisaku(14.5))
+                                    .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuText)
                                 Spacer()
                                 if zen.activeTitleID == item.id {
@@ -768,16 +775,16 @@ struct ContentView: View {
                     }
                 } header: {
                     Text("Saved Titles")
-                        .font(.keisaku(11, weight: .regular))
+                        .keisakuFont(11, weight: .regular)
                 } footer: {
                     Text("Shown on the Lock Screen when Zen strikes. Tap Reorder to drag, or swipe left to delete custom titles.")
-                        .font(.keisaku(11.5))
+                        .keisakuFont(11.5)
                 }
 
                 Section {
                     HStack(spacing: 10) {
                         TextField("Write alarm title…", text: $draftZenTitle)
-                            .font(.keisaku(14))
+                            .keisakuFont(14)
                             .textInputAutocapitalization(.sentences)
                             .onSubmit {
                                 let text = draftZenTitle
@@ -794,7 +801,7 @@ struct ContentView: View {
                                 Image(systemName: "plus")
                                 Text("Add")
                             }
-                            .font(.keisaku(14, weight: .medium))
+                            .keisakuFont(14, weight: .medium)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -806,10 +813,10 @@ struct ContentView: View {
                     }
                 } header: {
                     Text("Add New Title")
-                        .font(.keisaku(11, weight: .regular))
+                        .keisakuFont(11, weight: .regular)
                 } footer: {
                     Text("Keep it short so it reads clearly on the Lock Screen and StandBy.")
-                        .font(.keisaku(11.5))
+                        .keisakuFont(11.5)
                 }
             }
             .environment(\.editMode, $zenTitlesEditMode)
@@ -822,13 +829,13 @@ struct ContentView: View {
                             zenTitlesEditMode = (zenTitlesEditMode == .active) ? .inactive : .active
                         }
                     }
-                    .font(.keisaku(14.5, weight: .regular))
+                    .keisakuFont(14.5, weight: .regular)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         showZenTitles = false
                     }
-                    .font(.keisaku(14.5, weight: .regular))
+                    .keisakuFont(14.5, weight: .regular)
                 }
             }
             .onAppear {
@@ -852,7 +859,7 @@ struct ContentView: View {
                         Text(zen.statusSummary)
                             .foregroundStyle(Color.keisakuSub)
                     }
-                    .font(.keisaku(14.5))
+                    .keisakuFont(14.5)
                 }
 
                 Section {
@@ -864,12 +871,12 @@ struct ContentView: View {
                             }
                         } label: {
                             Label("Pause for \(mins) Min", systemImage: "clock")
-                                .font(.keisaku(14.5))
+                                .keisakuFont(14.5)
                         }
                     }
                 } header: {
                     Text("Pause Zen")
-                        .font(.keisaku(11, weight: .regular))
+                        .keisakuFont(11, weight: .regular)
                 }
 
                 Section {
@@ -880,7 +887,7 @@ struct ContentView: View {
                         }
                     } label: {
                         Label("Resume Zen Now", systemImage: "play.circle")
-                            .font(.keisaku(14.5))
+                            .keisakuFont(14.5)
                     }
 
                     Button {
@@ -890,7 +897,7 @@ struct ContentView: View {
                         }
                     } label: {
                         Label("Turn Off Zen", systemImage: "bell.slash")
-                            .font(.keisaku(14.5))
+                            .keisakuFont(14.5)
                             .foregroundStyle(Color.keisakuAccent)
                     }
                 }
@@ -902,7 +909,7 @@ struct ContentView: View {
                     Button("Done") {
                         showZenQuickControls = false
                     }
-                    .font(.keisaku(14.5, weight: .regular))
+                    .keisakuFont(14.5, weight: .regular)
                 }
             }
         }
@@ -916,7 +923,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Haptics need the app on screen")
-                        .font(.keisaku(18, weight: .regular))
+                        .keisakuFont(18, weight: .regular)
                         .foregroundStyle(Color.keisakuText)
                     Text("""
                     On iPhone, custom haptics stop as soon as the app leaves the screen. If you lock \
@@ -928,7 +935,7 @@ struct ContentView: View {
 
                     Tap the screen any time to bring the controls back.
                     """)
-                    .font(.keisaku(14.5))
+                    .keisakuFont(14.5)
                     .foregroundStyle(Color.keisakuSub)
                     .lineSpacing(4)
                 }
@@ -939,7 +946,7 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { showWhyNote = false }
-                        .font(.keisaku(14.5, weight: .regular))
+                        .keisakuFont(14.5, weight: .regular)
                 }
             }
         }

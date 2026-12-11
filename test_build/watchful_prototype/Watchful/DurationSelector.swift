@@ -38,8 +38,9 @@ private struct HorizontalRulerRow: View {
                         value = displayVal
                     }
                 } label: {
+                    let fSize = fontSize(for: offset)
                     Text(String(format: "%02d", displayVal))
-                        .font(.keisaku(fontSize(for: offset), weight: .light, fixed: true))
+                        .keisakuFont(fSize, weight: .light, tracking: .number, fixed: true)
                         .monospacedDigit()
                         .foregroundStyle(color(for: offset))
                         .opacity(opacity(for: offset))
@@ -137,8 +138,7 @@ struct DurationSelector: View {
     var body: some View {
         VStack(spacing: 6) {
             Text("MINUTES")
-                .font(.keisaku(9.5, weight: .light, fixed: true))
-                .tracking(1.1)
+                .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
                 .foregroundStyle(Color.keisakuSub.opacity(0.78))
 
             HorizontalRulerRow(style: .minutes, isCompact: isCompact, value: $minutes) {
@@ -150,8 +150,7 @@ struct DurationSelector: View {
             }
 
             Text("SECONDS")
-                .font(.keisaku(9.5, weight: .light, fixed: true))
-                .tracking(1.1)
+                .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
                 .foregroundStyle(Color.keisakuSub.opacity(0.78))
         }
         .padding(.vertical, 2)
