@@ -258,21 +258,18 @@ struct HapticEditorView: View {
                 }
                 .disabled(isDisabled)
 
-                // Full-width Duration Summary Pill for Strikes (entireEditor) and .none modes
+                // Inline Duration Summary (no container) for Strikes (entireEditor) and .none modes
                 if collapseMode != .slidersOnly, let summaryTitle {
-                    HStack {
+                    HStack(spacing: 6) {
                         Text(summaryTitle)
                             .font(.keisaku(14.5))
-                            .foregroundStyle(.white)
-                        Spacer()
+                            .foregroundStyle(Color.keisakuSub)
                         Text(String(format: "%.1fs", summaryDuration))
                             .font(.keisaku(14.5))
                             .monospacedDigit()
                             .foregroundStyle(Color.keisakuAccent)
+                        Spacer()
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
         }
