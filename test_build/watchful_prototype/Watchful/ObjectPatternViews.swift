@@ -420,10 +420,9 @@ struct ObjectPatternChart: View {
 
                         if shouldShow {
                             Rectangle()
-                                .fill(Color.white)
-                                .frame(width: 2, height: containerH)
-                                .shadow(color: .white.opacity(0.85), radius: 4)
-                                .offset(x: xPos - 1, y: 0)
+                                .fill(Color.keisakuSub)
+                                .frame(width: KeisakuStyle.strokeWidth, height: containerH)
+                                .offset(x: xPos - KeisakuStyle.strokeWidth / 2, y: 0)
                         }
                     }
                     .allowsHitTesting(false)
