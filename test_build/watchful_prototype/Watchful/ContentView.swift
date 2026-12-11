@@ -15,9 +15,16 @@ struct ContentView: View {
     @State private var minutes = 1
     @State private var seconds = 0
 
-    // Layout tracking for deterministic Object-card top snap
+    private enum AppTab {
+        case zazen
+        case zen
+    }
+
+    // Navigation & layout tracking
+    @State private var selectedTab: AppTab = .zazen
     @State private var intervalSectionHeight: CGFloat = 0
     @State private var strikeEditorExpanded: Bool = false
+    @State private var objectEditorExpanded: Bool = false
 
     // Sheets
     @State private var showWhyNote = false
@@ -118,29 +125,85 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Bottom Tab Navigation (Zazen & Zen)
+    // MARK: - Custom Bottom Dock Navigation (Circular Zazen | Start/Stop Pill | Circular Zen)
 
     private var tabRoot: some View {
-        TabView {
-            zazenTab
-                .tabItem {
-                    Label("Zazen", systemImage: "circle.inset.filled")
-                }
-
-            zenTab
-                .tabItem {
-                    Label("Zen", systemImage: "bell.and.waves.left.and.right")
-                }
+        ZStack {
+            if selectedTab == .zazen {
+                zazenTab
+            } else {
+                zenTab
+            }
+        }
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            customBottomDock
         }
     }
 
-    // MARK: - Tab 1: Zazen (Interval + Object)
+    private let dockButtonSize: CGFloat = 58
+
+    private var customBottomDock: some View {
+        HStack(spacing: 10) {
+            dockTabCircle(tab: .zazen, title: "Zazen", systemImage: "circle.inset.filled")
+
+            Group {
+                if selectedTab == .zazen {
+                    zazenPrimaryActionButton
+                } else {
+                    zenPrimaryActionButton
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: dockButtonSize, maxHeight: dockButtonSize)
+
+            dockTabCircle(tab: .zen, title: "Zen", systemImage: "bell.and.waves.left.and.right")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    private func dockTabCircle(tab: AppTab, title: String, systemImage: String) -> some View {
+        let isActive = selectedTab == tab
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                selectedTab = tab
+            }
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(isActive ? Color.keisakuAccent : Color.white.opacity(0.65))
+            .frame(width: dockButtonSize, height: dockButtonSize)
+            .background(
+                isActive
+                    ? Color(red: 44/255, green: 40/255, blue: 32/255).opacity(0.90)
+                    : Color(red: 34/255, green: 34/255, blue: 38/255).opacity(0.84),
+                in: Circle()
+            )
+            .overlay(
+                Circle()
+                    .strokeBorder(
+                        isActive ? Color.keisakuAccent.opacity(0.45) : Color.white.opacity(0.14),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+    }
+
+    // MARK: - Tab 1: Zazen (Strikes + Object)
 
     private var zazenTab: some View {
         GeometryReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 16) {
-                    // Section 1: Unsupported notice (if any) + Interval Card (with in-card running stats)
+                    // Section 1: Unsupported notice (if any) + Strikes Card (always open, grayscale when off)
                     VStack(spacing: 16) {
                         if !engine.isSupported {
                             zazenCard {
@@ -150,36 +213,39 @@ struct ContentView: View {
                             }
                         }
 
-                        // Strikes Card (separate gray container)
-                        zazenCard {
+                        // Strikes Card (separate gray container, always open)
+                        zazenCard(isOff: !intervalEnabled) {
                             VStack(spacing: 14) {
-                                Toggle("Strikes", isOn: $intervalEnabled)
-                                    .font(.headline)
-                                    .disabled(engine.state != .idle)
+                                Toggle(isOn: $intervalEnabled) {
+                                    Text("Strikes")
+                                        .font(.headline)
+                                        .foregroundStyle(intervalEnabled ? .primary : Color(red: 124/255, green: 124/255, blue: 128/255))
+                                }
+                                .disabled(engine.state != .idle)
 
                                 if (engine.state == .running || engine.state == .paused) && engine.isIntervalActive {
                                     Divider()
                                     zazenRunningStatsRows
                                 }
 
-                                if intervalEnabled {
+                                VStack(spacing: 14) {
                                     Divider()
 
                                     DurationSelector(hours: $hours, minutes: $minutes, seconds: $seconds)
-                                        .disabled(engine.state != .idle)
+                                        .disabled(engine.state != .idle || !intervalEnabled)
 
                                     Divider()
 
                                     HapticEditorView(
                                         store: intervalStore,
-                                        isDisabled: engine.state != .idle,
+                                        isDisabled: engine.state != .idle || !intervalEnabled,
                                         isPlaying: intervalPlayStart != nil,
                                         playStart: intervalPlayStart,
                                         playDuration: intervalPlayDuration,
                                         isLooping: false,
                                         summaryTitle: "Total Duration",
                                         summaryDuration: intervalStore.totalBurstDuration,
-                                        isCollapsible: true,
+                                        collapseMode: .entireEditor,
                                         isExpanded: $strikeEditorExpanded,
                                         onOpenPatterns: { showIntervalPatterns = true }
                                     )
@@ -201,6 +267,9 @@ struct ContentView: View {
                                         .padding(.top, 2)
                                     }
                                 }
+                                .saturation(intervalEnabled ? 1.0 : 0.0)
+                                .brightness(intervalEnabled ? 0.0 : -0.12)
+                                .disabled(!intervalEnabled)
                             }
                         }
                     }
@@ -210,18 +279,24 @@ struct ContentView: View {
                         intervalSectionHeight = newHeight
                     }
 
-                    // Section 2: Object Card (snaps cleanly to the top when scrolled into view) + Footer
+                    // Section 2: Object Card (always open, grayscale when off, snaps cleanly to top) + Footer
                     VStack(alignment: .leading, spacing: 12) {
-                        zazenCard {
+                        zazenCard(isOff: !objectEnabled) {
                             VStack(spacing: 14) {
-                                Toggle("Object", isOn: $objectEnabled)
-                                    .font(.headline)
-                                    .disabled(engine.state != .idle)
+                                Toggle(isOn: $objectEnabled) {
+                                    Text("Object")
+                                        .font(.headline)
+                                        .foregroundStyle(objectEnabled ? .primary : Color(red: 124/255, green: 124/255, blue: 128/255))
+                                }
+                                .disabled(engine.state != .idle)
 
-                                if objectEnabled {
+                                VStack(spacing: 14) {
                                     Divider()
                                     objectControlsView
                                 }
+                                .saturation(objectEnabled ? 1.0 : 0.0)
+                                .brightness(objectEnabled ? 0.0 : -0.12)
+                                .disabled(!objectEnabled)
                             }
                         }
 
@@ -235,9 +310,7 @@ struct ContentView: View {
                         .padding(.top, 4)
                     }
                     .frame(
-                        minHeight: (intervalEnabled && objectEnabled)
-                            ? max(0, proxy.size.height - (topCardMargin + zazenBottomMargin))
-                            : nil,
+                        minHeight: max(0, proxy.size.height - (topCardMargin + zazenBottomMargin)),
                         alignment: .top
                     )
                 }
@@ -248,21 +321,17 @@ struct ContentView: View {
             .scrollTargetBehavior(
                 ObjectTopSnapBehavior(
                     snapOffset: intervalSectionHeight + 16,
-                    isEnabled: intervalEnabled && objectEnabled
+                    isEnabled: true
                 )
             )
             .overlay(alignment: .top) {
                 topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            stickyZazenActionBar
-        }
     }
 
     private let topCardMargin: CGFloat = 22
-    private let zazenBottomMargin: CGFloat = 76
+    private let zazenBottomMargin: CGFloat = 56
 
     private var zazenRunningStatsRows: some View {
         VStack(spacing: 10) {
@@ -303,82 +372,72 @@ struct ContentView: View {
         .allowsHitTesting(false)
     }
 
-    private func zazenCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func zazenCard<Content: View>(isOff: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         content()
             .padding(16)
             .background(
-                Color(uiColor: .secondarySystemGroupedBackground),
+                isOff
+                    ? Color(red: 20/255, green: 20/255, blue: 22/255)
+                    : Color(uiColor: .secondarySystemGroupedBackground),
                 in: RoundedRectangle(cornerRadius: 26, style: .continuous)
             )
+            .animation(.easeInOut(duration: 0.2), value: isOff)
     }
 
-    private let stickyActionWidth: CGFloat = 224
-    private let stickyActionHeight: CGFloat = 52
-
-    private func stickyBottomBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        HStack {
-            Spacer(minLength: 0)
-            content()
-                .frame(width: stickyActionWidth, height: stickyActionHeight)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-    }
-
-    private var stickyZazenActionBar: some View {
-        stickyBottomBar {
-            if engine.state == .idle {
-                Button {
-                    zen.pauseForZazen()
-                    let config = ZazenSessionConfig(
-                        intervalEnabled: intervalEnabled && interval > 0,
-                        intervalSeconds: max(1, interval),
-                        intervalCues: intervalStore.cues,
-                        intervalCueDuration: intervalStore.duration,
-                        intervalCueGap: intervalStore.gap,
-                        intervalSharpness: Cue.defaultSharpness,
-                        objectEnabled: objectEnabled,
-                        objectCues: objectStore.cues,
-                        objectCueDuration: objectStore.duration,
-                        objectCueGap: objectStore.gap,
-                        objectIsSmooth: objectStore.isSmooth
+    @ViewBuilder
+    private var zazenPrimaryActionButton: some View {
+        if engine.state == .idle {
+            Button {
+                zen.pauseForZazen()
+                let config = ZazenSessionConfig(
+                    intervalEnabled: intervalEnabled && interval > 0,
+                    intervalSeconds: max(1, interval),
+                    intervalCues: intervalStore.cues,
+                    intervalCueDuration: intervalStore.duration,
+                    intervalCueGap: intervalStore.gap,
+                    intervalSharpness: Cue.defaultSharpness,
+                    objectEnabled: objectEnabled,
+                    objectCues: objectStore.cues,
+                    objectCueDuration: objectStore.duration,
+                    objectCueGap: objectStore.gap,
+                    objectIsSmooth: objectStore.isSmooth
+                )
+                engine.start(config: config)
+            } label: {
+                Text("Start")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        Color.keisakuAccent.opacity(canStartZazen ? 1.0 : 0.35),
+                        in: Capsule()
                     )
-                    engine.start(config: config)
-                } label: {
-                    Text("Start")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(
-                            Color.keisakuAccent.opacity(canStartZazen ? 1.0 : 0.35),
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-                .contentShape(Capsule())
-                .disabled(!canStartZazen)
-            } else {
-                Button {
-                    engine.stop()
-                    Task { await zen.resumeFromZazen() }
-                } label: {
-                    Text("Stop")
-                        .font(.headline)
-                        .foregroundStyle(Color.keisakuAccent)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(
-                            Color(uiColor: .secondarySystemGroupedBackground),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.keisakuAccent, lineWidth: 1.5)
-                        )
-                }
-                .buttonStyle(.plain)
-                .contentShape(Capsule())
+                    .shadow(color: .black.opacity(0.42), radius: 12, y: 6)
             }
+            .buttonStyle(.plain)
+            .contentShape(Capsule())
+            .disabled(!canStartZazen)
+        } else {
+            Button {
+                engine.stop()
+                Task { await zen.resumeFromZazen() }
+            } label: {
+                Text("Stop")
+                    .font(.headline)
+                    .foregroundStyle(Color.keisakuAccent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground).opacity(0.92),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.keisakuAccent, lineWidth: 1.5)
+                    )
+                    .shadow(color: .black.opacity(0.42), radius: 12, y: 6)
+            }
+            .buttonStyle(.plain)
+            .contentShape(Capsule())
         }
     }
 
@@ -400,13 +459,15 @@ struct ContentView: View {
 
             HapticEditorView(
                 store: objectStore,
-                isDisabled: engine.state != .idle,
+                isDisabled: engine.state != .idle || !objectEnabled,
                 isPlaying: engine.state == .running && engine.isObjectActive,
                 playStart: engine.objectLoopStart,
                 playDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration,
                 isLooping: true,
                 summaryTitle: "Loop Duration",
                 summaryDuration: objectStore.totalLoopDuration,
+                collapseMode: .slidersOnly,
+                isExpanded: $objectEditorExpanded,
                 onOpenPatterns: { showObjectPatterns = true }
             )
         }
@@ -535,56 +596,53 @@ struct ContentView: View {
                 topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            stickyZenActionBar
-        }
     }
 
-    private var stickyZenActionBar: some View {
+    @ViewBuilder
+    private var zenPrimaryActionButton: some View {
         let isZenPaused = zen.isEnabled && (zen.pausedForZazen || zen.isTemporarilyPaused)
 
-        return stickyBottomBar {
-            if !zen.isEnabled {
-                Button {
-                    Task { await zen.setEnabled(true) }
-                } label: {
-                    Text("Start")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.keisakuAccent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .contentShape(Capsule())
-            } else {
-                Button {
-                    Task {
-                        if isZenPaused {
-                            if !zen.pausedForZazen {
-                                await zen.resumeNow()
-                            }
-                        } else {
-                            await zen.setEnabled(false)
-                        }
-                    }
-                } label: {
-                    Text(isZenPaused ? "Paused" : "Stop")
-                        .font(.headline)
-                        .foregroundStyle(Color.keisakuAccent)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(
-                            Color(uiColor: .secondarySystemGroupedBackground),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.keisakuAccent, lineWidth: 1.5)
-                        )
-                }
-                .buttonStyle(.plain)
-                .contentShape(Capsule())
+        if !zen.isEnabled {
+            Button {
+                Task { await zen.setEnabled(true) }
+            } label: {
+                Text("Start")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.keisakuAccent, in: Capsule())
+                    .shadow(color: .black.opacity(0.42), radius: 12, y: 6)
             }
+            .buttonStyle(.plain)
+            .contentShape(Capsule())
+        } else {
+            Button {
+                Task {
+                    if isZenPaused {
+                        if !zen.pausedForZazen {
+                            await zen.resumeNow()
+                        }
+                    } else {
+                        await zen.setEnabled(false)
+                    }
+                }
+            } label: {
+                Text(isZenPaused ? "Paused" : "Stop")
+                    .font(.headline)
+                    .foregroundStyle(Color.keisakuAccent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground).opacity(0.92),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.keisakuAccent, lineWidth: 1.5)
+                    )
+                    .shadow(color: .black.opacity(0.42), radius: 12, y: 6)
+            }
+            .buttonStyle(.plain)
+            .contentShape(Capsule())
         }
     }
 

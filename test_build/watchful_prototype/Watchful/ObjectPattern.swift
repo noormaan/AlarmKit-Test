@@ -206,8 +206,8 @@ final class ObjectPatternStore: ObservableObject {
             self.cues = Array(savedCues.prefix(10)).map(snap10)
             self.duration = d.object(forKey: durationKey) != nil ? max(0.1, min(2.0, d.double(forKey: durationKey))) : first.duration
             self.gap = d.object(forKey: gapKey) != nil ? max(0.0, min(3.0, d.double(forKey: gapKey))) : first.gap
-            let savedSmooth = d.object(forKey: isSmoothKey) != nil ? d.bool(forKey: isSmoothKey) : first.isSmooth
-            self.isSmooth = allowSmooth ? savedSmooth : false
+            // Smooth is always the global launch default for Object mode.
+            self.isSmooth = allowSmooth ? true : false
             if let idStr = d.string(forKey: activeIDKey), let uuid = UUID(uuidString: idStr) {
                 self.activePatternID = loadedPatterns.contains(where: { $0.id == uuid }) ? uuid : nil
             } else {
@@ -218,7 +218,7 @@ final class ObjectPatternStore: ObservableObject {
             self.cues = first.cues
             self.duration = first.duration
             self.gap = first.gap
-            self.isSmooth = allowSmooth ? first.isSmooth : false
+            self.isSmooth = allowSmooth ? true : false
         }
     }
 

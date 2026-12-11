@@ -23,7 +23,15 @@ struct MiniPatternChart: View {
     }
 }
 
-// MARK: - Reusable Haptic Editor (used by both Zazen Interval and Zazen Object)
+// MARK: - Reusable Haptic Editor (used by both Zazen Strikes and Zazen Object)
+
+enum HapticEditorCollapseMode {
+    case none
+    /// Strikes: hides chart, sliders, and summary behind a top-right Edit button.
+    case entireEditor
+    /// Object: keeps chart visible, shows connected summary pill + Edit button below chart, hides 3 sliders under Edit.
+    case slidersOnly
+}
 
 struct HapticEditorView: View {
     @ObservedObject var store: ObjectPatternStore
@@ -35,7 +43,7 @@ struct HapticEditorView: View {
     let summaryTitle: String?
     let summaryDuration: TimeInterval
     var forceSmooth: Bool = false
-    var isCollapsible: Bool = false
+    var collapseMode: HapticEditorCollapseMode = .none
     @Binding var isExpanded: Bool
     let onOpenPatterns: () -> Void
 
@@ -49,7 +57,7 @@ struct HapticEditorView: View {
         summaryTitle: String? = nil,
         summaryDuration: TimeInterval = 0,
         forceSmooth: Bool = false,
-        isCollapsible: Bool = false,
+        collapseMode: HapticEditorCollapseMode = .none,
         isExpanded: Binding<Bool> = .constant(true),
         onOpenPatterns: @escaping () -> Void
     ) {
@@ -62,7 +70,7 @@ struct HapticEditorView: View {
         self.summaryTitle = summaryTitle
         self.summaryDuration = summaryDuration
         self.forceSmooth = forceSmooth
-        self.isCollapsible = isCollapsible
+        self.collapseMode = collapseMode
         self._isExpanded = isExpanded
         self.onOpenPatterns = onOpenPatterns
     }
@@ -107,29 +115,13 @@ struct HapticEditorView: View {
                             .stroke(Color.white.opacity(0.08), lineWidth: 1)
                     )
                     .disabled(isDisabled)
-                } else if isCollapsible {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.24)) {
-                            isExpanded.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("Edit")
-                                .font(.subheadline.weight(.semibold))
-                            Image(systemName: "chevron.down")
-                                .font(.caption.weight(.semibold))
-                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                        }
-                        .foregroundStyle(Color.keisakuAccent)
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 4)
-                    }
-                    .buttonStyle(.plain)
+                } else if collapseMode == .entireEditor {
+                    editExpandButton
                 }
             }
 
-            // Chart & Sliders (collapsed under Edit when isCollapsible is true)
-            if !isCollapsible || isExpanded {
+            // Chart (hidden when collapseMode == .entireEditor && !isExpanded; always visible for .slidersOnly & .none)
+            if collapseMode != .entireEditor || isExpanded {
                 ObjectPatternChart(
                     store: store,
                     isDisabled: isDisabled,
@@ -139,8 +131,37 @@ struct HapticEditorView: View {
                     isLooping: isLooping,
                     forceSmooth: forceSmooth
                 )
+            }
 
-                // Sliders: Strikes/Points, Duration (0.1-2.0s), Gap (0.1-3.0s)
+            // Object footer row right under chart: connected Loop Duration pill (left) + Edit toggle (right)
+            if collapseMode == .slidersOnly {
+                HStack(spacing: 8) {
+                    if let summaryTitle {
+                        HStack(spacing: 7) {
+                            Text(summaryTitle)
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                            Text(String(format: "%.1fs", summaryDuration))
+                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color.keisakuAccent)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color(red: 18/255, green: 18/255, blue: 20/255), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        )
+                    }
+
+                    Spacer()
+
+                    editExpandButton
+                }
+            }
+
+            // Sliders (shown when uncollapsed or expanded)
+            if collapseMode == .none || isExpanded {
                 VStack(spacing: 10) {
                     VStack(spacing: 4) {
                         HStack {
@@ -203,8 +224,8 @@ struct HapticEditorView: View {
                 }
                 .disabled(isDisabled)
 
-                // Optional Duration Summary Pill
-                if let summaryTitle {
+                // Full-width Duration Summary Pill for Strikes (entireEditor) and .none modes
+                if collapseMode != .slidersOnly, let summaryTitle {
                     HStack {
                         Text(summaryTitle)
                             .font(.subheadline)
@@ -219,6 +240,26 @@ struct HapticEditorView: View {
                 }
             }
         }
+    }
+
+    private var editExpandButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.24)) {
+                isExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("Edit")
+                    .font(.subheadline.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            }
+            .foregroundStyle(Color.keisakuAccent)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 4)
+        }
+        .buttonStyle(.plain)
     }
 
     private func stylePillButton(title: String, smoothValue: Bool) -> some View {
