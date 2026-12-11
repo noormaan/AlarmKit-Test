@@ -8,9 +8,9 @@ struct ContentView: View {
     @StateObject private var objectStore = ObjectPatternStore.makeObjectStore()
     @ObservedObject private var zen = ZenManager.shared
 
-    // Zazen Interval & Object defaults on every app launch
+    // Zazen Strikes & Object defaults on every app launch
     @State private var intervalEnabled: Bool = true
-    @State private var objectEnabled: Bool = false
+    @State private var objectEnabled: Bool = true
     @State private var hours = 0
     @State private var minutes = 1
     @State private var seconds = 0
@@ -284,9 +284,22 @@ struct ContentView: View {
                         zazenCard(isOff: !objectEnabled) {
                             VStack(spacing: 14) {
                                 Toggle(isOn: $objectEnabled) {
-                                    Text("Object")
-                                        .font(.headline)
-                                        .foregroundStyle(objectEnabled ? .primary : Color(red: 124/255, green: 124/255, blue: 128/255))
+                                    HStack(spacing: 8) {
+                                        Text("Object")
+                                            .font(.headline)
+                                            .foregroundStyle(objectEnabled ? .primary : Color(red: 124/255, green: 124/255, blue: 128/255))
+
+                                        if intervalEnabled && objectEnabled {
+                                            Text("Object stops for Strikes")
+                                                .font(.caption2.weight(.medium))
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.8)
+                                                .foregroundStyle(Color.keisakuAccent)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Color.keisakuAccent.opacity(0.14), in: Capsule())
+                                        }
+                                    }
                                 }
                                 .disabled(engine.state != .idle)
 
@@ -444,33 +457,19 @@ struct ContentView: View {
     // MARK: - Object Controls (inside Zazen Section)
 
     private var objectControlsView: some View {
-        VStack(spacing: 14) {
-            if intervalEnabled && objectEnabled {
-                Text("Strikes is On · Object stops for Total Duration of Strikes")
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .foregroundStyle(Color.keisakuAccent)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 10)
-                    .background(Color.keisakuAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
-            HapticEditorView(
-                store: objectStore,
-                isDisabled: engine.state != .idle || !objectEnabled,
-                isPlaying: engine.state == .running && engine.isObjectActive,
-                playStart: engine.objectLoopStart,
-                playDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration,
-                isLooping: true,
-                summaryTitle: "Loop Duration",
-                summaryDuration: objectStore.totalLoopDuration,
-                collapseMode: .slidersOnly,
-                isExpanded: $objectEditorExpanded,
-                onOpenPatterns: { showObjectPatterns = true }
-            )
-        }
+        HapticEditorView(
+            store: objectStore,
+            isDisabled: engine.state != .idle || !objectEnabled,
+            isPlaying: engine.state == .running && engine.isObjectActive,
+            playStart: engine.objectLoopStart,
+            playDuration: engine.activeConfig?.objectLoopDuration ?? objectStore.totalLoopDuration,
+            isLooping: true,
+            summaryTitle: "Loop Duration",
+            summaryDuration: objectStore.totalLoopDuration,
+            collapseMode: .slidersOnly,
+            isExpanded: $objectEditorExpanded,
+            onOpenPatterns: { showObjectPatterns = true }
+        )
     }
 
     // MARK: - Tab 2: Zen (Daily Mode)
