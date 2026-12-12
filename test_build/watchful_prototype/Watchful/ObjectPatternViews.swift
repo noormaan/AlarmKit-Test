@@ -531,21 +531,30 @@ struct ObjectPatternChart: View {
 
         let curvePath: Path = {
             guard count > 0 else { return Path() }
-            var extended: [CGPoint] = []
-            extended.append(CGPoint(x: pts[count - 1].x - usableW, y: pts[count - 1].y))
-            extended.append(contentsOf: pts)
-            extended.append(CGPoint(x: pts[0].x + usableW, y: pts[0].y))
+            func mid(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+                CGPoint(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5)
+            }
+            func periodicPt(_ index: Int) -> CGPoint {
+                let wrapped = ((index % count) + count) % count
+                let cycle = Int(floor(Double(index) / Double(count)))
+                return CGPoint(
+                    x: pts[wrapped].x + CGFloat(cycle) * usableW,
+                    y: pts[wrapped].y
+                )
+            }
 
-            var p = Path()
-            p.move(to: extended[0])
             let minY = topOffset
             let maxY = topOffset + canvasHeight
+            var p = Path()
 
-            for i in 0..<(extended.count - 1) {
-                let p0 = extended[max(0, i - 1)]
-                let p1 = extended[i]
-                let p2 = extended[i + 1]
-                let p3 = extended[min(extended.count - 1, i + 2)]
+            // Segment indices from -1 (wrapped last -> first) through count - 1 (last -> wrapped first).
+            // Splitting the first and last periodic segments at t = 0.5 trims the curve cleanly
+            // to the exact left/right edges of the chart grid lines with true rounded end caps.
+            for seg in -1..<count {
+                let p0 = periodicPt(seg - 1)
+                let p1 = periodicPt(seg)
+                let p2 = periodicPt(seg + 1)
+                let p3 = periodicPt(seg + 2)
 
                 let cp1 = CGPoint(
                     x: p1.x + (p2.x - p0.x) / 6.0,
@@ -555,7 +564,27 @@ struct ObjectPatternChart: View {
                     x: p2.x - (p3.x - p1.x) / 6.0,
                     y: max(minY, min(maxY, p2.y - (p3.y - p1.y) / 6.0))
                 )
-                p.addCurve(to: p2, control1: cp1, control2: cp2)
+
+                if seg == -1 {
+                    let m01 = mid(p1, cp1)
+                    let m12 = mid(cp1, cp2)
+                    let m23 = mid(cp2, p2)
+                    let m012 = mid(m01, m12)
+                    let m123 = mid(m12, m23)
+                    let startEdge = mid(m012, m123)
+                    p.move(to: startEdge)
+                    p.addCurve(to: p2, control1: m123, control2: m23)
+                } else if seg == count - 1 {
+                    let m01 = mid(p1, cp1)
+                    let m12 = mid(cp1, cp2)
+                    let m23 = mid(cp2, p2)
+                    let m012 = mid(m01, m12)
+                    let m123 = mid(m12, m23)
+                    let endEdge = mid(m012, m123)
+                    p.addCurve(to: endEdge, control1: m01, control2: m012)
+                } else {
+                    p.addCurve(to: p2, control1: cp1, control2: cp2)
+                }
             }
             return p
         }()
