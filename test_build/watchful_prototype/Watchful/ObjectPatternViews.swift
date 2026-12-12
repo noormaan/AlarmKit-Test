@@ -375,6 +375,7 @@ struct ObjectPatternChart: View {
     var forceSmooth: Bool = false
 
     @State private var activeDragIndex: Int?
+    @State private var dragStartIntensity: Int?
     @State private var selectionFeedback = UISelectionFeedbackGenerator()
 
     private let chartPadding: CGFloat = KeisakuStyle.chartPadding
@@ -433,25 +434,29 @@ struct ObjectPatternChart: View {
             }
             .contentShape(Rectangle())
             .highPriorityGesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 8)
                     .onChanged { value in
                         guard !isDisabled, !store.cues.isEmpty else { return }
                         let count = store.cues.count
-                        let localX = value.location.x - chartPadding
                         let colIndex: Int
-                        if let existing = activeDragIndex {
+                        let startIntensity: Int
+                        if let existing = activeDragIndex, let existingStart = dragStartIntensity {
                             colIndex = existing
+                            startIntensity = existingStart
                         } else {
-                            let raw = Int(floor((localX / usableW) * CGFloat(count)))
+                            let startX = value.startLocation.x - chartPadding
+                            let raw = Int(floor((startX / usableW) * CGFloat(count)))
                             colIndex = max(0, min(count - 1, raw))
+                            startIntensity = store.cues[colIndex]
                             activeDragIndex = colIndex
+                            dragStartIntensity = startIntensity
                             selectionFeedback.prepare()
                         }
 
-                        let localY = value.location.y - chartPadding
-                        let relY = 1.0 - (localY / canvasHeight)
-                        let clamped = max(0.0, min(1.0, relY))
-                        let snapped = Int((clamped * 10.0).rounded()) * 10
+                        // Slide-only relative vertical adjustment so taps never jump blocks or points.
+                        let deltaPct = (-value.translation.height / canvasHeight) * 100.0
+                        let clamped = max(0.0, min(100.0, Double(startIntensity) + deltaPct))
+                        let snapped = Int((clamped / 10.0).rounded(.toNearestOrAwayFromZero)) * 10
                         if store.cues[colIndex] != snapped {
                             selectionFeedback.selectionChanged()
                             selectionFeedback.prepare()
@@ -460,6 +465,7 @@ struct ObjectPatternChart: View {
                     }
                     .onEnded { _ in
                         activeDragIndex = nil
+                        dragStartIntensity = nil
                     }
             )
         }

@@ -200,6 +200,9 @@ struct KeisakuSlider: View {
     var isDisabled: Bool = false
 
     @Environment(\.isEnabled) private var envEnabled
+    @State private var dragStartValue: Double?
+    @State private var isHorizontalDragging = false
+    @State private var gestureRejected = false
     @State private var selectionFeedback = UISelectionFeedbackGenerator()
 
     private var effectivelyDisabled: Bool { isDisabled || !envEnabled }
@@ -222,8 +225,11 @@ struct KeisakuSlider: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .strokeBorder(Color.keisakuStrokeMuted, lineWidth: KeisakuStyle.strokeWidth)
-                    .background(Color.clear)
+                    .fill(Color.keisakuChartBg)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                    )
 
                 Circle()
                     .fill(effectivelyDisabled ? Color.keisakuGrey : Color.keisakuAccent)
@@ -232,26 +238,42 @@ struct KeisakuSlider: View {
             }
             .frame(width: geo.size.width, height: trackHeight)
             .contentShape(Rectangle())
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 0)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
                     .onChanged { drag in
-                        guard !effectivelyDisabled else { return }
-                        let rawX = drag.location.x - inset - knobSize / 2.0
-                        let fraction = max(0, min(1, rawX / usableTravel))
+                        guard !effectivelyDisabled, !gestureRejected else { return }
+                        if !isHorizontalDragging {
+                            // Slide-only: require horizontal slide intent so taps and vertical scrolls never move the knob.
+                            if abs(drag.translation.width) >= abs(drag.translation.height) {
+                                isHorizontalDragging = true
+                                dragStartValue = value
+                                selectionFeedback.prepare()
+                            } else {
+                                gestureRejected = true
+                                return
+                            }
+                        }
+                        guard let startVal = dragStartValue else { return }
                         let span = range.upperBound - range.lowerBound
-                        let rawValue = range.lowerBound + Double(fraction) * span
+                        let deltaValue = Double(drag.translation.width / usableTravel) * span
+                        let rawValue = max(range.lowerBound, min(range.upperBound, startVal + deltaValue))
                         let snapped: Double
                         if step > 0 {
                             let steps = ((rawValue - range.lowerBound) / step).rounded()
                             snapped = max(range.lowerBound, min(range.upperBound, range.lowerBound + steps * step))
                         } else {
-                            snapped = max(range.lowerBound, min(range.upperBound, rawValue))
+                            snapped = rawValue
                         }
                         if abs(snapped - value) > 0.0001 {
                             selectionFeedback.selectionChanged()
                             selectionFeedback.prepare()
                             value = snapped
                         }
+                    }
+                    .onEnded { _ in
+                        isHorizontalDragging = false
+                        gestureRejected = false
+                        dragStartValue = nil
                     }
             )
             .onAppear {

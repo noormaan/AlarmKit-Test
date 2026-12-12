@@ -29,29 +29,16 @@ private struct HorizontalRulerRow: View {
         HStack(spacing: 0) {
             ForEach(offsets, id: \.self) { offset in
                 let displayVal = ((value + offset) % 60 + 60) % 60
-                Button {
-                    guard isEnabled, offset != 0 else { return }
-                    onWillChange()
-                    selectionFeedback.selectionChanged()
-                    selectionFeedback.prepare()
-                    withAnimation(.easeOut(duration: 0.14)) {
-                        value = displayVal
-                    }
-                } label: {
-                    let fSize = fontSize(for: offset)
-                    Text(String(format: "%02d", displayVal))
-                        .keisakuFont(fSize, weight: .light, tracking: .number, fixed: true)
-                        .monospacedDigit()
-                        .foregroundStyle(color(for: offset))
-                        .opacity(opacity(for: offset))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, style == .minutes ? 2 : 3)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!isEnabled)
+                let fSize = fontSize(for: offset)
+                Text(String(format: "%02d", displayVal))
+                    .keisakuFont(fSize, weight: .light, tracking: .number, fixed: true)
+                    .monospacedDigit()
+                    .foregroundStyle(color(for: offset))
+                    .opacity(opacity(for: offset))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, style == .minutes ? 2 : 3)
             }
         }
         .frame(height: style == .minutes ? 40 : 28)
