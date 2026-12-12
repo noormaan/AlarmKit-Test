@@ -17,6 +17,7 @@ struct MenuBentoView: View {
     let bottomScrollMargin: CGFloat
     let onOpenIntervalPatterns: () -> Void
     let onOpenObjectPatterns: () -> Void
+    let onOpenReading: () -> Void
     let onDismissMenu: () -> Void
 
     @State private var questionText: String = ""
@@ -69,10 +70,16 @@ struct MenuBentoView: View {
                         }
                 )
 
-                // Row 1 (2×1): Library
-                bentoPlaceholderTile(title: "Library")
-                    .frame(maxWidth: .infinity)
-                    .frame(height: dims.rowH)
+                // Row 1 (2×1): Reading
+                Button {
+                    isAskFocused = false
+                    onOpenReading()
+                } label: {
+                    bentoPlaceholderTile(title: "Reading")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: dims.rowH)
+                }
+                .buttonStyle(.plain)
 
                 // Rows 2–3: Masters (1×2) | Astrology (1×1) + Raking (1×1)
                 HStack(spacing: bentoGap) {

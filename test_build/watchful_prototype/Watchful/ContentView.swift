@@ -20,9 +20,14 @@ struct ContentView: View {
         case zen
     }
 
+    private enum MenuSection {
+        case reading
+    }
+
     // Navigation & layout tracking
     @State private var selectedTab: AppTab = .zazen
     @State private var isMenuOpen: Bool = false
+    @State private var activeMenuSection: MenuSection? = nil
     @State private var tabTransitionEdge: Edge = .trailing
     @State private var intervalSectionHeight: CGFloat = 0
     @State private var zazenCombinedHeight: CGFloat = 636
@@ -166,6 +171,7 @@ struct ContentView: View {
         let feedback = UIImpactFeedbackGenerator(style: .light)
         feedback.impactOccurred()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            if !open { activeMenuSection = nil }
             isMenuOpen = open
         }
     }
@@ -175,22 +181,41 @@ struct ContentView: View {
             ZStack(alignment: .bottom) {
                 Group {
                     if isMenuOpen {
-                        MenuBentoView(
-                            intervalEnabled: $intervalEnabled,
-                            objectEnabled: $objectEnabled,
-                            isSessionRunning: engine.state != .idle,
-                            minutes: minutes,
-                            seconds: seconds,
-                            intervalStore: intervalStore,
-                            objectStore: objectStore,
-                            referenceCombinedHeight: zazenCombinedHeight,
-                            topSafeAreaInset: rootProxy.safeAreaInsets.top,
-                            bottomScrollMargin: dockClearanceMargin,
-                            onOpenIntervalPatterns: { showIntervalPatterns = true },
-                            onOpenObjectPatterns: { showObjectPatterns = true },
-                            onDismissMenu: { setMenuOpen(false) }
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        if activeMenuSection == .reading {
+                            ReadingView(
+                                referenceCombinedHeight: zazenCombinedHeight,
+                                topSafeAreaInset: rootProxy.safeAreaInsets.top,
+                                bottomScrollMargin: dockClearanceMargin,
+                                onBackToMenu: {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                                        activeMenuSection = nil
+                                    }
+                                }
+                            )
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        } else {
+                            MenuBentoView(
+                                intervalEnabled: $intervalEnabled,
+                                objectEnabled: $objectEnabled,
+                                isSessionRunning: engine.state != .idle,
+                                minutes: minutes,
+                                seconds: seconds,
+                                intervalStore: intervalStore,
+                                objectStore: objectStore,
+                                referenceCombinedHeight: zazenCombinedHeight,
+                                topSafeAreaInset: rootProxy.safeAreaInsets.top,
+                                bottomScrollMargin: dockClearanceMargin,
+                                onOpenIntervalPatterns: { showIntervalPatterns = true },
+                                onOpenObjectPatterns: { showObjectPatterns = true },
+                                onOpenReading: {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                                        activeMenuSection = .reading
+                                    }
+                                },
+                                onDismissMenu: { setMenuOpen(false) }
+                            )
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                     } else {
                         ZStack {
                             if selectedTab == .zazen {
