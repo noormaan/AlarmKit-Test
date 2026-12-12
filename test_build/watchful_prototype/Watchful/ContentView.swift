@@ -27,7 +27,6 @@ struct ContentView: View {
     @State private var objectEditorExpanded: Bool = false
 
     // Sheets
-    @State private var showWhyNote = false
     @State private var showZenQuickControls = false
     @State private var showZenTitles = false
     @State private var showIntervalPatterns = false
@@ -75,7 +74,7 @@ struct ContentView: View {
     }
 
     private var anySheetPresented: Bool {
-        showWhyNote || showZenQuickControls || showZenTitles || showIntervalPatterns || showObjectPatterns
+        showZenQuickControls || showZenTitles || showIntervalPatterns || showObjectPatterns
     }
 
     private var intervalPlayStart: Date? {
@@ -99,9 +98,6 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.35), value: engine.isDimmed)
         .statusBarHidden(engine.isDimmed)
         .persistentSystemOverlays(engine.isDimmed ? .hidden : .automatic)
-        .sheet(isPresented: $showWhyNote) {
-            whySheet
-        }
         .sheet(isPresented: $showZenQuickControls) {
             zenQuickControlSheet
         }
@@ -350,18 +346,12 @@ struct ContentView: View {
                             }
                         }
 
-                        Button {
-                            showWhyNote = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "info.circle")
-                                    .font(.system(size: 11, weight: .light))
-                                Text("Why keep the screen on?")
-                                    .keisakuFont(10.5)
-                            }
-                            .foregroundStyle(Color.keisakuSub)
+                        HStack(spacing: 5) {
+                            Text("Swipe up for Menu")
+                                .keisakuFont(10.5)
+                            KeisakuChevron(color: .keisakuSub, rotated: true)
                         }
-                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.keisakuSub)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 4)
                     }
@@ -914,42 +904,6 @@ struct ContentView: View {
             }
         }
         .presentationDetents([.medium])
-    }
-
-    // MARK: - Info Sheet
-
-    private var whySheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Haptics need the app on screen")
-                        .keisakuFont(18, weight: .regular)
-                        .foregroundStyle(Color.keisakuText)
-                    Text("""
-                    On iPhone, custom haptics stop as soon as the app leaves the screen. If you lock \
-                    the phone or switch apps during Zazen, strikes will not fire.
-
-                    That is why Keisaku keeps the screen awake during Zazen, and blacks it out after \
-                    10 seconds of no touch instead. On OLED iPhones those black pixels are genuinely off, \
-                    so the session stays cheap.
-
-                    Tap the screen any time to bring the controls back.
-                    """)
-                    .keisakuFont(14.5)
-                    .foregroundStyle(Color.keisakuSub)
-                    .lineSpacing(4)
-                }
-                .padding()
-            }
-            .navigationTitle("About Zazen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showWhyNote = false }
-                        .keisakuFont(14.5, weight: .regular)
-                }
-            }
-        }
     }
 }
 
