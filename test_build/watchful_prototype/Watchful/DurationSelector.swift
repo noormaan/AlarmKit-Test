@@ -178,6 +178,7 @@ private struct HorizontalRulerRow: View {
                             // Decide axis once at drag start so taps & vertical scrolls never move the ruler.
                             if abs(drag.translation.width) > abs(drag.translation.height) * 1.15 {
                                 isHorizontalDragging = true
+                                KeisakuHorizontalSwipeLock.lock()
                                 dragStartValue = value
                                 selectionFeedback.prepare()
                             } else {
@@ -203,6 +204,9 @@ private struct HorizontalRulerRow: View {
                     }
                     .onEnded { drag in
                         defer {
+                            if isHorizontalDragging {
+                                KeisakuHorizontalSwipeLock.unlockDeferred()
+                            }
                             isHorizontalDragging = false
                             gestureRejected = false
                             dragStartValue = nil

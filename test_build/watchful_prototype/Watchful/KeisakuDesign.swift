@@ -148,13 +148,14 @@ struct KeisakuChevron: View {
 struct KeisakuToggle: View {
     @Binding var isOn: Bool
     var isDisabled: Bool = false
+    var isCompact: Bool = false
 
     @Environment(\.isEnabled) private var envEnabled
     private var effectivelyDisabled: Bool { isDisabled || !envEnabled }
 
     var body: some View {
-        let w = KeisakuStyle.toggleWidth
-        let h = KeisakuStyle.toggleHeight
+        let w: CGFloat = isCompact ? 40 : KeisakuStyle.toggleWidth
+        let h: CGFloat = isCompact ? 22 : KeisakuStyle.toggleHeight
         let knobSize = h - 8.0
         let travel = (w - h) / 2.0
 
@@ -188,6 +189,23 @@ struct KeisakuToggle: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+// MARK: - Horizontal Gesture Coordination (prevents tab swipe during slider/ruler drags)
+
+enum KeisakuHorizontalSwipeLock {
+    private static var activeCount = 0
+    static var isLocked: Bool { activeCount > 0 }
+
+    static func lock() {
+        activeCount += 1
+    }
+
+    static func unlockDeferred() {
+        DispatchQueue.main.async {
+            activeCount = max(0, activeCount - 1)
+        }
     }
 }
 
@@ -232,7 +250,14 @@ struct KeisakuSlider: View {
                     )
 
                 Circle()
-                    .fill(effectivelyDisabled ? Color.keisakuGrey : Color.keisakuAccent)
+                    .fill(Color.keisakuChartBg)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                effectivelyDisabled ? Color.keisakuGrey : Color.keisakuAccent,
+                                lineWidth: KeisakuStyle.strokeWidth
+                            )
+                    )
                     .frame(width: knobSize, height: knobSize)
                     .offset(x: knobX)
             }
@@ -246,6 +271,7 @@ struct KeisakuSlider: View {
                             // Slide-only: require horizontal slide intent so taps and vertical scrolls never move the knob.
                             if abs(drag.translation.width) >= abs(drag.translation.height) {
                                 isHorizontalDragging = true
+                                KeisakuHorizontalSwipeLock.lock()
                                 dragStartValue = value
                                 selectionFeedback.prepare()
                             } else {
@@ -271,6 +297,9 @@ struct KeisakuSlider: View {
                         }
                     }
                     .onEnded { _ in
+                        if isHorizontalDragging {
+                            KeisakuHorizontalSwipeLock.unlockDeferred()
+                        }
                         isHorizontalDragging = false
                         gestureRejected = false
                         dragStartValue = nil
@@ -298,32 +327,93 @@ struct KeisakuSlider: View {
     }
 }
 
-// MARK: - Thin Japanese Kanji Dock Icons (坐禅 & 禅)
+// MARK: - Outline Dock Icons (25% Crescent Moon for Zazen & 12-Ray Sun for Zen)
 
-struct KeisakuKanjiDockIcon: View {
-    let kanji: String
-    let size: CGFloat
+struct KeisakuCrescentMoonShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 24.0
+        let ox = rect.midX - 12.0 * s
+        let oy = rect.midY - 12.0 * s
 
-    var body: some View {
-        Text(kanji)
-            .font(.system(size: size, weight: .thin))
-            .tracking(kanji.count > 1 ? 0.3 : 0)
-            .environment(\.locale, Locale(identifier: "ja_JP"))
-            .frame(height: 20)
-            .lineLimit(1)
-            .fixedSize()
+        // 25% crescent: outer R=8 at (14.2, 12), inner r=10 at (20.2, 12) -> width 4 = 25% of 16 diameter.
+        var base = Path()
+        let outerCenter = CGPoint(x: 14.2, y: 12.0)
+        let innerCenter = CGPoint(x: 20.2, y: 12.0)
+        let innerHalfAngle = atan2(8.0, -6.0) // ~126.87 deg
+
+        base.addArc(
+            center: outerCenter,
+            radius: 8.0,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(90),
+            clockwise: true
+        )
+        base.addArc(
+            center: innerCenter,
+            radius: 10.0,
+            startAngle: .radians(innerHalfAngle),
+            endAngle: .radians(2.0 * .pi - innerHalfAngle),
+            clockwise: false
+        )
+        base.closeSubpath()
+
+        // Rotate -28° around (12, 12), nudge +0.8y for optical centering, then scale into rect.
+        var transform = CGAffineTransform.identity
+        transform = transform.translatedBy(x: ox, y: oy)
+        transform = transform.scaledBy(x: s, y: s)
+        transform = transform.translatedBy(x: 12.0, y: 12.8)
+        transform = transform.rotated(by: -28.0 * .pi / 180.0)
+        transform = transform.translatedBy(x: -12.0, y: -12.0)
+
+        return base.applying(transform)
+    }
+}
+
+struct KeisakuSunRaysShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 24.0
+        let cx = rect.midX
+        let cy = rect.midY
+        let rIn = 4.6 * s
+        let rOut = 9.2 * s
+
+        var path = Path()
+        for i in 0..<12 {
+            let angle = (Double(i) * 30.0 - 90.0) * .pi / 180.0
+            let cosA = CGFloat(cos(angle))
+            let sinA = CGFloat(sin(angle))
+            path.move(to: CGPoint(x: cx + rIn * cosA, y: cy + rIn * sinA))
+            path.addLine(to: CGPoint(x: cx + rOut * cosA, y: cy + rOut * sinA))
+        }
+        return path
     }
 }
 
 struct ZazenDockIcon: View {
     var body: some View {
-        KeisakuKanjiDockIcon(kanji: "坐禅", size: 14.5)
+        KeisakuCrescentMoonShape()
+            .stroke(
+                style: StrokeStyle(
+                    lineWidth: KeisakuStyle.strokeWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: 20, height: 20)
     }
 }
 
 struct ZenDockIcon: View {
     var body: some View {
-        KeisakuKanjiDockIcon(kanji: "禅", size: 18)
+        KeisakuSunRaysShape()
+            .stroke(
+                style: StrokeStyle(
+                    lineWidth: KeisakuStyle.strokeWidth,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: 20, height: 20)
     }
 }
 

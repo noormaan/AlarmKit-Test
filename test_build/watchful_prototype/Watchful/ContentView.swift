@@ -22,7 +22,10 @@ struct ContentView: View {
 
     // Navigation & layout tracking
     @State private var selectedTab: AppTab = .zazen
+    @State private var isMenuOpen: Bool = false
+    @State private var tabTransitionEdge: Edge = .trailing
     @State private var intervalSectionHeight: CGFloat = 0
+    @State private var zazenCombinedHeight: CGFloat = 636
     @State private var strikeEditorExpanded: Bool = false
     @State private var objectEditorExpanded: Bool = false
 
@@ -134,54 +137,191 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Custom Bottom Dock Navigation (Circular Zazen | Start/Stop Pill | Circular Zen)
+    // MARK: - Custom Bottom Dock Navigation (Circular Zazen | Wiper + Start/Stop Pill | Circular Zen)
+
+    private var dockClearanceMargin: CGFloat {
+        // Dock (56) + bottom pad (8) + wiper & gap (26) + resting gap above wiper (14)
+        KeisakuStyle.dockHeight + 8 + 26 + KeisakuStyle.cardGap
+    }
+
+    private func switchTab(to tab: AppTab) {
+        if isMenuOpen {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                isMenuOpen = false
+                selectedTab = tab
+            }
+            return
+        }
+        guard tab != selectedTab else { return }
+        tabTransitionEdge = (tab == .zen) ? .trailing : .leading
+        let feedback = UISelectionFeedbackGenerator()
+        feedback.selectionChanged()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            selectedTab = tab
+        }
+    }
+
+    private func setMenuOpen(_ open: Bool) {
+        guard isMenuOpen != open else { return }
+        let feedback = UIImpactFeedbackGenerator(style: .light)
+        feedback.impactOccurred()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            isMenuOpen = open
+        }
+    }
 
     private var tabRoot: some View {
-        ZStack {
-            if selectedTab == .zazen {
-                zazenTab
-            } else {
-                zenTab
+        GeometryReader { rootProxy in
+            ZStack(alignment: .bottom) {
+                Group {
+                    if isMenuOpen {
+                        MenuBentoView(
+                            intervalEnabled: $intervalEnabled,
+                            objectEnabled: $objectEnabled,
+                            isSessionRunning: engine.state != .idle,
+                            minutes: minutes,
+                            seconds: seconds,
+                            intervalStore: intervalStore,
+                            objectStore: objectStore,
+                            referenceCombinedHeight: zazenCombinedHeight,
+                            topSafeAreaInset: rootProxy.safeAreaInsets.top,
+                            bottomScrollMargin: dockClearanceMargin,
+                            onOpenIntervalPatterns: { showIntervalPatterns = true },
+                            onOpenObjectPatterns: { showObjectPatterns = true },
+                            onDismissMenu: { setMenuOpen(false) }
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if selectedTab == .zazen {
+                        zazenTab
+                            .transition(
+                                .asymmetric(
+                                    insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
+                                    removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                                )
+                            )
+                    } else {
+                        zenTab
+                            .transition(
+                                .asymmetric(
+                                    insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
+                                    removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                                )
+                            )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 36)
+                        .onEnded { value in
+                            guard !isMenuOpen, !KeisakuHorizontalSwipeLock.isLocked else { return }
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > 48, abs(dx) > abs(dy) * 1.4 else { return }
+                            if dx < 0 && selectedTab == .zazen {
+                                switchTab(to: .zen)
+                            } else if dx > 0 && selectedTab == .zen {
+                                switchTab(to: .zazen)
+                            }
+                        }
+                )
+
+                // Bottom scroll fade from top of wiper down to canvas bottom edge
+                bottomNavigationGradient(bottomInset: rootProxy.safeAreaInsets.bottom)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+
+                customBottomDock
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
             }
+            .background(Color.keisakuBackground.ignoresSafeArea())
         }
-        .background(Color.keisakuBackground.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            customBottomDock
-        }
+    }
+
+    private func bottomNavigationGradient(bottomInset: CGFloat) -> some View {
+        LinearGradient(
+            stops: [
+                .init(color: Color.keisakuBackground.opacity(0.0), location: 0.0),
+                .init(color: Color.keisakuBackground.opacity(0.65), location: 0.22),
+                .init(color: Color.keisakuBackground.opacity(0.92), location: 0.45),
+                .init(color: Color.keisakuBackground.opacity(1.0), location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: bottomInset + 8 + dockButtonSize + 32)
+        .frame(maxWidth: .infinity)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
     }
 
     private let dockButtonSize: CGFloat = KeisakuStyle.dockHeight
 
     private var customBottomDock: some View {
-        HStack(spacing: KeisakuStyle.dockGap) {
+        HStack(alignment: .bottom, spacing: KeisakuStyle.dockGap) {
             dockTabCircle(tab: .zazen, title: "Zazen") {
                 ZazenDockIcon()
             }
 
-            Group {
-                if selectedTab == .zazen {
-                    zazenPrimaryActionButton
-                } else {
-                    zenPrimaryActionButton
+            VStack(spacing: 6) {
+                menuDockWiper
+
+                Group {
+                    if selectedTab == .zazen {
+                        zazenPrimaryActionButton
+                    } else {
+                        zenPrimaryActionButton
+                    }
                 }
+                .frame(maxWidth: .infinity, minHeight: dockButtonSize, maxHeight: dockButtonSize)
             }
-            .frame(maxWidth: .infinity, minHeight: dockButtonSize, maxHeight: dockButtonSize)
+            .frame(maxWidth: .infinity)
 
             dockTabCircle(tab: .zen, title: "Zen") {
                 ZenDockIcon()
             }
         }
         .padding(.horizontal, KeisakuStyle.sideMargin)
-        .padding(.top, 8)
+        .padding(.top, 4)
         .padding(.bottom, 8)
+    }
+
+    private var menuDockWiper: some View {
+        let label = isMenuOpen
+            ? (selectedTab == .zazen ? "Swipe down for Zazen" : "Swipe down for Zen")
+            : "Swipe up for Menu"
+
+        return HStack(spacing: 5) {
+            Text(label)
+                .keisakuFont(10.5)
+            KeisakuChevron(color: .keisakuSub, rotated: !isMenuOpen)
+        }
+        .foregroundStyle(Color.keisakuSub)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            setMenuOpen(!isMenuOpen)
+        }
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 12)
+                .onEnded { value in
+                    let dy = value.translation.height
+                    if !isMenuOpen && dy < -18 {
+                        setMenuOpen(true)
+                    } else if isMenuOpen && dy > 18 {
+                        setMenuOpen(false)
+                    }
+                }
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
     }
 
     private func dockTabCircle<Icon: View>(tab: AppTab, title: String, @ViewBuilder icon: () -> Icon) -> some View {
         let isActive = selectedTab == tab
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                selectedTab = tab
-            }
+            switchTab(to: tab)
         } label: {
             VStack(spacing: 1.5) {
                 icon()
@@ -309,65 +449,57 @@ struct ContentView: View {
                         intervalSectionHeight = newHeight
                     }
 
-                    // Section 2: Object Card (always open; toggling off changes only toggle color) + Footer
-                    VStack(alignment: .leading, spacing: 12) {
-                        zazenCard {
-                            VStack(spacing: KeisakuStyle.rowGap) {
-                                HStack(spacing: 8) {
-                                    Text("Object")
-                                        .keisakuFont(20)
-                                        .foregroundStyle(Color.keisakuText)
+                    // Section 2: Object Card (always open; toggling off changes only toggle color)
+                    zazenCard {
+                        VStack(spacing: KeisakuStyle.rowGap) {
+                            HStack(spacing: 8) {
+                                Text("Object")
+                                    .keisakuFont(20)
+                                    .foregroundStyle(Color.keisakuText)
 
-                                    if intervalEnabled && objectEnabled {
-                                        Text("Object stops for Strikes")
-                                            .keisakuFont(10.5)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.85)
-                                            .foregroundStyle(Color.keisakuSub)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 3)
-                                            .overlay(
-                                                Capsule()
-                                                    .strokeBorder(
-                                                        Color.keisakuStrokeMuted,
-                                                        lineWidth: KeisakuStyle.strokeWidth
-                                                    )
-                                            )
-                                    }
-
-                                    Spacer()
-
-                                    KeisakuToggle(isOn: $objectEnabled, isDisabled: engine.state != .idle)
+                                if intervalEnabled && objectEnabled {
+                                    Text("Object stops for Strikes")
+                                        .keisakuFont(10.5)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                        .foregroundStyle(Color.keisakuSub)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3)
+                                        .overlay(
+                                            Capsule()
+                                                .strokeBorder(
+                                                    Color.keisakuStrokeMuted,
+                                                    lineWidth: KeisakuStyle.strokeWidth
+                                                )
+                                        )
                                 }
 
-                                KeisakuDivider()
+                                Spacer()
 
-                                objectControlsView
+                                KeisakuToggle(isOn: $objectEnabled, isDisabled: engine.state != .idle)
                             }
-                        }
 
-                        HStack(spacing: 5) {
-                            Text("Swipe up for Menu")
-                                .keisakuFont(10.5)
-                            KeisakuChevron(color: .keisakuSub, rotated: true)
+                            KeisakuDivider()
+
+                            objectControlsView
                         }
-                        .foregroundStyle(Color.keisakuSub)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
                     }
-                    .frame(
-                        minHeight: max(0, proxy.size.height - (topCardMargin + zazenBottomMargin)),
-                        alignment: .top
-                    )
+                }
+                .onGeometryChange(for: CGFloat.self) { geo in
+                    geo.size.height
+                } action: { newHeight in
+                    if !strikeEditorExpanded && !objectEditorExpanded && newHeight > 300 {
+                        zazenCombinedHeight = newHeight
+                    }
                 }
                 .padding(.horizontal, KeisakuStyle.sideMargin)
             }
             .contentMargins(.top, topCardMargin, for: .scrollContent)
-            .contentMargins(.bottom, zazenBottomMargin, for: .scrollContent)
+            .contentMargins(.bottom, dockClearanceMargin, for: .scrollContent)
             .scrollTargetBehavior(
                 ObjectTopSnapBehavior(
                     snapOffset: intervalSectionHeight + KeisakuStyle.cardGap,
-                    isEnabled: true
+                    isEnabled: strikeEditorExpanded || objectEditorExpanded
                 )
             )
             .overlay(alignment: .top) {
@@ -377,7 +509,6 @@ struct ContentView: View {
     }
 
     private let topCardMargin: CGFloat = KeisakuStyle.topMargin
-    private let zazenBottomMargin: CGFloat = 56
 
     private var zazenRunningStatsColumn: some View {
         VStack(spacing: 8) {
@@ -675,7 +806,7 @@ struct ContentView: View {
                 .padding(.horizontal, KeisakuStyle.sideMargin)
             }
             .contentMargins(.top, topCardMargin, for: .scrollContent)
-            .contentMargins(.bottom, 16, for: .scrollContent)
+            .contentMargins(.bottom, dockClearanceMargin, for: .scrollContent)
             .overlay(alignment: .top) {
                 topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
             }
