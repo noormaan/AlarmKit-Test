@@ -191,22 +191,27 @@ struct ContentView: View {
                             onDismissMenu: { setMenuOpen(false) }
                         )
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if selectedTab == .zazen {
-                        zazenTab
-                            .transition(
-                                .asymmetric(
-                                    insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
-                                    removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
-                                )
-                            )
                     } else {
-                        zenTab
-                            .transition(
-                                .asymmetric(
-                                    insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
-                                    removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
-                                )
-                            )
+                        ZStack {
+                            if selectedTab == .zazen {
+                                zazenTab
+                                    .transition(
+                                        .asymmetric(
+                                            insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
+                                            removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                                        )
+                                    )
+                            } else {
+                                zenTab
+                                    .transition(
+                                        .asymmetric(
+                                            insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
+                                            removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                                        )
+                                    )
+                            }
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -225,9 +230,8 @@ struct ContentView: View {
                         }
                 )
 
-                // Bottom scroll fade from top of wiper down to canvas bottom edge
+                // Bottom scroll fade from top of wiper all the way to the physical bottom edge of the canvas
                 bottomNavigationGradient(bottomInset: rootProxy.safeAreaInsets.bottom)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
 
                 customBottomDock
                     .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -237,19 +241,23 @@ struct ContentView: View {
     }
 
     private func bottomNavigationGradient(bottomInset: CGFloat) -> some View {
-        LinearGradient(
-            stops: [
-                .init(color: Color.keisakuBackground.opacity(0.0), location: 0.0),
-                .init(color: Color.keisakuBackground.opacity(0.65), location: 0.22),
-                .init(color: Color.keisakuBackground.opacity(0.92), location: 0.45),
-                .init(color: Color.keisakuBackground.opacity(1.0), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: bottomInset + 8 + dockButtonSize + 32)
-        .frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            LinearGradient(
+                stops: [
+                    .init(color: Color.keisakuBackground.opacity(0.0), location: 0.0),
+                    .init(color: Color.keisakuBackground.opacity(0.68), location: 0.24),
+                    .init(color: Color.keisakuBackground.opacity(0.96), location: 0.48),
+                    .init(color: Color.keisakuBackground.opacity(1.0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: bottomInset + 8 + dockButtonSize + 27)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea(edges: .bottom)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .allowsHitTesting(false)
     }
 
