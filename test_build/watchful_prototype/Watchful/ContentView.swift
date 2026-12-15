@@ -40,7 +40,7 @@ struct ContentView: View {
     @State private var showIntervalPatterns = false
     @State private var showObjectPatterns = false
     @State private var draftZenTitle: String = ""
-    @State private var zenTitlesEditMode: EditMode = .inactive
+    @State private var isReorderingZenTitles: Bool = false
 
     private var interval: TimeInterval {
         TimeInterval(hours * 3600 + minutes * 60 + seconds)
@@ -85,6 +85,11 @@ struct ContentView: View {
         showZenQuickControls || showZenTitles || showIntervalPatterns || showObjectPatterns
     }
 
+    /// 10-second OLED blackout is active ONLY on the Zazen screen; all other screens stay awake.
+    private var isOnZazenScreen: Bool {
+        selectedTab == .zazen && !isMenuOpen && activeMenuSection == nil && !anySheetPresented
+    }
+
     private var intervalPlayStart: Date? {
         engine.intervalPlayheadStart
     }
@@ -118,8 +123,11 @@ struct ContentView: View {
         .sheet(isPresented: $showObjectPatterns) {
             ObjectPatternsSheet(store: objectStore, isPresented: $showObjectPatterns)
         }
-        .onChange(of: anySheetPresented) { _, isShowing in
-            if isShowing {
+        .onAppear {
+            engine.setBlackoutPaused(!isOnZazenScreen)
+        }
+        .onChange(of: isOnZazenScreen) { _, onZazen in
+            if !onZazen {
                 engine.noteInteraction()
                 engine.setBlackoutPaused(true)
             } else {
@@ -629,11 +637,15 @@ struct ContentView: View {
                     intervalCueDuration: intervalStore.duration,
                     intervalCueGap: intervalStore.gap,
                     intervalSharpness: Cue.defaultSharpness,
+                    intervalOutputMode: intervalStore.outputMode,
+                    intervalSoundIDs: intervalStore.selectedSoundIDs,
                     objectEnabled: objectEnabled,
                     objectCues: objectStore.cues,
                     objectCueDuration: objectStore.duration,
                     objectCueGap: objectStore.gap,
-                    objectIsSmooth: objectStore.isSmooth
+                    objectIsSmooth: objectStore.isSmooth,
+                    objectOutputMode: objectStore.outputMode,
+                    objectSoundIDs: objectStore.selectedSoundIDs
                 )
                 engine.start(config: config)
             } label: {
@@ -697,7 +709,64 @@ struct ContentView: View {
     private var zenTab: some View {
         GeometryReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: KeisakuStyle.cardGap) {
+                    // Card 1: Bells (Horizontal 5-min interval slider + Vertical From / between / To sliders)
+                    zazenCard {
+                        VStack(spacing: KeisakuStyle.rowGap) {
+                            HStack(alignment: .center, spacing: 10) {
+                                Text("Bells")
+                                    .keisakuFont(21)
+                                    .foregroundStyle(Color.keisakuText)
+                                Spacer()
+                                if zen.isEnabled {
+                                    Text(zen.statusSummary)
+                                        .keisakuFont(11.5)
+                                        .foregroundStyle(Color.keisakuAccent)
+                                        .lineLimit(1)
+                                }
+                            }
+
+                            KeisakuDivider()
+
+                            // Horizontal 5-min interval ruler ("MINUTES" on top, matching Strikes)
+                            ZenIntervalRuler(
+                                options: ZenManager.intervalOptions,
+                                intervalMinutes: $zen.intervalMinutes,
+                                onCommit: {
+                                    Task { await zen.applySettingsChange() }
+                                }
+                            )
+
+                            KeisakuDivider()
+
+                            // Two vertical time sliders with vertical "between" label in the middle
+                            HStack(spacing: 8) {
+                                ZenTimeVerticalRuler(
+                                    minutesOfDay: $zen.startMinutesOfDay,
+                                    onCommit: {
+                                        Task { await zen.applySettingsChange() }
+                                    }
+                                )
+                                .frame(maxWidth: .infinity)
+
+                                Text("TO")
+                                    .keisakuFont(10, weight: .light, tracking: .micro, fixed: true)
+                                    .foregroundStyle(Color.keisakuSub.opacity(0.8))
+                                    .frame(width: 28)
+
+                                ZenTimeVerticalRuler(
+                                    minutesOfDay: $zen.endMinutesOfDay,
+                                    onCommit: {
+                                        Task { await zen.applySettingsChange() }
+                                    }
+                                )
+                                .frame(maxWidth: .infinity)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+
+                    // Card 2: Rest of Zen info below the sliders
                     zazenCard {
                         VStack(spacing: KeisakuStyle.rowGap) {
                             if zen.isEnabled {
@@ -712,76 +781,48 @@ struct ContentView: View {
                                 KeisakuDivider()
                             }
 
-                            HStack {
-                                Text("Strike")
-                                    .keisakuFont(14.5)
-                                    .foregroundStyle(Color.keisakuText)
-                                Spacer()
-                                Picker("Strike", selection: $zen.intervalMinutes) {
-                                    ForEach(ZenManager.intervalOptions, id: \.self) { mins in
-                                        Text("\(mins) min").tag(mins)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .labelsHidden()
-                                .tint(Color.keisakuSub)
-                            }
-                            .onChange(of: zen.intervalMinutes) { _, _ in
-                                Task { await zen.applySettingsChange() }
-                            }
-
-                            KeisakuDivider()
-
-                            DatePicker(
-                                selection: Binding(
-                                    get: { zen.startTimeDate },
-                                    set: { newDate in
-                                        zen.startTimeDate = newDate
-                                        Task { await zen.applySettingsChange() }
-                                    }
-                                ),
-                                displayedComponents: .hourAndMinute
-                            ) {
-                                Text("From")
-                                    .keisakuFont(14.5)
-                                    .foregroundStyle(Color.keisakuText)
-                            }
-
-                            KeisakuDivider()
-
-                            DatePicker(
-                                selection: Binding(
-                                    get: { zen.endTimeDate },
-                                    set: { newDate in
-                                        zen.endTimeDate = newDate
-                                        Task { await zen.applySettingsChange() }
-                                    }
-                                ),
-                                displayedComponents: .hourAndMinute
-                            ) {
-                                Text("To")
-                                    .keisakuFont(14.5)
-                                    .foregroundStyle(Color.keisakuText)
-                            }
-
-                            KeisakuDivider()
-
-                            HStack {
+                            // Custom Keisaku inline pill toggle for Medium (replaces iOS menu picker)
+                            HStack(spacing: 10) {
                                 Text("Medium")
                                     .keisakuFont(14.5)
                                     .foregroundStyle(Color.keisakuText)
                                 Spacer()
-                                Picker("Medium", selection: $zen.soundMode) {
+                                HStack(spacing: 2) {
                                     ForEach(ZenSoundMode.allCases) { mode in
-                                        Text(mode.title).tag(mode)
+                                        let isSelected = zen.soundMode == mode
+                                        Button {
+                                            guard zen.soundMode != mode else { return }
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                zen.soundMode = mode
+                                            }
+                                            Task { await zen.applySettingsChange() }
+                                        } label: {
+                                            Text(mode.title)
+                                                .keisakuFont(11.5)
+                                                .foregroundStyle(isSelected ? Color.keisakuAccent : Color.keisakuSub)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 5)
+                                                .background(
+                                                    isSelected ? Color.keisakuCard : Color.clear,
+                                                    in: Capsule()
+                                                )
+                                                .overlay(
+                                                    Capsule()
+                                                        .strokeBorder(
+                                                            isSelected ? Color.keisakuAccent : Color.clear,
+                                                            lineWidth: KeisakuStyle.strokeWidth
+                                                        )
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
-                                .pickerStyle(.menu)
-                                .labelsHidden()
-                                .tint(Color.keisakuSub)
-                            }
-                            .onChange(of: zen.soundMode) { _, _ in
-                                Task { await zen.applySettingsChange() }
+                                .padding(2)
+                                .background(Color.keisakuCardOff, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                )
                             }
 
                             KeisakuDivider()
@@ -812,10 +853,15 @@ struct ContentView: View {
                             Button {
                                 showZenQuickControls = true
                             } label: {
-                                Label("Pause or Turn Off Zen…", systemImage: "moon.zzz")
-                                    .keisakuFont(14.5)
-                                    .foregroundStyle(Color.keisakuAccent)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack {
+                                    Text("Pause or Turn Off Zen")
+                                        .keisakuFont(14.5)
+                                        .foregroundStyle(Color.keisakuAccent)
+                                    Spacer()
+                                    KeisakuChevron(color: .keisakuAccent)
+                                        .rotationEffect(.degrees(-90))
+                                }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .padding(.vertical, 2)
@@ -894,108 +940,167 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Zen Strike Title Sheet
+    // MARK: - Zen Bell Title Sheet
 
     private var zenTitlesSheet: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(zen.savedTitles) { item in
-                        Button {
-                            Task {
-                                await zen.selectTitle(item)
-                                showZenTitles = false
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text(item.text)
-                                    .keisakuFont(14.5)
-                                    .foregroundStyle(Color.keisakuText)
-                                Spacer()
-                                if zen.activeTitleID == item.id {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Color.keisakuAccent)
-                                }
-                            }
-                            .contentShape(Rectangle())
+        KeisakuSheetContainer(
+            title: "Bell Title",
+            onDone: { showZenTitles = false },
+            leading: {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isReorderingZenTitles.toggle()
+                    }
+                } label: {
+                    Text(isReorderingZenTitles ? "Finish" : "Edit")
+                        .keisakuFont(13)
+                        .foregroundStyle(isReorderingZenTitles ? Color.keisakuText : Color.keisakuSub)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.keisakuCard, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.keisakuStrokeMuted, lineWidth: KeisakuStyle.strokeWidth)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                KeisakuSheetSectionLabel("Saved Titles")
+
+                KeisakuSheetCard {
+                    ForEach(Array(zen.savedTitles.enumerated()), id: \.element.id) { idx, item in
+                        if idx > 0 {
+                            KeisakuDivider()
+                                .padding(.vertical, 10)
                         }
-                        .buttonStyle(.plain)
-                        .deleteDisabled(item.isBuiltIn)
+                        let isSelected = zen.activeTitleID == item.id
+                        HStack(spacing: 12) {
+                            Button {
+                                guard !isReorderingZenTitles else { return }
+                                Task {
+                                    await zen.selectTitle(item)
+                                    showZenTitles = false
+                                }
+                            } label: {
+                                HStack {
+                                    Text(item.text)
+                                        .keisakuFont(15)
+                                        .foregroundStyle(isSelected ? Color.keisakuAccent : Color.keisakuText)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if isReorderingZenTitles {
+                                HStack(spacing: 6) {
+                                    Button {
+                                        guard idx > 0 else { return }
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            zen.moveTitles(from: IndexSet(integer: idx), to: idx - 1)
+                                        }
+                                    } label: {
+                                        KeisakuChevron(color: idx > 0 ? .keisakuText : .keisakuSub.opacity(0.3))
+                                            .rotationEffect(.degrees(180))
+                                            .frame(width: 26, height: 26)
+                                            .overlay(
+                                                Circle().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(idx == 0)
+
+                                    Button {
+                                        guard idx < zen.savedTitles.count - 1 else { return }
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            zen.moveTitles(from: IndexSet(integer: idx), to: idx + 2)
+                                        }
+                                    } label: {
+                                        KeisakuChevron(color: idx < zen.savedTitles.count - 1 ? .keisakuText : .keisakuSub.opacity(0.3))
+                                            .frame(width: 26, height: 26)
+                                            .overlay(
+                                                Circle().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(idx == zen.savedTitles.count - 1)
+
+                                    if !item.isBuiltIn {
+                                        Button {
+                                            Task { await zen.deleteTitles(at: IndexSet(integer: idx)) }
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 10, weight: .light))
+                                                .foregroundStyle(Color.keisakuAccent)
+                                                .frame(width: 26, height: 26)
+                                                .overlay(
+                                                    Circle().strokeBorder(Color.keisakuAccent.opacity(0.55), lineWidth: KeisakuStyle.strokeWidth)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            } else {
+                                KeisakuSheetCheckmark(isSelected: isSelected)
+                            }
+                        }
                     }
-                    .onMove { zen.moveTitles(from: $0, to: $1) }
-                    .onDelete { offsets in
-                        Task { await zen.deleteTitles(at: offsets) }
-                    }
-                } header: {
-                    Text("Saved Titles")
-                        .keisakuFont(11, weight: .regular)
-                } footer: {
-                    Text("Shown on the Lock Screen when Zen strikes. Tap Reorder to drag, or swipe left to delete custom titles.")
-                        .keisakuFont(11.5)
                 }
 
-                Section {
+                KeisakuSheetFooterNote("Shown on the Lock Screen when Zen bells ring.")
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                KeisakuSheetSectionLabel("Add New Title")
+
+                KeisakuSheetCard(borderColor: Color.keisakuAccent.opacity(0.55)) {
                     HStack(spacing: 10) {
-                        TextField("Write alarm title…", text: $draftZenTitle)
-                            .keisakuFont(14)
-                            .textInputAutocapitalization(.sentences)
-                            .onSubmit {
-                                let text = draftZenTitle
-                                draftZenTitle = ""
-                                Task { await zen.addTitle(text) }
-                            }
+                        TextField(
+                            "",
+                            text: $draftZenTitle,
+                            prompt: Text("Write bell title…").foregroundColor(Color.keisakuSub)
+                        )
+                        .keisakuFont(14.5)
+                        .foregroundStyle(Color.keisakuText)
+                        .tint(Color.keisakuAccent)
+                        .textInputAutocapitalization(.sentences)
+                        .onSubmit {
+                            let text = draftZenTitle
+                            draftZenTitle = ""
+                            Task { await zen.addTitle(text) }
+                        }
 
                         Button {
                             let text = draftZenTitle
                             draftZenTitle = ""
                             Task { await zen.addTitle(text) }
                         } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "plus")
-                                Text("Add")
-                            }
-                            .keisakuFont(14, weight: .medium)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color.keisakuAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            Text("Add")
+                                .keisakuFont(13.5)
+                                .foregroundStyle(Color.keisakuAccent)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(Color.keisakuCardOff, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
+                                )
                         }
                         .buttonStyle(.plain)
-                        .opacity(draftZenTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1.0)
+                        .opacity(draftZenTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1.0)
                         .disabled(draftZenTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                } header: {
-                    Text("Add New Title")
-                        .keisakuFont(11, weight: .regular)
-                } footer: {
-                    Text("Keep it short so it reads clearly on the Lock Screen and StandBy.")
-                        .keisakuFont(11.5)
                 }
+
+                KeisakuSheetFooterNote("Keep it short so it reads clearly on the Lock Screen and StandBy.")
             }
-            .environment(\.editMode, $zenTitlesEditMode)
-            .navigationTitle("Strike Title")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(zenTitlesEditMode == .active ? "Finish" : "Reorder") {
-                        withAnimation {
-                            zenTitlesEditMode = (zenTitlesEditMode == .active) ? .inactive : .active
-                        }
-                    }
-                    .keisakuFont(14.5, weight: .regular)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        showZenTitles = false
-                    }
-                    .keisakuFont(14.5, weight: .regular)
-                }
-            }
-            .onAppear {
-                zenTitlesEditMode = .inactive
-                draftZenTitle = ""
-            }
+        }
+        .onAppear {
+            isReorderingZenTitles = false
+            draftZenTitle = ""
         }
         .presentationDetents([.medium, .large])
     }
@@ -1003,71 +1108,97 @@ struct ContentView: View {
     // MARK: - Zen Quick Control Sheet
 
     private var zenQuickControlSheet: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        Text("Current Status")
-                            .foregroundStyle(Color.keisakuText)
-                        Spacer()
-                        Text(zen.statusSummary)
-                            .foregroundStyle(Color.keisakuSub)
-                    }
-                    .keisakuFont(14.5)
+        KeisakuSheetContainer(
+            title: "Zen Controls",
+            onDone: { showZenQuickControls = false }
+        ) {
+            KeisakuSheetCard {
+                HStack {
+                    Text("Status")
+                        .keisakuFont(14.5)
+                        .foregroundStyle(Color.keisakuText)
+                    Spacer()
+                    Text(zen.statusSummary)
+                        .keisakuFont(14)
+                        .foregroundStyle(Color.keisakuSub)
                 }
+                .padding(.vertical, 2)
+            }
 
-                Section {
-                    ForEach([15, 30, 60, 120, 180], id: \.self) { mins in
+            VStack(alignment: .leading, spacing: 8) {
+                KeisakuSheetSectionLabel("Pause Zen")
+
+                KeisakuSheetCard {
+                    let durations = [15, 30, 60, 120, 180]
+                    ForEach(Array(durations.enumerated()), id: \.element) { idx, mins in
+                        if idx > 0 {
+                            KeisakuDivider()
+                                .padding(.vertical, 10)
+                        }
                         Button {
                             Task {
                                 await zen.pause(minutes: mins)
                                 showZenQuickControls = false
                             }
                         } label: {
-                            Label("Pause for \(mins) Min", systemImage: "clock")
-                                .keisakuFont(14.5)
+                            HStack {
+                                Text("Pause for \(mins) Min")
+                                    .keisakuFont(15)
+                                    .foregroundStyle(Color.keisakuText)
+                                Spacer()
+                                KeisakuChevron(color: .keisakuSub)
+                                    .rotationEffect(.degrees(-90))
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
                         }
-                    }
-                } header: {
-                    Text("Pause Zen")
-                        .keisakuFont(11, weight: .regular)
-                }
-
-                Section {
-                    Button {
-                        Task {
-                            await zen.resumeNow()
-                            showZenQuickControls = false
-                        }
-                    } label: {
-                        Label("Resume Zen Now", systemImage: "play.circle")
-                            .keisakuFont(14.5)
-                    }
-
-                    Button {
-                        Task {
-                            await zen.turnOff()
-                            showZenQuickControls = false
-                        }
-                    } label: {
-                        Label("Turn Off Zen", systemImage: "bell.slash")
-                            .keisakuFont(14.5)
-                            .foregroundStyle(Color.keisakuAccent)
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            .navigationTitle("Zen Controls")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
+
+            KeisakuSheetCard {
+                Button {
+                    Task {
+                        await zen.resumeNow()
                         showZenQuickControls = false
                     }
-                    .keisakuFont(14.5, weight: .regular)
+                } label: {
+                    HStack {
+                        Text("Resume Zen Now")
+                            .keisakuFont(15)
+                            .foregroundStyle(Color.keisakuText)
+                        Spacer()
+                        KeisakuChevron(color: .keisakuSub)
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+
+                KeisakuDivider()
+                    .padding(.vertical, 10)
+
+                Button {
+                    Task {
+                        await zen.turnOff()
+                        showZenQuickControls = false
+                    }
+                } label: {
+                    HStack {
+                        Text("Turn Off Zen")
+                            .keisakuFont(15)
+                            .foregroundStyle(Color.keisakuAccent)
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }
 

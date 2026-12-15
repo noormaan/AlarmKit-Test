@@ -123,6 +123,8 @@ final class ObjectPatternStore: ObservableObject {
     @Published var gap: Double
     @Published var isSmooth: Bool
     @Published var isPatternLinked: Bool
+    @Published var outputMode: KeisakuOutputMode
+    @Published var selectedSoundIDs: [String]
 
     /// Anchor shape used when `isPatternLinked` is true so sliding point count back and forth
     /// scales proportionally without cumulative rounding drift.
@@ -136,6 +138,8 @@ final class ObjectPatternStore: ObservableObject {
     private let gapKey: String
     private let isSmoothKey: String
     private let isLinkedKey: String
+    private let outputModeKey: String
+    private let soundIDsKey: String
 
     static func makeObjectStore() -> ObjectPatternStore {
         ObjectPatternStore(
@@ -187,6 +191,8 @@ final class ObjectPatternStore: ObservableObject {
         self.gapKey = "\(storagePrefix).gap"
         self.isSmoothKey = "\(storagePrefix).isSmooth"
         self.isLinkedKey = "\(storagePrefix).isPatternLinked"
+        self.outputModeKey = "\(storagePrefix).outputMode"
+        self.soundIDsKey = "\(storagePrefix).selectedSoundIDs"
 
         let d = UserDefaults.standard
         let snap10: (Int) -> Int = { val in
@@ -228,10 +234,47 @@ final class ObjectPatternStore: ObservableObject {
             self.isSmooth = allowSmooth ? true : false
         }
         self.isPatternLinked = d.object(forKey: isLinkedKey) != nil ? d.bool(forKey: isLinkedKey) : true
+        if let rawMode = d.string(forKey: outputModeKey), let parsed = KeisakuOutputMode(rawValue: rawMode) {
+            self.outputMode = parsed
+        } else {
+            self.outputMode = .haptic
+        }
+        if let savedIDs = d.stringArray(forKey: soundIDsKey), !savedIDs.isEmpty {
+            self.selectedSoundIDs = savedIDs
+        } else {
+            self.selectedSoundIDs = ["chime_soft"]
+        }
         self.linkedSourceCues = self.cues
     }
 
+    var activeSoundSummary: String {
+        let names = selectedSoundIDs.compactMap { KeisakuSound.lookup($0)?.name }
+        guard let first = names.first else { return "No Sound" }
+        return names.count > 1 ? "\(first) +\(names.count - 1)" : first
+    }
+
+    func setOutputMode(_ mode: KeisakuOutputMode) {
+        outputMode = mode
+        defaults.set(mode.rawValue, forKey: outputModeKey)
+    }
+
+    func toggleSound(_ soundID: String) {
+        if let idx = selectedSoundIDs.firstIndex(of: soundID) {
+            selectedSoundIDs.remove(at: idx)
+        } else {
+            selectedSoundIDs.append(soundID)
+        }
+        defaults.set(selectedSoundIDs, forKey: soundIDsKey)
+    }
+
+    func isSoundSelected(_ soundID: String) -> Bool {
+        selectedSoundIDs.contains(soundID)
+    }
+
     var activePatternName: String {
+        if outputMode == .sound {
+            return activeSoundSummary
+        }
         if let activePatternID, let match = patterns.first(where: { $0.id == activePatternID }) {
             return match.name
         }

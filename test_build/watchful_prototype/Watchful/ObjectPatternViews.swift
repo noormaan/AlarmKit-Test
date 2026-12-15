@@ -715,110 +715,288 @@ struct ObjectPatternsSheet: View {
     @Binding var isPresented: Bool
 
     @State private var draftName: String = ""
-    @State private var editMode: EditMode = .inactive
+    @State private var isReordering: Bool = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(store.patterns) { pattern in
-                        Button {
-                            store.select(pattern)
-                            isPresented = false
-                        } label: {
+        KeisakuSheetContainer(
+            title: store.sheetTitle,
+            onDone: { isPresented = false },
+            leading: {
+                if store.outputMode == .haptic {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isReordering.toggle()
+                        }
+                    } label: {
+                        Text(isReordering ? "Finish" : "Edit")
+                            .keisakuFont(13)
+                            .foregroundStyle(isReordering ? Color.keisakuText : Color.keisakuSub)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.keisakuCard, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.keisakuStrokeMuted, lineWidth: KeisakuStyle.strokeWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        ) {
+            // Output Mode Toggle: Haptic vs Sound
+            HStack(spacing: 0) {
+                ForEach(KeisakuOutputMode.allCases) { mode in
+                    let isSelected = store.outputMode == mode
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            store.setOutputMode(mode)
+                        }
+                        if mode == .haptic {
+                            KeisakuSoundPlayer.shared.stopPreview()
+                        }
+                    } label: {
+                        Text(mode.displayName)
+                            .keisakuFont(13.5, tracking: .text)
+                            .foregroundStyle(isSelected ? Color.keisakuText : Color.keisakuSub)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                isSelected ? Color.keisakuCard : Color.clear,
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(isSelected ? Color.keisakuAccent : Color.clear, lineWidth: KeisakuStyle.strokeWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(Color.keisakuCardOff, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+            )
+
+            if store.outputMode == .haptic {
+                VStack(alignment: .leading, spacing: 8) {
+                    KeisakuSheetSectionLabel("Saved Patterns")
+
+                    KeisakuSheetCard {
+                        ForEach(Array(store.patterns.enumerated()), id: \.element.id) { idx, pattern in
+                            if idx > 0 {
+                                KeisakuDivider()
+                                    .padding(.vertical, 10)
+                            }
+
                             HStack(spacing: 12) {
-                                MiniPatternChart(cues: pattern.cues, width: 36, height: 18)
+                                Button {
+                                    guard !isReordering else { return }
+                                    store.select(pattern)
+                                    isPresented = false
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        MiniPatternChart(cues: pattern.cues, width: 36, height: 18)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pattern.name)
-                                        .keisakuFont(14.5)
-                                        .foregroundStyle(Color.keisakuText)
-                                    Text(patternSubtitle(for: pattern))
-                                        .keisakuFont(11.5)
-                                        .foregroundStyle(Color.keisakuSub)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(pattern.name)
+                                                .keisakuFont(14.5)
+                                                .foregroundStyle(
+                                                    store.activePatternID == pattern.id ? Color.keisakuAccent : Color.keisakuText
+                                                )
+                                            Text(patternSubtitle(for: pattern))
+                                                .keisakuFont(11)
+                                                .foregroundStyle(Color.keisakuSub)
+                                        }
+
+                                        Spacer(minLength: 8)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
 
-                                Spacer()
+                                if isReordering {
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            guard idx > 0 else { return }
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                store.move(from: IndexSet(integer: idx), to: idx - 1)
+                                            }
+                                        } label: {
+                                            KeisakuChevron(color: idx > 0 ? .keisakuText : .keisakuSub.opacity(0.3))
+                                                .rotationEffect(.degrees(180))
+                                                .frame(width: 26, height: 26)
+                                                .overlay(
+                                                    Circle().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(idx == 0)
 
-                                if store.activePatternID == pattern.id {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Color.keisakuAccent)
+                                        Button {
+                                            guard idx < store.patterns.count - 1 else { return }
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                store.move(from: IndexSet(integer: idx), to: idx + 2)
+                                            }
+                                        } label: {
+                                            KeisakuChevron(color: idx < store.patterns.count - 1 ? .keisakuText : .keisakuSub.opacity(0.3))
+                                                .frame(width: 26, height: 26)
+                                                .overlay(
+                                                    Circle().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(idx == store.patterns.count - 1)
+
+                                        if !pattern.isBuiltIn {
+                                            Button {
+                                                withAnimation(.easeInOut(duration: 0.18)) {
+                                                    store.delete(at: IndexSet(integer: idx))
+                                                }
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 10, weight: .light))
+                                                    .foregroundStyle(Color.keisakuAccent)
+                                                    .frame(width: 26, height: 26)
+                                                    .overlay(
+                                                        Circle().strokeBorder(Color.keisakuAccent.opacity(0.55), lineWidth: KeisakuStyle.strokeWidth)
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                } else {
+                                    KeisakuSheetCheckmark(isSelected: store.activePatternID == pattern.id)
                                 }
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .deleteDisabled(pattern.isBuiltIn)
                     }
-                    .onMove { store.move(from: $0, to: $1) }
-                    .onDelete { store.delete(at: $0) }
-                } header: {
-                    Text("Saved Patterns")
-                        .keisakuFont(11, weight: .regular)
-                } footer: {
-                    Text("Tap Reorder to drag patterns into your preferred order. Swipe left to delete custom patterns.")
-                        .keisakuFont(11.5)
                 }
 
-                Section {
-                    HStack(spacing: 10) {
-                        TextField("Pattern name", text: $draftName)
-                            .keisakuFont(14)
+                VStack(alignment: .leading, spacing: 8) {
+                    KeisakuSheetSectionLabel("Save Current Pattern")
+
+                    KeisakuSheetCard(borderColor: Color.keisakuAccent.opacity(0.55)) {
+                        HStack(spacing: 10) {
+                            TextField(
+                                "",
+                                text: $draftName,
+                                prompt: Text("Pattern name").foregroundColor(Color.keisakuSub)
+                            )
+                            .keisakuFont(14.5)
+                            .foregroundStyle(Color.keisakuText)
+                            .tint(Color.keisakuAccent)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
 
-                        Button {
-                            _ = store.saveCurrent(named: draftName)
-                            draftName = ""
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "square.and.arrow.down")
+                            Button {
+                                _ = store.saveCurrent(named: draftName)
+                                draftName = ""
+                            } label: {
                                 Text("Save")
+                                    .keisakuFont(13.5)
+                                    .foregroundStyle(Color.keisakuAccent)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(Color.keisakuCardOff, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
+                                    )
                             }
-                            .keisakuFont(14, weight: .medium)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Color.keisakuAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    KeisakuSheetFooterNote("Saving with an existing name overwrites that pattern in place.")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    KeisakuSheetCard(borderColor: Color.keisakuAccent.opacity(0.6)) {
+                        Button {
+                            KeisakuSoundPlayer.shared.playStrikeSequence(
+                                soundIDs: store.selectedSoundIDs,
+                                cues: store.cues,
+                                duration: store.duration,
+                                gap: store.gap
+                            )
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "play.circle")
+                                    .font(.system(size: 16, weight: .light))
+                                    .foregroundStyle(Color.keisakuAccent)
+                                Text("Preview Notes (\(store.selectedSoundIDs.count) selected)")
+                                    .keisakuFont(14.5)
+                                    .foregroundStyle(Color.keisakuAccent)
+                                Spacer()
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(store.selectedSoundIDs.isEmpty)
                     }
-                } header: {
-                    Text("Save Current Pattern")
-                        .keisakuFont(11, weight: .regular)
-                } footer: {
-                    Text("Saving with an existing name overwrites that pattern in place.")
-                        .keisakuFont(11.5)
+
+                    KeisakuSheetFooterNote("Block and curve heights map to pentatonic notes. Duration and Gap sliders control the musical pace across all selected instruments.")
                 }
-            }
-            .environment(\.editMode, $editMode)
-            .navigationTitle(store.sheetTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(editMode == .active ? "Finish" : "Reorder") {
-                        withAnimation {
-                            editMode = (editMode == .active) ? .inactive : .active
+
+                ForEach(KeisakuSound.groupedSounds(), id: \.category) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        KeisakuSheetSectionLabel(group.category.rawValue)
+
+                        KeisakuSheetCard {
+                            ForEach(Array(group.sounds.enumerated()), id: \.element.id) { idx, sound in
+                                if idx > 0 {
+                                    KeisakuDivider()
+                                        .padding(.vertical, 10)
+                                }
+                                let selected = store.isSoundSelected(sound.id)
+                                Button {
+                                    store.toggleSound(sound.id)
+                                    if store.isSoundSelected(sound.id) {
+                                        KeisakuSoundPlayer.shared.playPreview(soundID: sound.id)
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "speaker.wave.2")
+                                            .font(.system(size: 13, weight: .light))
+                                            .foregroundStyle(selected ? Color.keisakuAccent : Color.keisakuSub)
+                                            .frame(width: 22)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(sound.name)
+                                                .keisakuFont(14.5)
+                                                .foregroundStyle(selected ? Color.keisakuAccent : Color.keisakuText)
+                                            Text(sound.subtitle)
+                                                .keisakuFont(11)
+                                                .foregroundStyle(Color.keisakuSub)
+                                        }
+
+                                        Spacer()
+
+                                        KeisakuSheetCheckmark(isSelected: selected)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
-                    .keisakuFont(14.5, weight: .regular)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        isPresented = false
-                    }
-                    .keisakuFont(14.5, weight: .regular)
                 }
             }
-            .onAppear {
-                if let activeID = store.activePatternID,
-                   let match = store.patterns.first(where: { $0.id == activeID }) {
-                    draftName = match.name
-                } else {
-                    draftName = ""
-                }
+        }
+        .onAppear {
+            isReordering = false
+            if let activeID = store.activePatternID,
+               let match = store.patterns.first(where: { $0.id == activeID }) {
+                draftName = match.name
+            } else {
+                draftName = ""
             }
+        }
+        .onDisappear {
+            KeisakuSoundPlayer.shared.stopPreview()
         }
         .presentationDetents([.medium, .large])
     }

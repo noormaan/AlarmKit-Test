@@ -498,3 +498,149 @@ struct KeisakuLinkIcon: View {
             .frame(width: 16, height: 16)
     }
 }
+
+// MARK: - Unified Keisaku Sheet / Menu Styling (Replaces Default iOS List/NavigationStack Sheets)
+
+struct KeisakuSheetContainer<Leading: View, Content: View>: View {
+    let title: String
+    let onDone: () -> Void
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let content: () -> Content
+
+    init(
+        title: String,
+        onDone: @escaping () -> Void,
+        @ViewBuilder leading: @escaping () -> Leading = { EmptyView() },
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.onDone = onDone
+        self.leading = leading
+        self.content = content
+    }
+
+    var body: some View {
+        ZStack {
+            Color.keisakuBackground.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Custom Keisaku Sheet Header
+                HStack(spacing: 12) {
+                    Text(title)
+                        .keisakuFont(19)
+                        .foregroundStyle(Color.keisakuText)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    leading()
+
+                    Button(action: onDone) {
+                        Text("Done")
+                            .keisakuFont(13)
+                            .foregroundStyle(Color.keisakuAccent)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(Color.keisakuCard, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, KeisakuStyle.sideMargin)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
+
+                KeisakuDivider()
+                    .padding(.horizontal, KeisakuStyle.sideMargin)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        content()
+                    }
+                    .padding(.horizontal, KeisakuStyle.sideMargin)
+                    .padding(.top, 16)
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+        .presentationBackground(Color.keisakuBackground)
+        .presentationDragIndicator(.visible)
+    }
+}
+
+struct KeisakuSheetCard<Content: View>: View {
+    var borderColor: Color = .keisakuDivider
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color.keisakuCard,
+            in: RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+                .strokeBorder(borderColor, lineWidth: KeisakuStyle.strokeWidth)
+        )
+    }
+}
+
+struct KeisakuSheetSectionLabel: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text.uppercased())
+            .keisakuFont(10, weight: .light, tracking: .micro, fixed: true)
+            .foregroundStyle(Color.keisakuSub)
+            .padding(.horizontal, 6)
+    }
+}
+
+struct KeisakuSheetFooterNote: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .keisakuFont(11)
+            .foregroundStyle(Color.keisakuSub.opacity(0.85))
+            .lineSpacing(3)
+            .padding(.horizontal, 6)
+    }
+}
+
+struct KeisakuSheetCheckmark: View {
+    let isSelected: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(
+                    isSelected ? Color.keisakuAccent : Color.keisakuStrokeMuted,
+                    lineWidth: KeisakuStyle.strokeWidth
+                )
+                .frame(width: 18, height: 18)
+
+            if isSelected {
+                Circle()
+                    .fill(Color.keisakuAccent)
+                    .frame(width: 8, height: 8)
+            }
+        }
+    }
+}

@@ -136,7 +136,7 @@ struct ReadingView: View {
                 }
                 .buttonStyle(.plain)
 
-                Text("Reading")
+                Text("Learning")
                     .keisakuFont(20, tracking: .text)
                     .foregroundStyle(Color.keisakuText)
 
@@ -245,12 +245,16 @@ struct ReadingView: View {
 
     private var pathsTile: some View {
         let activePath = ReadingCatalog.paths[pathIndex % ReadingCatalog.paths.count]
-        return VStack(spacing: 6) {
-            HStack {
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
                 Text("Paths")
                     .keisakuFont(17, tracking: .text)
                     .foregroundStyle(Color.keisakuText)
-                Spacer()
+                Spacer(minLength: 4)
+                Text(activePath.signature)
+                    .keisakuFont(11, tracking: .text)
+                    .foregroundStyle(Color.keisakuSub)
+                    .lineLimit(1)
             }
 
             KeisakuDivider()
@@ -270,13 +274,6 @@ struct ReadingView: View {
                 )
             }
             .frame(maxHeight: .infinity)
-
-            Text(activePath.signature)
-                .keisakuFont(11, tracking: .text)
-                .foregroundStyle(Color.keisakuSub)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .lineLimit(1)
         }
         .padding(bentoPad)
         .background(
@@ -333,7 +330,7 @@ struct ReadingView: View {
 
         return VStack(spacing: 8) {
             HStack {
-                Text("Curated")
+                Text("Books")
                     .keisakuFont(17, tracking: .text)
                     .foregroundStyle(Color.keisakuText)
                 Spacer()
@@ -350,7 +347,7 @@ struct ReadingView: View {
                 openDetail(
                     ReadingSelection(
                         kind: .curated,
-                        title: "Curated",
+                        title: "Books",
                         subtitle: "\(books.count) books",
                         books: books,
                         initialBookIndex: tappedIndex

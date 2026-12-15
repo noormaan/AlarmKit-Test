@@ -213,8 +213,8 @@ struct ReadingPathsRoller: View {
                         return Double(max(0, rollerLerp(0.42, 0, (d - 2) / 0.85)))
                     }()
 
-                    VStack(spacing: 2) {
-                        ReadingPathIcon(kind: item.iconKind, size: 22)
+                    VStack(spacing: 4) {
+                        ReadingPathIcon(kind: item.iconKind, size: 32)
                         Text(item.name)
                             .keisakuFont(12.5, tracking: .text)
                             .lineLimit(1)
@@ -517,21 +517,22 @@ struct ReadingBookshelfRoller: View {
             }
         }
 
+        // Exact composited gray of container outline (rgba(255,255,255,0.06) on #131315)
+        let shelfNearRGB: (CGFloat, CGFloat, CGFloat) = (92/255, 92/255, 98/255)
+        let shelfEdgeRGB: (CGFloat, CGFloat, CGFloat) = (33/255, 33/255, 35/255)
+        let edgeDist: CGFloat = isLarge ? 3.5 : 2.0
+
         return widths.enumerated().map { idx, w in
             let d = w.d
             let color: Color
-            let opacity: Double
             if d <= 1 {
                 let t = rollerSmoothstep(d)
-                color = rollerColorLerp(accentRGB, nearRGB, t)
-                opacity = Double(rollerLerp(1.0, 0.84, t))
-            } else if d <= 2.8 {
-                let t = rollerSmoothstep((d - 1) / 1.8)
-                color = rollerColorLerp(nearRGB, farRGB, t)
-                opacity = Double(rollerLerp(0.84, 0.44, t))
+                color = rollerColorLerp(accentRGB, shelfNearRGB, t)
+            } else if d <= edgeDist {
+                let t = rollerSmoothstep((d - 1) / (edgeDist - 1))
+                color = rollerColorLerp(shelfNearRGB, shelfEdgeRGB, t)
             } else {
-                color = rollerColorLerp(farRGB, farRGB, 1)
-                opacity = Double(max(0, rollerLerp(0.44, 0.14, (d - 2.8) / 1.8)))
+                color = rollerColorLerp(shelfEdgeRGB, shelfEdgeRGB, 1)
             }
             return ShelfEntry(
                 offset: w.offset,
@@ -539,7 +540,7 @@ struct ReadingBookshelfRoller: View {
                 coverWidth: w.coverW,
                 openFactor: w.openFactor,
                 color: color,
-                opacity: opacity
+                opacity: 1.0
             )
         }
     }

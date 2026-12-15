@@ -10,12 +10,16 @@ struct ZazenSessionConfig {
     var intervalCueDuration: TimeInterval
     var intervalCueGap: TimeInterval
     var intervalSharpness: Double
+    var intervalOutputMode: KeisakuOutputMode = .haptic
+    var intervalSoundIDs: [String] = []
 
     var objectEnabled: Bool
     var objectCues: [Int]
     var objectCueDuration: TimeInterval
     var objectCueGap: TimeInterval
     var objectIsSmooth: Bool
+    var objectOutputMode: KeisakuOutputMode = .haptic
+    var objectSoundIDs: [String] = []
 
     /// One-shot burst duration of an Interval cue (gaps only between cues).
     var intervalBurstDuration: TimeInterval {
@@ -136,8 +140,10 @@ final class SessionEngine: ObservableObject {
         missedCueNotice = nil
         state = .running
 
-        setScreenAwake(true)
-        scheduleBlackout()
+        syncScreenAwake()
+        if !blackoutPaused {
+            scheduleBlackout()
+        }
         beginPlayback(for: normalized)
     }
 
@@ -145,6 +151,7 @@ final class SessionEngine: ObservableObject {
         clearTimers()
         stopIntervalPlayhead()
         player.stop()
+        KeisakuSoundPlayer.shared.stopAllSessionSounds()
         state = .idle
         isDimmed = false
         missedCueNotice = nil
@@ -152,8 +159,7 @@ final class SessionEngine: ObservableObject {
         nextStrikeDate = nil
         objectLoopStart = nil
         activeConfig = nil
-        blackoutPaused = false
-        setScreenAwake(false)
+        syncScreenAwake()
     }
 
     /// Plays a one-off sample of the Interval Haptic Editor pattern when idle.
@@ -200,8 +206,8 @@ final class SessionEngine: ObservableObject {
         if isDimmed {
             isDimmed = false
         }
+        syncScreenAwake()
         if state == .running && !blackoutPaused {
-            setScreenAwake(true)
             scheduleBlackout()
         }
     }
@@ -211,9 +217,13 @@ final class SessionEngine: ObservableObject {
         if paused {
             blackoutTimer?.invalidate()
             blackoutTimer = nil
+            if isDimmed {
+                isDimmed = false
+            }
         } else if state == .running {
             scheduleBlackout()
         }
+        syncScreenAwake()
     }
 
     private func beginPlayback(for config: ZazenSessionConfig) {
@@ -221,15 +231,25 @@ final class SessionEngine: ObservableObject {
             let startDate = Date()
             currentObjectDuckScale = 1.0
             objectLoopStart = startDate
-            player.startObjectLoop(
-                cues: config.objectCues,
-                duration: config.objectCueDuration,
-                gap: config.objectCueGap,
-                isSmooth: config.effectiveObjectIsSmooth,
-                intensityScale: config.objectIntensityScale,
-                loopStart: startDate,
-                initialDynamicScale: 1.0
-            )
+            if config.objectOutputMode == .sound {
+                KeisakuSoundPlayer.shared.startObjectSequence(
+                    soundIDs: config.objectSoundIDs,
+                    cues: config.objectCues,
+                    duration: config.objectCueDuration,
+                    gap: config.objectCueGap,
+                    isSmooth: config.effectiveObjectIsSmooth
+                )
+            } else {
+                player.startObjectLoop(
+                    cues: config.objectCues,
+                    duration: config.objectCueDuration,
+                    gap: config.objectCueGap,
+                    isSmooth: config.effectiveObjectIsSmooth,
+                    intensityScale: config.objectIntensityScale,
+                    loopStart: startDate,
+                    initialDynamicScale: 1.0
+                )
+            }
         }
         if config.intervalEnabled {
             // Wait the full defined interval before the first strike / silence window.
@@ -284,14 +304,33 @@ final class SessionEngine: ObservableObject {
 
         if config.objectEnabled {
             // Paired mode: no strike haptic fires; silence Object for Total Duration of Strikes.
-            schedulePairedObjectSilence(for: config, nextStrikeDelay: nextDelay)
+            if config.objectOutputMode == .sound {
+                KeisakuSoundPlayer.shared.setObjectSequenceMuted(true)
+                let silenceDur = config.intervalBurstDuration
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(max(0.1, silenceDur) * 1_000_000_000))
+                    guard let self, self.state == .running else { return }
+                    KeisakuSoundPlayer.shared.setObjectSequenceMuted(false)
+                }
+            } else {
+                schedulePairedObjectSilence(for: config, nextStrikeDelay: nextDelay)
+            }
         } else {
-            player.playIntervalBurst(
-                cues: config.intervalCues,
-                duration: config.intervalCueDuration,
-                gap: config.intervalCueGap,
-                sharpness: Float(config.intervalSharpness)
-            )
+            if config.intervalOutputMode == .sound {
+                KeisakuSoundPlayer.shared.playStrikeSequence(
+                    soundIDs: config.intervalSoundIDs,
+                    cues: config.intervalCues,
+                    duration: config.intervalCueDuration,
+                    gap: config.intervalCueGap
+                )
+            } else {
+                player.playIntervalBurst(
+                    cues: config.intervalCues,
+                    duration: config.intervalCueDuration,
+                    gap: config.intervalCueGap,
+                    sharpness: Float(config.intervalSharpness)
+                )
+            }
         }
     }
 
@@ -399,12 +438,14 @@ final class SessionEngine: ObservableObject {
 
     private func scheduleBlackout() {
         blackoutTimer?.invalidate()
+        blackoutTimer = nil
+        guard !blackoutPaused else { return }
         let timer = Timer(timeInterval: 10, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                guard self.state == .running else { return }
+                guard self.state == .running, !self.blackoutPaused else { return }
                 self.isDimmed = true
-                self.setScreenAwake(true)
+                self.syncScreenAwake()
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -412,6 +453,11 @@ final class SessionEngine: ObservableObject {
     }
 
     // MARK: - Keep awake
+
+    /// Keep iPhone awake whenever Zazen is running OR when viewing any non-Zazen screen.
+    private func syncScreenAwake() {
+        setScreenAwake(state == .running || blackoutPaused)
+    }
 
     private func setScreenAwake(_ awake: Bool) {
         guard UIApplication.shared.isIdleTimerDisabled != awake else { return }
@@ -458,12 +504,17 @@ final class SessionEngine: ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                guard self.state == .paused, let config = self.activeConfig else { return }
+                guard self.state == .paused, let config = self.activeConfig else {
+                    self.syncScreenAwake()
+                    return
+                }
 
                 self.player.restart()
                 self.state = .running
-                self.setScreenAwake(true)
-                self.scheduleBlackout()
+                self.syncScreenAwake()
+                if !self.blackoutPaused {
+                    self.scheduleBlackout()
+                }
                 self.beginPlayback(for: config)
             }
         }
