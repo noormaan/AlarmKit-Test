@@ -488,12 +488,28 @@ final class SessionEngine: ObservableObject {
                 self.clearTimers()
                 self.stopIntervalPlayhead()
                 self.player.stop()
+                KeisakuSoundPlayer.shared.stopAllSessionSounds()
                 self.isDimmed = false
                 self.setScreenAwake(false)
                 if self.isIntervalActive {
                     self.missedCueNotice = "Paused after \(self.cueCount) strike(s) — iPhone stops haptics when the app is not on screen."
                 } else {
                     self.missedCueNotice = "Paused — iPhone stops haptics when the app is not on screen."
+                }
+
+                // Automatically resume Zen bells while the app is in the background.
+                // Guard with a background task so AlarmKit finishes scheduling before iOS suspends.
+                var bgTask: UIBackgroundTaskIdentifier = .invalid
+                bgTask = UIApplication.shared.beginBackgroundTask(withName: "KeisakuResumeZenOnBackground") {
+                    if bgTask != .invalid {
+                        UIApplication.shared.endBackgroundTask(bgTask)
+                        bgTask = .invalid
+                    }
+                }
+                await ZenManager.shared.resumeFromZazen()
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
                 }
             }
         }
@@ -509,6 +525,8 @@ final class SessionEngine: ObservableObject {
                     return
                 }
 
+                // Re-pause Zen while Zazen resumes in the foreground.
+                ZenManager.shared.pauseForZazen()
                 self.player.restart()
                 self.state = .running
                 self.syncScreenAwake()

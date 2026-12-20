@@ -518,8 +518,9 @@ struct ReadingBookshelfRoller: View {
         }
 
         // Exact composited gray of container outline (rgba(255,255,255,0.06) on #131315)
-        let shelfNearRGB: (CGFloat, CGFloat, CGFloat) = (92/255, 92/255, 98/255)
-        let shelfEdgeRGB: (CGFloat, CGFloat, CGFloat) = (33/255, 33/255, 35/255)
+        // Note: rollerColorLerp expects 0...255 RGB tuples (it divides by 255 internally).
+        let shelfNearRGB: (CGFloat, CGFloat, CGFloat) = (92, 92, 98)
+        let shelfEdgeRGB: (CGFloat, CGFloat, CGFloat) = (33, 33, 35)
         let edgeDist: CGFloat = isLarge ? 3.5 : 2.0
 
         return widths.enumerated().map { idx, w in

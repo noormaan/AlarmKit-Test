@@ -263,7 +263,7 @@ struct DurationSelector: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text("MINUTES")
+            Text("MINUTE")
                 .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
                 .foregroundStyle(Color.keisakuSub.opacity(0.78))
 
@@ -275,7 +275,7 @@ struct DurationSelector: View {
                 if hours != 0 { hours = 0 }
             }
 
-            Text("SECONDS")
+            Text("SECOND")
                 .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
                 .foregroundStyle(Color.keisakuSub.opacity(0.78))
         }
@@ -675,6 +675,199 @@ struct ZenTimeVerticalRuler: View {
                         if finalMins != minutesOfDay {
                             selectionFeedback.selectionChanged()
                             minutesOfDay = finalMins
+                        }
+                        fractionalShift -= CGFloat(extraSteps)
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            fractionalShift = 0
+                        }
+                        onCommit()
+                    }
+            )
+            .onAppear { selectionFeedback.prepare() }
+        }
+        .frame(height: rulerHeight)
+    }
+}
+
+// MARK: - Zen Bells Vertical 5-Min Interval Ruler (Centered Between From & Till)
+
+private struct ZenIntervalVerticalStrip: View, Animatable {
+    let options: [Int]
+    let selectedIndex: Int
+    var fractionalShift: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+
+    var animatableData: CGFloat {
+        get { fractionalShift }
+        set { fractionalShift = newValue }
+    }
+
+    private let visibleSlots = 5
+    private let halfVisible = 2
+    private let baseFontSize: CGFloat = 27.0
+    private var slotHeight: CGFloat { max(1, height / CGFloat(visibleSlots)) }
+
+    private var renderOffsets: [Int] {
+        let shiftPad = Int(ceil(abs(fractionalShift)))
+        let range = halfVisible + 1 + shiftPad
+        return Array((-range)...range)
+    }
+
+    var body: some View {
+        let centerX = width / 2.0
+        let centerY = height / 2.0
+        let count = max(1, options.count)
+
+        ZStack {
+            ForEach(renderOffsets, id: \.self) { offset in
+                let idx = ((selectedIndex + offset) % count + count) % count
+                let mins = options[idx]
+                let signedDist = CGFloat(offset) - fractionalShift
+                let absDist = abs(signedDist)
+
+                Text(String(format: "%02d", mins))
+                    .keisakuFont(baseFontSize, weight: .light, tracking: .number, fixed: true)
+                    .monospacedDigit()
+                    .foregroundStyle(interpolatedColor(distance: absDist))
+                    .scaleEffect(interpolatedScale(distance: absDist))
+                    .opacity(interpolatedOpacity(distance: absDist))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .position(x: centerX, y: centerY + signedDist * slotHeight)
+            }
+        }
+        .frame(width: width, height: height)
+        .clipped()
+    }
+
+    private func interpolatedScale(distance d: CGFloat) -> CGFloat {
+        let size: CGFloat
+        if d <= 1.0 {
+            size = lerp(27.0, 18.5, smoothstep(d))
+        } else if d <= 2.0 {
+            size = lerp(18.5, 15.0, smoothstep(d - 1.0))
+        } else {
+            size = 15.0
+        }
+        return size / baseFontSize
+    }
+
+    private func interpolatedColor(distance d: CGFloat) -> Color {
+        if d <= 1.0 {
+            return lerpRGB((255, 166, 0), (85, 85, 90), smoothstep(d))
+        } else if d <= 2.0 {
+            return lerpRGB((85, 85, 90), (58, 58, 63), smoothstep(d - 1.0))
+        } else {
+            return Color(red: 58/255, green: 58/255, blue: 63/255)
+        }
+    }
+
+    private func interpolatedOpacity(distance d: CGFloat) -> Double {
+        if d <= 1.0 { return 1.0 }
+        if d <= 2.0 { return Double(lerp(1.0, 0.42, d - 1.0)) }
+        let t = min(1.0, max(0.0, (d - 2.0) / 0.7))
+        return Double(lerp(0.42, 0.0, t))
+    }
+
+    private func smoothstep(_ x: CGFloat) -> CGFloat {
+        let c = max(0, min(1, x))
+        return c * c * (3 - 2 * c)
+    }
+
+    private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    private func lerpRGB(_ c1: (CGFloat, CGFloat, CGFloat), _ c2: (CGFloat, CGFloat, CGFloat), _ t: CGFloat) -> Color {
+        Color(
+            red: Double(lerp(c1.0, c2.0, t) / 255.0),
+            green: Double(lerp(c1.1, c2.1, t) / 255.0),
+            blue: Double(lerp(c1.2, c2.2, t) / 255.0)
+        )
+    }
+}
+
+/// Vertical 5-minute interval roller for Zen Bells (placed vertically between FROM and TILL).
+struct ZenIntervalVerticalRuler: View {
+    let options: [Int]
+    @Binding var intervalMinutes: Int
+    let onCommit: () -> Void
+
+    @State private var dragStartIndex: Int?
+    @State private var fractionalShift: CGFloat = 0
+    @State private var isDragging = false
+    @State private var selectionFeedback = UISelectionFeedbackGenerator()
+
+    private let rulerHeight: CGFloat = 152
+
+    private var currentIndex: Int {
+        if let exact = options.firstIndex(of: intervalMinutes) { return exact }
+        return options.enumerated().min(by: { abs($0.element - intervalMinutes) < abs($1.element - intervalMinutes) })?.offset ?? 0
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
+            let slotH = max(24, h / 5.0)
+            let count = max(1, options.count)
+
+            ZenIntervalVerticalStrip(
+                options: options,
+                selectedIndex: currentIndex,
+                fractionalShift: fractionalShift,
+                width: w,
+                height: h
+            )
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { drag in
+                        if !isDragging {
+                            isDragging = true
+                            dragStartIndex = currentIndex
+                            selectionFeedback.prepare()
+                        }
+                        guard let startIdx = dragStartIndex else { return }
+
+                        let rawDelta = -drag.translation.height / slotH
+                        let nearestStep = Int(rawDelta.rounded())
+                        let remainder = rawDelta - CGFloat(nearestStep)
+                        let nextIdx = ((startIdx + nearestStep) % count + count) % count
+                        let nextVal = options[nextIdx]
+
+                        if nextVal != intervalMinutes {
+                            selectionFeedback.selectionChanged()
+                            selectionFeedback.prepare()
+                            intervalMinutes = nextVal
+                        }
+                        fractionalShift = remainder
+                    }
+                    .onEnded { drag in
+                        defer {
+                            isDragging = false
+                            dragStartIndex = nil
+                        }
+                        guard let startIdx = dragStartIndex else {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                fractionalShift = 0
+                            }
+                            return
+                        }
+
+                        let currentDelta = -drag.translation.height / slotH
+                        let predictedDelta = -drag.predictedEndTranslation.height / slotH
+                        let rawInertia = predictedDelta - currentDelta
+                        let clampedInertia = max(-4.0, min(4.0, rawInertia * 0.4))
+                        let finalStep = Int((currentDelta + clampedInertia).rounded())
+                        let finalIdx = ((startIdx + finalStep) % count + count) % count
+                        let finalVal = options[finalIdx]
+                        let extraSteps = finalStep - Int(currentDelta.rounded())
+
+                        if finalVal != intervalMinutes {
+                            selectionFeedback.selectionChanged()
+                            intervalMinutes = finalVal
                         }
                         fractionalShift -= CGFloat(extraSteps)
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {

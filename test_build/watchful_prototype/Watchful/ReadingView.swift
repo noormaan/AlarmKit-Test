@@ -11,6 +11,7 @@ struct ReadingView: View {
 
     private enum Screen: Equatable {
         case home
+        case wiki(WikiTarget)
         case detail(ReadingSelection)
         case summarise(ReadingBook, parent: ReadingSelection)
         case study(ReadingBook, parent: ReadingSelection)
@@ -23,6 +24,12 @@ struct ReadingView: View {
     @State private var masterIndex: Int = 0
     @State private var curatedIndex: Int = 0
     @State private var curatedActiveChapter: Int? = nil
+
+    // Knowledge Feed (Path / Master Wiki) State
+    @State private var wikiHistory: [WikiTarget] = []
+    @State private var wikiActiveTag: WikiFilterTag = .all
+    @State private var wikiBookIndex: Int = 0
+    @State private var detailReturnWiki: WikiTarget? = nil
 
     // Home Find-a-Book State
     @State private var findQuestion: String = ""
@@ -78,6 +85,9 @@ struct ReadingView: View {
                 switch screen {
                 case .home:
                     homeBentoBody
+                case .wiki(let target):
+                    wikiBody(target: target)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 case .detail(let selection):
                     detailBody(selection: selection)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -142,6 +152,17 @@ struct ReadingView: View {
 
                 Spacer(minLength: 0)
 
+            case .wiki(let target):
+                let wiki = ReadingWikiCatalog.entry(for: target)
+                backHeaderButton(title: target.name) {
+                    navigateBack()
+                }
+                Spacer(minLength: 8)
+                Text(wiki.eraShort)
+                    .keisakuFont(10.5, tracking: .number)
+                    .foregroundStyle(Color.keisakuSub)
+                    .lineLimit(1)
+
             case .detail(let selection):
                 backHeaderButton(title: selection.title) {
                     navigateBack()
@@ -198,6 +219,21 @@ struct ReadingView: View {
         .buttonStyle(.plain)
     }
 
+    private func openWiki(_ target: WikiTarget, pushHistory: Bool = true) {
+        isInputFocused = false
+        narrator.stop()
+        if pushHistory, case .wiki(let current) = screen, current != target {
+            wikiHistory.append(current)
+        } else if case .home = screen {
+            wikiHistory = []
+        }
+        wikiActiveTag = .all
+        wikiBookIndex = 0
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+            screen = .wiki(target)
+        }
+    }
+
     private func navigateBack() {
         isInputFocused = false
         narrator.stop()
@@ -205,8 +241,21 @@ struct ReadingView: View {
             switch screen {
             case .home:
                 onBackToMenu()
+            case .wiki:
+                if let prev = wikiHistory.popLast() {
+                    wikiActiveTag = .all
+                    wikiBookIndex = 0
+                    screen = .wiki(prev)
+                } else {
+                    screen = .home
+                }
             case .detail:
-                screen = .home
+                if let returnWiki = detailReturnWiki {
+                    detailReturnWiki = nil
+                    screen = .wiki(returnWiki)
+                } else {
+                    screen = .home
+                }
             case .summarise(_, let parent), .study(_, let parent):
                 screen = .detail(parent)
             }
@@ -263,15 +312,7 @@ struct ReadingView: View {
                 paths: ReadingCatalog.paths,
                 selectedIndex: $pathIndex
             ) { selected in
-                openDetail(
-                    ReadingSelection(
-                        kind: .path,
-                        title: selected.name,
-                        subtitle: selected.signature,
-                        books: selected.books,
-                        initialBookIndex: 0
-                    )
-                )
+                openWiki(.from(path: selected), pushHistory: false)
             }
             .frame(maxHeight: .infinity)
         }
@@ -301,15 +342,7 @@ struct ReadingView: View {
                 masters: ReadingCatalog.masters,
                 selectedIndex: $masterIndex
             ) { selected in
-                openDetail(
-                    ReadingSelection(
-                        kind: .master,
-                        title: selected.name,
-                        subtitle: selected.subtitle,
-                        books: selected.books,
-                        initialBookIndex: 0
-                    )
-                )
+                openWiki(.from(master: selected), pushHistory: false)
             }
             .frame(maxHeight: .infinity)
         }
@@ -1051,8 +1084,9 @@ struct ReadingView: View {
 
     // MARK: - Actions & Live Cloudflare AI Calls
 
-    private func openDetail(_ selection: ReadingSelection) {
+    private func openDetail(_ selection: ReadingSelection, returnWiki: WikiTarget? = nil) {
         isInputFocused = false
+        detailReturnWiki = returnWiki
         detailBookIndex = selection.initialBookIndex
         detailActiveChapter = nil
         detailPrompt = ""
@@ -1209,6 +1243,458 @@ struct ReadingView: View {
                     narrator.load(lines: ["Unable to reach Study narrator: \(error.localizedDescription)"], autoPlay: false)
                 }
             }
+        }
+    }
+
+    // MARK: - 5. Path & Master Knowledge Feed (Wikipedia + Obsidian Bento Digital Mind)
+
+    private func wikiShows(_ tags: [WikiFilterTag]) -> Bool {
+        wikiActiveTag == .all || tags.contains(wikiActiveTag)
+    }
+
+    private func wikiBody(target: WikiTarget) -> some View {
+        let isMaster = target.kind == .master
+        let wiki = ReadingWikiCatalog.entry(for: target)
+        let books = target.books.isEmpty ? ReadingCatalog.curatedBooks : target.books
+
+        return VStack(spacing: bentoGap) {
+            // Horizontal Obsidian-style #tag filter bar
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(WikiFilterTag.allCases) { tag in
+                        let isActive = wikiActiveTag == tag
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                wikiActiveTag = tag
+                            }
+                        } label: {
+                            Text(tag.label)
+                                .keisakuFont(11, tracking: .number)
+                                .foregroundStyle(isActive ? Color.keisakuAccent : Color.keisakuSub)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    isActive ? Color.keisakuAccent.opacity(0.06) : Color.clear,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            isActive ? Color.keisakuAccent : Color.keisakuStrokeMuted,
+                                            lineWidth: KeisakuStyle.strokeWidth
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            // 1. Overview (2×1 full width)
+            if wikiShows([.teachings, .history]) {
+                wikiCard(title: "Overview", tag: target.subtitle.isEmpty ? (isMaster ? "MASTER" : "PATH") : target.subtitle) {
+                    Text(wiki.overview)
+                        .keisakuFont(12.5, tracking: .text)
+                        .foregroundStyle(Color.keisakuText)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    WikiFlowLayout(spacing: 6) {
+                        ForEach(wiki.tags, id: \.self) { tg in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    wikiActiveTag = .teachings
+                                }
+                            } label: {
+                                Text("#\(tg)")
+                                    .keisakuFont(10, tracking: .number)
+                                    .foregroundStyle(Color.keisakuSub)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.keisakuCardOff, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            // 2. Time Period / Lifespan (1×1) + Locations (1×1)
+            if wikiShows([.history, .places]) {
+                HStack(alignment: .top, spacing: bentoGap) {
+                    wikiCard(title: isMaster ? "Lifespan" : "Time Period") {
+                        Text(wiki.periodBig)
+                            .keisakuFont(21, tracking: .number)
+                            .foregroundStyle(Color.keisakuAccent)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+
+                        Text(wiki.periodSub)
+                            .keisakuFont(11, tracking: .text)
+                            .foregroundStyle(Color.keisakuSub)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    wikiCard(title: "Locations") {
+                        WikiFlowLayout(spacing: 5) {
+                            ForEach(wiki.locations, id: \.self) { loc in
+                                Text(loc)
+                                    .keisakuFont(11, tracking: .text)
+                                    .foregroundStyle(Color.keisakuSub)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                    )
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 3. Core Teachings (2×1 full width)
+            if wikiShows([.teachings]) {
+                wikiCard(title: "Core Teachings", tag: "#TEACHINGS") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(wiki.teachings.enumerated()), id: \.element.id) { idx, pt in
+                            if idx > 0 { KeisakuDivider() }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(pt.title)
+                                    .keisakuFont(13, tracking: .text)
+                                    .foregroundStyle(Color.keisakuText)
+                                Text(pt.desc)
+                                    .keisakuFont(11.5, tracking: .text)
+                                    .foregroundStyle(Color.keisakuSub)
+                                    .lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. History & Lineage / Life & Timeline (2×1 full width)
+            if wikiShows([.history]) {
+                wikiCard(title: isMaster ? "Life & Timeline" : "History & Lineage", tag: "#HISTORY") {
+                    VStack(alignment: .leading, spacing: 11) {
+                        ForEach(wiki.history) { h in
+                            HStack(alignment: .top, spacing: 10) {
+                                VStack(spacing: 0) {
+                                    Circle()
+                                        .fill(Color.keisakuAccent)
+                                        .frame(width: 5, height: 5)
+                                        .padding(.top, 5)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(h.year)
+                                        .keisakuFont(10.5, tracking: .number)
+                                        .foregroundStyle(Color.keisakuAccent)
+                                        .monospacedDigit()
+                                    Text(h.text)
+                                        .keisakuFont(11.5, tracking: .text)
+                                        .foregroundStyle(Color.keisakuText)
+                                        .lineSpacing(3)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, 8)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(Color.keisakuDivider)
+                            .frame(width: KeisakuStyle.strokeWidth)
+                            .padding(.leading, 2)
+                    }
+                }
+            }
+
+            // 5. Masters / Paths (1×1 — clickable traversal) + Students (1×1)
+            if wikiShows([.lineage]) {
+                HStack(alignment: .top, spacing: bentoGap) {
+                    wikiCard(title: isMaster ? "Paths" : "Masters") {
+                        WikiFlowLayout(spacing: 5) {
+                            ForEach(wiki.linkedEntities, id: \.self) { entityName in
+                                Button {
+                                    if isMaster {
+                                        if let found = ReadingCatalog.paths.first(where: { $0.name == entityName }) {
+                                            openWiki(.from(path: found), pushHistory: true)
+                                        }
+                                    } else {
+                                        if let found = ReadingCatalog.masters.first(where: { $0.name == entityName }) {
+                                            openWiki(.from(master: found), pushHistory: true)
+                                        }
+                                    }
+                                } label: {
+                                    Text(entityName)
+                                        .keisakuFont(11, tracking: .text)
+                                        .foregroundStyle(Color.keisakuText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .overlay(
+                                            Capsule()
+                                                .strokeBorder(Color.keisakuStrokeMuted, lineWidth: KeisakuStyle.strokeWidth)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    wikiCard(title: "Students") {
+                        WikiFlowLayout(spacing: 5) {
+                            ForEach(wiki.students, id: \.self) { student in
+                                Text(student)
+                                    .keisakuFont(11, tracking: .text)
+                                    .foregroundStyle(Color.keisakuSub)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                    )
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 6. Books (2×1 horizontal large collapsing bookshelf — title "Books", no categories/chapters)
+            if wikiShows([.books]) {
+                wikiCard(title: "Books") {
+                    ReadingBookshelfRoller(
+                        books: books,
+                        selectedIndex: $wikiBookIndex,
+                        isLarge: true
+                    ) { tappedIndex in
+                        openDetail(
+                            ReadingSelection(
+                                kind: isMaster ? .master : .path,
+                                title: target.name,
+                                subtitle: target.subtitle,
+                                books: books,
+                                initialBookIndex: tappedIndex
+                            ),
+                            returnWiki: target
+                        )
+                    }
+                    .padding(.horizontal, -bentoPad)
+                }
+            }
+
+            // 7. Impact & Influence / Legacy (2×1 full width)
+            if wikiShows([.impact]) {
+                wikiCard(title: isMaster ? "Impact & Legacy" : "Impact & Influence", tag: "#IMPACT") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(wiki.impact.enumerated()), id: \.element.id) { idx, im in
+                            if idx > 0 { KeisakuDivider() }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(im.title)
+                                    .keisakuFont(13, tracking: .text)
+                                    .foregroundStyle(Color.keisakuText)
+                                Text(im.desc)
+                                    .keisakuFont(11.5, tracking: .text)
+                                    .foregroundStyle(Color.keisakuSub)
+                                    .lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Connected Mind (Interactive Graph Preview)
+            if wikiShows([.graph]) {
+                wikiCard(title: "Connected Mind", tag: "GRAPH PREVIEW") {
+                    wikiGraphView(centerName: target.name, links: wiki.graphLinks)
+
+                    Text("Tap any connected Path or Master node to traverse the graph.")
+                        .keisakuFont(11, tracking: .text)
+                        .foregroundStyle(Color.keisakuSub)
+                }
+            }
+        }
+        .padding(.bottom, 12)
+    }
+
+    private func wikiCard<Content: View>(
+        title: String,
+        tag: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .keisakuFont(14.5, tracking: .text)
+                    .foregroundStyle(Color.keisakuText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let tag, !tag.isEmpty {
+                    Text(tag.uppercased())
+                        .keisakuFont(9, tracking: .micro)
+                        .foregroundStyle(Color.keisakuSub.opacity(0.8))
+                        .lineLimit(1)
+                }
+            }
+
+            KeisakuDivider()
+
+            content()
+        }
+        .padding(bentoPad)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color.keisakuCard,
+            in: RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+        )
+    }
+
+    private func wikiGraphView(centerName: String, links: [WikiGraphLink]) -> some View {
+        let normalizedCoords: [(CGFloat, CGFloat)] = [
+            (0.16, 0.24),
+            (0.84, 0.24),
+            (0.14, 0.77),
+            (0.50, 0.86),
+            (0.85, 0.75)
+        ]
+        let visibleLinks = Array(links.prefix(5))
+
+        return GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let center = CGPoint(x: w * 0.5, y: h * 0.5)
+
+            ZStack {
+                // Edges
+                Canvas { ctx, _ in
+                    for i in 0..<visibleLinks.count {
+                        let pt = CGPoint(x: w * normalizedCoords[i].0, y: h * normalizedCoords[i].1)
+                        var line = Path()
+                        line.move(to: center)
+                        line.addLine(to: pt)
+                        ctx.stroke(line, with: .color(Color.white.opacity(0.12)), lineWidth: KeisakuStyle.strokeWidth)
+                    }
+                }
+
+                // Center active node
+                VStack(spacing: 4) {
+                    Text(centerName)
+                        .keisakuFont(11, tracking: .text)
+                        .foregroundStyle(Color.keisakuAccent)
+                        .lineLimit(1)
+                    Circle()
+                        .fill(Color.keisakuCardOff)
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().strokeBorder(Color.keisakuAccent, lineWidth: 1.2))
+                }
+                .position(x: center.x, y: center.y - 8)
+
+                // Linked satellite nodes
+                ForEach(Array(visibleLinks.enumerated()), id: \.element.id) { i, link in
+                    let pt = CGPoint(x: w * normalizedCoords[i].0, y: h * normalizedCoords[i].1)
+                    let isNavigable = link.kind == .path || link.kind == .master
+
+                    Button {
+                        if link.kind == .path, let p = ReadingCatalog.paths.first(where: { $0.name == link.label }) {
+                            openWiki(.from(path: p), pushHistory: true)
+                        } else if link.kind == .master, let m = ReadingCatalog.masters.first(where: { $0.name == link.label }) {
+                            openWiki(.from(master: m), pushHistory: true)
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Text(link.label)
+                                .keisakuFont(9.5, tracking: .text)
+                                .foregroundStyle(Color.keisakuText)
+                                .lineLimit(1)
+                            Circle()
+                                .fill(Color.keisakuCardOff)
+                                .frame(width: 11, height: 11)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        isNavigable ? Color.keisakuAccent : Color.keisakuStrokeMuted,
+                                        lineWidth: KeisakuStyle.strokeWidth
+                                    )
+                                )
+                        }
+                        .padding(6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isNavigable)
+                    .position(x: pt.x, y: pt.y - 6)
+                }
+            }
+        }
+        .frame(height: 140)
+        .background(Color.keisakuCardOff, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+        )
+    }
+}
+
+/// Lightweight wrapping flow layout for Knowledge Feed entity & tag chips.
+private struct WikiFlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowH: CGFloat = 0
+
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x + sz.width > maxW && x > 0 {
+                x = 0
+                y += rowH + spacing
+                rowH = 0
+            }
+            x += sz.width + spacing
+            rowH = max(rowH, sz.height)
+        }
+        return CGSize(width: proposal.width ?? x, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowH: CGFloat = 0
+
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x + sz.width > bounds.maxX && x > bounds.minX {
+                x = bounds.minX
+                y += rowH + spacing
+                rowH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + spacing
+            rowH = max(rowH, sz.height)
         }
     }
 }

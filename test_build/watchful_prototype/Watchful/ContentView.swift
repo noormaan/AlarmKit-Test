@@ -135,7 +135,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            if phase == .active, engine.state == .idle {
                 Task { await zen.refreshOnForeground() }
             }
         }
@@ -728,38 +728,69 @@ struct ContentView: View {
 
                             KeisakuDivider()
 
-                            // Horizontal 5-min interval ruler ("MINUTES" on top, matching Strikes)
-                            ZenIntervalRuler(
-                                options: ZenManager.intervalOptions,
-                                intervalMinutes: $zen.intervalMinutes,
-                                onCommit: {
-                                    Task { await zen.applySettingsChange() }
+                            // 3-column vertical sliders: FROM (HOUR) | BELL (MINUTE) | TILL (HOUR)
+                            HStack(spacing: 6) {
+                                VStack(spacing: 6) {
+                                    Text("FROM")
+                                        .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.78))
+
+                                    ZenTimeVerticalRuler(
+                                        minutesOfDay: $zen.startMinutesOfDay,
+                                        onCommit: {
+                                            Task { await zen.applySettingsChange() }
+                                        }
+                                    )
+
+                                    Text("HOUR")
+                                        .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.78))
                                 }
-                            )
-
-                            KeisakuDivider()
-
-                            // Two vertical time sliders with vertical "between" label in the middle
-                            HStack(spacing: 8) {
-                                ZenTimeVerticalRuler(
-                                    minutesOfDay: $zen.startMinutesOfDay,
-                                    onCommit: {
-                                        Task { await zen.applySettingsChange() }
-                                    }
-                                )
                                 .frame(maxWidth: .infinity)
 
-                                Text("TO")
-                                    .keisakuFont(10, weight: .light, tracking: .micro, fixed: true)
-                                    .foregroundStyle(Color.keisakuSub.opacity(0.8))
-                                    .frame(width: 28)
+                                Rectangle()
+                                    .fill(Color.keisakuDivider)
+                                    .frame(width: KeisakuStyle.strokeWidth, height: 120)
 
-                                ZenTimeVerticalRuler(
-                                    minutesOfDay: $zen.endMinutesOfDay,
-                                    onCommit: {
-                                        Task { await zen.applySettingsChange() }
-                                    }
-                                )
+                                VStack(spacing: 6) {
+                                    Text("BELL")
+                                        .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.78))
+
+                                    ZenIntervalVerticalRuler(
+                                        options: ZenManager.intervalOptions,
+                                        intervalMinutes: $zen.intervalMinutes,
+                                        onCommit: {
+                                            Task { await zen.applySettingsChange() }
+                                        }
+                                    )
+
+                                    Text("MINUTE")
+                                        .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.78))
+                                }
+                                .frame(maxWidth: .infinity)
+
+                                Rectangle()
+                                    .fill(Color.keisakuDivider)
+                                    .frame(width: KeisakuStyle.strokeWidth, height: 120)
+
+                                VStack(spacing: 6) {
+                                    Text("TILL")
+                                        .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.78))
+
+                                    ZenTimeVerticalRuler(
+                                        minutesOfDay: $zen.endMinutesOfDay,
+                                        onCommit: {
+                                            Task { await zen.applySettingsChange() }
+                                        }
+                                    )
+
+                                    Text("HOUR")
+                                        .keisakuFont(9.5, weight: .light, tracking: .micro, fixed: true)
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.78))
+                                }
                                 .frame(maxWidth: .infinity)
                             }
                             .padding(.vertical, 2)
