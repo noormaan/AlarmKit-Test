@@ -110,30 +110,6 @@ struct MenuBentoView: View {
                             askCardHeight = newHeight
                         }
                     }
-
-                if let onReturnToLauncher {
-                    Button {
-                        isAskFocused = false
-                        onReturnToLauncher()
-                    } label: {
-                        HStack(spacing: 6) {
-                            KeisakuChevron(color: .keisakuSub)
-                                .rotationEffect(.degrees(90))
-                            Text("Test App Launcher")
-                                .keisakuFont(11.5, tracking: .text)
-                                .foregroundStyle(Color.keisakuSub)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color.keisakuCard, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
-                }
             }
             .padding(.horizontal, KeisakuStyle.sideMargin)
         }

@@ -65,6 +65,26 @@ enum ObsidianDateHelper {
         return nil
     }
 
+    /// Formats any stored `YYYY-MM-DD` or `DD-MM-YYYY` date string for display as `DD-MM-YYYY` without modifying files on disk.
+    static func displayDMY(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        if let d = parseDate(s) {
+            return dmyFormatter.string(from: d)
+        }
+        return s
+    }
+
+    /// Converts a user-typed `DD-MM-YYYY` (or `YYYY-MM-DD`) date into Obsidian-standard `YYYY-MM-DD` for YAML storage so Obsidian Desktop/Mobile Bases keep recognizing it as a Date.
+    static func toISOForYAML(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        if let d = parseDate(s) {
+            return isoFormatter.string(from: d)
+        }
+        return s
+    }
+
     static func isDailyNoteTitle(_ title: String) -> Bool {
         parseDateKey(title) != nil
     }
@@ -205,7 +225,10 @@ struct ObsidianNoteDocument: Equatable {
                     while j < yamlLines.count {
                         let sub = yamlLines[j].trimmingCharacters(in: .whitespaces)
                         if sub.hasPrefix("- ") {
-                            items.append(String(sub.dropFirst(2)).trimmingCharacters(in: .whitespaces))
+                            let itemVal = String(sub.dropFirst(2))
+                                .trimmingCharacters(in: .whitespaces)
+                                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                            items.append(itemVal)
                             j += 1
                         } else if sub.isEmpty {
                             j += 1
@@ -263,17 +286,34 @@ struct ObsidianNoteDocument: Equatable {
                     } else {
                         out += "\(key):\n"
                         for item in validItems {
-                            out += "  - \(item)\n"
+                            let formatted = Self.yamlSafeScalar(item)
+                            out += "  - \(formatted)\n"
                         }
                     }
                 } else {
-                    out += "\(key): \(prop.value)\n"
+                    let rawVal = ObsidianPropertyType.infer(key: key, isList: false) == .date
+                        ? ObsidianDateHelper.toISOForYAML(prop.value)
+                        : prop.value
+                    let formatted = Self.yamlSafeScalar(rawVal)
+                    out += "\(key): \(formatted)\n"
                 }
             }
             out += "---\n\n"
         }
         out += body
         return out
+    }
+
+    /// Quotes YAML scalars containing Obsidian wikilinks (`[[...]]`) so Obsidian parses them cleanly.
+    private static func yamlSafeScalar(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"") { return trimmed }
+        if trimmed.contains("[[") || trimmed.contains("]]") {
+            let escaped = trimmed.replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }
+        return trimmed
     }
 }
 
@@ -308,9 +348,23 @@ struct DayPlannerBlock: Identifiable, Hashable {
         return String(format: "%02d:%02d", clamped / 60, clamped % 60)
     }
 
+    private static let scheduleLineRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?(?:\s+.*)?$"#
+    )
+    private static let datedLineRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}-\d{1,2}-\d{4})\s+(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
+    )
+    private static let undatedLineRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
+    )
+    static let blockTimeReplaceRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^(\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?)(\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)(\s*.*)$"#
+    )
+
     static func isScheduleTimestampLine(_ line: String) -> Bool {
-        let pattern = #"^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?(?:\s+.*)?$"#
-        return line.range(of: pattern, options: .regularExpression) != nil
+        guard let regex = scheduleLineRegex else { return false }
+        let range = NSRange(line.startIndex..<line.endIndex, in: line)
+        return regex.firstMatch(in: line, range: range) != nil
     }
 
     /// Parses both date-prefixed (`DD-MM-YYYY HH:MM-HH:MM ...`) and undated (`HH:MM-HH:MM ...`) lines.
@@ -325,11 +379,8 @@ struct DayPlannerBlock: Identifiable, Hashable {
         let lines = body.components(separatedBy: "\n")
         var blocks: [DayPlannerBlock] = []
 
-        let datedPattern = #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}-\d{1,2}-\d{4})\s+(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
-        let undatedPattern = #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
-
-        guard let datedRegex = try? NSRegularExpression(pattern: datedPattern),
-              let undatedRegex = try? NSRegularExpression(pattern: undatedPattern) else {
+        guard let datedRegex = datedLineRegex,
+              let undatedRegex = undatedLineRegex else {
             return []
         }
 
@@ -521,10 +572,10 @@ enum ManageMeBaseKind: String, CaseIterable, Identifiable {
         switch self {
         case .scheduled:
             let s = record.propertyValue(matching: ["project starts", "start"])
-            return s.isEmpty ? "—" : s
+            return s.isEmpty ? "—" : ObsidianDateHelper.displayDMY(s)
         default:
             let e = record.propertyValue(matching: ["project ends", "end"])
-            return e.isEmpty ? "—" : e
+            return e.isEmpty ? "—" : ObsidianDateHelper.displayDMY(e)
         }
     }
 
@@ -601,12 +652,86 @@ final class ObsidianVaultStore: ObservableObject {
     @Published var vaultFolders: [String] = [""]
     @Published var baseRecords: [ObsidianBaseRecord] = []
     @Published var indexedProperties: [IndexedVaultProperty] = []
+    @Published private(set) var cachedScheduledBlocks: [DayPlannerBlock] = []
+    @Published private(set) var cachedBaseRecordsByKind: [ManageMeBaseKind: [ObsidianBaseRecord]] = [:]
     @Published var statusMessage: String? = nil
     @Published var lastSavedAt: Date? = nil
 
     // Navigation history stack (Back / Forward)
     @Published private(set) var navHistory: [ManageMeHistoryEntry] = []
     @Published private(set) var navHistoryIndex: Int = -1
+
+    // Per-note Undo / Redo stacks
+    private struct NoteSnapshot: Equatable {
+        let properties: [ObsidianYAMLProperty]
+        let body: String
+    }
+    private var undoStacks: [String: [NoteSnapshot]] = [:]
+    private var redoStacks: [String: [NoteSnapshot]] = [:]
+
+    func recordUndoSnapshot() {
+        let key = document.relativePath
+        guard !key.isEmpty else { return }
+        let snap = NoteSnapshot(properties: document.properties, body: document.body)
+        if undoStacks[key]?.last == snap { return }
+        var stack = undoStacks[key] ?? []
+        stack.append(snap)
+        if stack.count > 40 { stack.removeFirst() }
+        undoStacks[key] = stack
+        redoStacks[key] = []
+    }
+
+    func undoCurrentNote() {
+        let key = document.relativePath
+        guard !key.isEmpty, var stack = undoStacks[key], !stack.isEmpty else { return }
+        let current = NoteSnapshot(properties: document.properties, body: document.body)
+        var redo = redoStacks[key] ?? []
+        redo.append(current)
+        redoStacks[key] = redo
+
+        let prev = stack.removeLast()
+        undoStacks[key] = stack
+        document.properties = prev.properties
+        document.body = prev.body
+        saveCurrentNoteImmediately()
+    }
+
+    func redoCurrentNote() {
+        let key = document.relativePath
+        guard !key.isEmpty, var redo = redoStacks[key], !redo.isEmpty else { return }
+        let current = NoteSnapshot(properties: document.properties, body: document.body)
+        var stack = undoStacks[key] ?? []
+        stack.append(current)
+        undoStacks[key] = stack
+
+        let next = redo.removeLast()
+        redoStacks[key] = redo
+        document.properties = next.properties
+        document.body = next.body
+        saveCurrentNoteImmediately()
+    }
+
+    /// Deletes the currently open standalone note from disk and jumps back to the current planner daily note.
+    func deleteCurrentStandaloneNote() {
+        guard !isViewingDailyNote else { return }
+        let targetPath = document.relativePath
+        guard !targetPath.isEmpty else { return }
+        _ = withVaultURL { root in
+            let url = root.appendingPathComponent(targetPath)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        }
+        undoStacks.removeValue(forKey: targetPath)
+        redoStacks.removeValue(forKey: targetPath)
+        navHistory.removeAll {
+            if case .note(let p) = $0 { return p == targetPath }
+            return false
+        }
+        navHistoryIndex = min(navHistoryIndex, navHistory.count - 1)
+        refreshVaultIndex()
+        jumpToCurrentPlannerDailyNote()
+    }
 
     private var saveTask: Task<Void, Never>?
 
@@ -790,6 +915,8 @@ final class ObsidianVaultStore: ObservableObject {
         vaultFolders = foundFolders.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         baseRecords = records.sorted { $0.modifiedAt > $1.modifiedAt }
         indexedProperties = propOrder.compactMap { propMap[$0] }
+        recomputeBaseCaches()
+        recomputeScheduledBlocks()
     }
 
     func knownProperties(excluding currentProps: [ObsidianYAMLProperty]) -> [IndexedVaultProperty] {
@@ -798,8 +925,16 @@ final class ObsidianVaultStore: ObservableObject {
     }
 
     func records(for base: ManageMeBaseKind) -> [ObsidianBaseRecord] {
+        cachedBaseRecordsByKind[base] ?? []
+    }
+
+    func recomputeBaseCaches() {
         let todayKey = ObsidianDateHelper.dateKey(for: Date())
-        return baseRecords.filter { base.matches($0, todayKey: todayKey) }
+        var dict: [ManageMeBaseKind: [ObsidianBaseRecord]] = [:]
+        for base in ManageMeBaseKind.allCases {
+            dict[base] = baseRecords.filter { base.matches($0, todayKey: todayKey) }
+        }
+        cachedBaseRecordsByKind = dict
     }
 
     var templateCandidates: [String] {
@@ -849,6 +984,7 @@ final class ObsidianVaultStore: ObservableObject {
                 pushHistory(.daily(date))
             }
         }
+        recomputeScheduledBlocks()
     }
 
     func jumpToCurrentPlannerDailyNote() {
@@ -1034,10 +1170,6 @@ final class ObsidianVaultStore: ObservableObject {
     }
 
     func scheduleSave() {
-        if isViewingDailyNote {
-            plannerDailyDocument = document
-        }
-        syncCurrentDocumentIntoBaseCache()
         saveTask?.cancel()
         saveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 450_000_000)
@@ -1052,6 +1184,8 @@ final class ObsidianVaultStore: ObservableObject {
             plannerDailyDocument = document
         }
         syncCurrentDocumentIntoBaseCache()
+        recomputeBaseCaches()
+        recomputeScheduledBlocks()
         let serialized = document.serialize()
         if writeFile(relativePath: document.relativePath, content: serialized) {
             lastSavedAt = Date()
@@ -1099,11 +1233,12 @@ final class ObsidianVaultStore: ObservableObject {
 
     // MARK: - 3-Source Schedule Aggregation & Two-Way Block Editing
 
-    /// Aggregates schedule blocks for `currentDate` from:
-    /// 1) Daily Note (`currentDate`)
-    /// 2) Active Project Notes (`project starts <= D <= project ends`, keeping blocks on `project done` day for record keeping and hiding after)
-    /// 3) Date-prefixed timestamps (`DD-MM-YYYY HH:MM-HH:MM ...`) in any note matching `currentDate`
+    /// O(1) cached schedule blocks for `currentDate` (recomputed only when files or date change).
     var scheduledBlocksForPlannerDate: [DayPlannerBlock] {
+        cachedScheduledBlocks
+    }
+
+    func recomputeScheduledBlocks() {
         let targetKey = ObsidianDateHelper.dateKey(for: currentDate)
         let dailyDoc = isViewingDailyNote ? document : plannerDailyDocument
 
@@ -1126,7 +1261,6 @@ final class ObsidianVaultStore: ObservableObject {
             let doneKey = ObsidianDateHelper.parseDateKey(record.propertyValue(matching: ["project done", "done"]))
 
             let inRange = (startKey != nil && endKey != nil && startKey! <= targetKey && endKey! >= targetKey)
-            // Keep blocks on the `project done` date itself for record keeping; hide starting the day after
             let completedBeforeDay = (doneKey != nil && doneKey! < targetKey)
             let allowUndated = inRange && !completedBeforeDay
 
@@ -1141,7 +1275,7 @@ final class ObsidianVaultStore: ObservableObject {
             allBlocks.append(contentsOf: parsed)
         }
 
-        return DayPlannerBlock.assignOverlapColumns(allBlocks)
+        cachedScheduledBlocks = DayPlannerBlock.assignOverlapColumns(allBlocks)
     }
 
     func togglePlannerBlock(_ block: DayPlannerBlock) {
@@ -1156,8 +1290,7 @@ final class ObsidianVaultStore: ObservableObject {
     }
 
     func updateBlockTime(_ block: DayPlannerBlock, newStartMinutes: Int, newEndMinutes: Int) {
-        let pattern = #"^(\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?)(\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)(\s*.*)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        guard let regex = DayPlannerBlock.blockTimeReplaceRegex else { return }
         let formatted = "\(DayPlannerBlock.formatMinutes(newStartMinutes))-\(DayPlannerBlock.formatMinutes(newEndMinutes))"
 
         mutateLine(in: block.sourceRelativePath, at: block.lineIndex) { line in
@@ -1214,6 +1347,7 @@ final class ObsidianVaultStore: ObservableObject {
                 body: doc.body
             )
         }
+        recomputeScheduledBlocks()
     }
 
     // MARK: - Coordinated File I/O

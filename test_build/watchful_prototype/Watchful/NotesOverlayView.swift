@@ -1,6 +1,25 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Precompiled Markdown Regexes (Zero Compilation During Rendering)
+
+private enum MarkdownLineRegex {
+    static let scheduleHeading = try? NSRegularExpression(pattern: #"^#{1,3}\s+schedule\s*$"#, options: [.caseInsensitive])
+    static let anyHeading = try? NSRegularExpression(pattern: #"^#{1,3}\s+"#)
+    static let taskLine = try? NSRegularExpression(pattern: #"^\s*[-*]\s+\[([ xX])\]\s*(.*)$"#)
+    static let leadingTime = try? NSRegularExpression(pattern: #"^((?:\d{1,2}-\d{1,2}-\d{4}\s+)?\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)(?:\s+|$)"#)
+    static let dashSpaces = try? NSRegularExpression(pattern: #"\s*[-–]\s*"#)
+    static let wikilink = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#)
+    static let emptyCheckbox = try? NSRegularExpression(pattern: #"^\s*[-*]\s+\[[ xX]\]\s+$"#)
+    static let checkboxPrefix = try? NSRegularExpression(pattern: #"^\s*[-*]\s+\[[ xX]\]\s+"#)
+    static let bulletPrefix = try? NSRegularExpression(pattern: #"^\s*[-*]\s+"#)
+
+    static func matches(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        guard let regex else { return false }
+        return regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) != nil
+    }
+}
+
 // MARK: - ManageMe v2 Standalone App View (Elastic 2-Block Planner + Obsidian Note + Bottom Nav)
 
 struct ManageMeAppView: View {
@@ -13,27 +32,18 @@ struct ManageMeAppView: View {
     enum FocusBlock { case planner, note }
     @State private var focusedBlock: FocusBlock = .planner
 
-    // Planner state
-    @State private var hourHeight: CGFloat = 54
-    @State private var pinchBaseHourHeight: CGFloat = 54
-    @State private var selectedBlockID: String? = nil
-    @State private var activeBlockInteraction: Bool = false
-    @State private var plannerIdleTask: Task<Void, Never>? = nil
+    // Planner coordination signals (actual zoom/clock state lives inside isolated ManageMePlannerCardView)
     @State private var snapTrigger: Int = 0
-    @State private var nowDate: Date = Date()
-    @State private var lastTrackedHour: Int = Calendar.current.component(.hour, from: Date())
+    @State private var zoomCommandFactor: CGFloat = 1.0
+    @State private var zoomCommandTrigger: Int = 0
+    @State private var alarmSyncTask: Task<Void, Never>? = nil
 
     // Note & Properties state
     @State private var propertiesOpen: Bool = false
-    @State private var scheduleSectionOpen: Bool = false
-    @State private var baseExpanded: [ManageMeBaseKind: Bool] = [
-        .today: true,
-        .overdue: true,
-        .active: true,
-        .todo: false,
-        .scheduled: false
-    ]
+    @State private var baseExpanded: [ManageMeBaseKind: Bool] = ManageMeFoldPersistence.loadBaseExpanded()
+    @State private var foldedLinesByNote: [String: Set<Int>] = ManageMeFoldPersistence.loadFoldedLines()
     @State private var editingLineIndex: Int? = nil
+    @State private var activeLineBuffer: String = ""
     @State private var draftNoteTitle: String = ""
     @FocusState private var isTitleFocused: Bool
 
@@ -43,8 +53,8 @@ struct ManageMeAppView: View {
     @FocusState private var isDraftPropKeyFocused: Bool
     @State private var newlyAddedPropID: UUID? = nil
 
-    // Bottom Navigation Bar mode (Normal | Search | Command Palette)
-    enum NavPaletteMode { case normal, search, command }
+    // Bottom Navigation Bar mode (Normal | Search | Command Palette | Delete Property Picker)
+    enum NavPaletteMode { case normal, search, command, deleteProperty }
     @State private var navMode: NavPaletteMode = .normal
     @State private var navQuery: String = ""
     @FocusState private var isNavInputFocused: Bool
@@ -53,10 +63,12 @@ struct ManageMeAppView: View {
     @State private var showMenuSheet: Bool = false
     @State private var showFolderPicker: Bool = false
 
-    private let clockTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
-
     private var isViewingTodayDate: Bool {
         ObsidianDateHelper.dateKey(for: vault.currentDate) == ObsidianDateHelper.dateKey(for: Date())
+    }
+
+    private var isActivelyEditingNote: Bool {
+        editingLineIndex != nil || isTitleFocused || isAddingProperty || navMode != .normal
     }
 
     var body: some View {
@@ -67,26 +79,50 @@ struct ManageMeAppView: View {
                 topBar
 
                 GeometryReader { geo in
-                    let gap = KeisakuStyle.cardGap
-                    let availH = max(240, geo.size.height - gap)
-                    let plannerH = focusedBlock == .planner ? availH * 0.72 : availH * 0.28
+                    let collapsePlanner = (focusedBlock == .note && isActivelyEditingNote)
+                    let effectiveGap: CGFloat = collapsePlanner ? 0 : KeisakuStyle.cardGap
+                    let availH = max(240, geo.size.height - effectiveGap)
+                    let plannerH: CGFloat = collapsePlanner ? 0 : (focusedBlock == .planner ? availH * 0.72 : availH * 0.28)
                     let noteH = availH - plannerH
 
-                    VStack(spacing: gap) {
-                        plannerCard
-                            .frame(height: plannerH)
+                    VStack(spacing: effectiveGap) {
+                        ManageMePlannerCardView(
+                            blocks: vault.cachedScheduledBlocks,
+                            isPlannerFocused: focusedBlock == .planner,
+                            isCollapsed: collapsePlanner,
+                            snapTrigger: snapTrigger,
+                            zoomCommandFactor: zoomCommandFactor,
+                            zoomCommandTrigger: zoomCommandTrigger,
+                            onFocusPlanner: { focusBlock(.planner) },
+                            onDoubleTapOpenSource: { relPath in
+                                exitNavMode()
+                                vault.openNote(relativePath: relPath)
+                                focusBlock(.note)
+                            },
+                            onToggleComplete: { block in
+                                vault.togglePlannerBlock(block)
+                            },
+                            onCommitTimeChange: { block, newStart, newEnd in
+                                vault.updateBlockTime(block, newStartMinutes: newStart, newEndMinutes: newEnd)
+                            }
+                        )
+                        .frame(height: plannerH)
+                        .opacity(collapsePlanner ? 0 : 1)
+                        .clipped()
 
                         noteCard
                             .frame(height: noteH)
                     }
-                    .animation(.easeInOut(duration: 0.34), value: focusedBlock)
+                    .animation(.easeInOut(duration: 0.30), value: focusedBlock)
+                    .animation(.easeInOut(duration: 0.28), value: collapsePlanner)
                 }
 
                 bottomNavBar
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
-            .padding(.bottom, 10)
+            .padding(.bottom, 16)
+            .ignoresSafeArea(.container, edges: .bottom)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showMenuSheet) {
@@ -115,28 +151,18 @@ struct ManageMeAppView: View {
         .onAppear {
             draftNoteTitle = vault.document.displayTitle
             snapTrigger += 1
-            syncPlannerAlarms()
+            scheduleDebouncedAlarmSync()
         }
         .onChange(of: vault.document.relativePath) { _, _ in
             draftNoteTitle = vault.document.displayTitle
             editingLineIndex = nil
             isAddingProperty = false
         }
-        .onChange(of: vault.document.body) { _, _ in
-            syncPlannerAlarms()
+        .onChange(of: vault.cachedScheduledBlocks) { _, _ in
+            scheduleDebouncedAlarmSync()
         }
         .onChange(of: vault.currentDate) { _, _ in
-            syncPlannerAlarms()
-        }
-        .onReceive(clockTimer) { tick in
-            nowDate = tick
-            let hr = Calendar.current.component(.hour, from: tick)
-            if hr != lastTrackedHour {
-                lastTrackedHour = hr
-                if !activeBlockInteraction {
-                    snapTrigger += 1
-                }
-            }
+            scheduleDebouncedAlarmSync()
         }
     }
 
@@ -152,7 +178,7 @@ struct ManageMeAppView: View {
                         .font(.system(size: 10, weight: .light))
                         .foregroundStyle(Color.keisakuSub)
                         .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth))
+                        .overlay(Circle().strokeBorder(Color.keisakuSub.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
                 }
                 .buttonStyle(.plain)
 
@@ -175,7 +201,7 @@ struct ManageMeAppView: View {
                         .font(.system(size: 10, weight: .light))
                         .foregroundStyle(Color.keisakuSub)
                         .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth))
+                        .overlay(Circle().strokeBorder(Color.keisakuSub.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
                 }
                 .buttonStyle(.plain)
             }
@@ -221,197 +247,6 @@ struct ManageMeAppView: View {
         .frame(height: 30)
     }
 
-    // MARK: - Top Block: 24h Interactive Day Planner (00:00 -> 00:00, 28pt Edge Fade, Pinch-Zoom, Drag/Resize)
-
-    private var plannerCard: some View {
-        let blocks = vault.scheduledBlocksForPlannerDate
-
-        return ZStack {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    ZStack(alignment: .topLeading) {
-                        // Hour grid: 00:00 .. 23:00 + closing 00:00 (symmetric 28pt top & bottom gap)
-                        VStack(spacing: 0) {
-                            ForEach(0..<24, id: \.self) { hr in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Text(String(format: "%02d:00", hr))
-                                        .font(.custom("Nunito-Light", size: 10.5))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Color.keisakuSub.opacity(0.72))
-                                        .frame(width: 36, alignment: .leading)
-                                        .offset(y: -6)
-
-                                    Rectangle()
-                                        .fill(Color.keisakuDivider)
-                                        .frame(height: 1)
-                                }
-                                .frame(height: hourHeight, alignment: .top)
-                                .id("hour-\(hr)")
-                            }
-
-                            // Closing 00:00 midnight line (1pt height so bottom gap == top 28pt gap)
-                            HStack(alignment: .top, spacing: 10) {
-                                Text("00:00")
-                                    .font(.custom("Nunito-Light", size: 10.5))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.keisakuSub.opacity(0.72))
-                                    .frame(width: 36, alignment: .leading)
-                                    .offset(y: -6)
-
-                                Rectangle()
-                                    .fill(Color.keisakuDivider)
-                                    .frame(height: 1)
-                            }
-                            .frame(height: 1, alignment: .top)
-                            .id("hour-24")
-                        }
-
-                        // Current-time yellow indicator bar
-                        let nowMinutes = currentMinutesOfDay(nowDate)
-                        let nowY = (CGFloat(nowMinutes) / 60.0) * hourHeight
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(Color.keisakuAccent)
-                                .frame(width: 6, height: 6)
-                            Rectangle()
-                                .fill(Color.keisakuAccent.opacity(0.78))
-                                .frame(height: 1)
-                        }
-                        .padding(.leading, 40)
-                        .offset(y: nowY - 3)
-                        .allowsHitTesting(false)
-
-                        // Interactive Schedule Blocks (with side-by-side overlap layout)
-                        GeometryReader { trackGeo in
-                            let trackLeft: CGFloat = 46
-                            let trackWidth = max(40, trackGeo.size.width - trackLeft - 2)
-                            let pxPerMin = hourHeight / 60.0
-
-                            ForEach(blocks) { block in
-                                let colCount = max(1, block.colCount)
-                                let colGap: CGFloat = 4
-                                let colWidth = (trackWidth - CGFloat(colCount - 1) * colGap) / CGFloat(colCount)
-                                let colX = trackLeft + CGFloat(block.colIndex) * (colWidth + colGap)
-
-                                PlannerBlockCardView(
-                                    block: block,
-                                    pxPerMin: pxPerMin,
-                                    width: colWidth,
-                                    xOffset: colX,
-                                    isSelected: selectedBlockID == block.id,
-                                    onTapSelect: {
-                                        if focusedBlock != .planner {
-                                            focusBlock(.planner)
-                                        } else {
-                                            selectedBlockID = (selectedBlockID == block.id) ? nil : block.id
-                                        }
-                                        schedulePlannerAutoSnap()
-                                    },
-                                    onDoubleTapOpenSource: {
-                                        if block.isExternal {
-                                            exitNavMode()
-                                            vault.openNote(relativePath: block.sourceRelativePath)
-                                            focusBlock(.note)
-                                        }
-                                    },
-                                    onToggleComplete: {
-                                        vault.togglePlannerBlock(block)
-                                        schedulePlannerAutoSnap()
-                                    },
-                                    onInteractionChanged: { active in
-                                        activeBlockInteraction = active
-                                        if active {
-                                            plannerIdleTask?.cancel()
-                                            selectedBlockID = block.id
-                                        } else {
-                                            schedulePlannerAutoSnap()
-                                        }
-                                    },
-                                    onCommitTimeChange: { newStart, newEnd in
-                                        vault.updateBlockTime(block, newStartMinutes: newStart, newEndMinutes: newEnd)
-                                        syncPlannerAlarms()
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    .frame(height: 24 * hourHeight + 1)
-                    .padding(.vertical, 28)
-                    .padding(.horizontal, 14)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if focusedBlock != .planner {
-                            focusBlock(.planner)
-                        } else if selectedBlockID != nil {
-                            selectedBlockID = nil
-                        }
-                        schedulePlannerAutoSnap()
-                    }
-                }
-                .simultaneousGesture(
-                    MagnificationGesture()
-                        .onChanged { scale in
-                            let clamped = min(130, max(28, pinchBaseHourHeight * scale))
-                            hourHeight = clamped
-                            schedulePlannerAutoSnap()
-                        }
-                        .onEnded { _ in
-                            pinchBaseHourHeight = hourHeight
-                            schedulePlannerAutoSnap()
-                        }
-                )
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 6)
-                        .onChanged { _ in
-                            schedulePlannerAutoSnap()
-                        }
-                )
-                .onChange(of: snapTrigger) { _, _ in
-                    let hr = Calendar.current.component(.hour, from: Date())
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        proxy.scrollTo("hour-\(hr)", anchor: .top)
-                    }
-                }
-                .onAppear {
-                    let hr = Calendar.current.component(.hour, from: Date())
-                    DispatchQueue.main.async {
-                        proxy.scrollTo("hour-\(hr)", anchor: .top)
-                    }
-                }
-            }
-
-            // Symmetric 28pt top & bottom fade to card background
-            VStack {
-                LinearGradient(
-                    colors: [Color.keisakuCard, Color.keisakuCard.opacity(0)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 28)
-                .allowsHitTesting(false)
-
-                Spacer()
-
-                LinearGradient(
-                    colors: [Color.keisakuCard.opacity(0), Color.keisakuCard],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 28)
-                .allowsHitTesting(false)
-            }
-        }
-        .background(
-            Color.keisakuCard,
-            in: RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
-                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous))
-    }
-
     // MARK: - Bottom Block: Obsidian Note Area (Live Preview + Inline Properties + Schedule + 5 Bases / Search & Command Lists)
 
     private var noteCard: some View {
@@ -425,36 +260,67 @@ struct ManageMeAppView: View {
                     propertiesDrawer
                 }
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        noteLivePreviewLines(forSchedule: false)
+                ZStack(alignment: .top) {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            noteLivePreviewLines()
 
-                        if vault.isViewingDailyNote {
-                            collapsibleScheduleSection
-                            basesSection
-                        }
-
-                        // Tappable bottom breathing room to append/edit a new line
-                        Color.clear
-                            .frame(height: 36)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                focusBlock(.note)
-                                appendAndEditLine("")
+                            if vault.isViewingDailyNote {
+                                basesSection
                             }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 16)
-                }
-                .contentShape(Rectangle())
-                .simultaneousGesture(
-                    TapGesture().onEnded {
-                        if focusedBlock != .note {
-                            focusBlock(.note)
+
+                            // Tappable bottom breathing room to append/edit a new line
+                            Color.clear
+                                .frame(height: 36)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    focusBlock(.note)
+                                    appendAndEditLine("")
+                                }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 16)
+                        .padding(.bottom, 24)
                     }
-                )
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            if focusedBlock != .note {
+                                focusBlock(.note)
+                            }
+                        }
+                    )
+
+                    // Matching 20pt top & bottom fade on Note scroll edges
+                    VStack {
+                        LinearGradient(
+                            colors: [Color.keisakuCard, Color.keisakuCard.opacity(0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 20)
+                        .allowsHitTesting(false)
+
+                        Spacer()
+
+                        LinearGradient(
+                            colors: [Color.keisakuCard.opacity(0), Color.keisakuCard],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 20)
+                        .allowsHitTesting(false)
+                    }
+
+                    // Floating property selector stretching freely beyond the property divider
+                    if propertiesOpen && isAddingProperty {
+                        floatingPropertySuggestions
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .zIndex(30)
+                    }
+                }
 
                 if focusedBlock == .note && editingLineIndex != nil {
                     obsidianFormattingToolbar
@@ -470,6 +336,15 @@ struct ManageMeAppView: View {
                 .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
         )
         .clipShape(RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous))
+        .overlay {
+            if focusedBlock != .note {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        focusBlock(.note)
+                    }
+            }
+        }
     }
 
     // MARK: Note Header (Title Left + Properties Toggle Right)
@@ -513,14 +388,14 @@ struct ManageMeAppView: View {
                         .font(.system(size: 8.5, weight: .light))
                         .rotationEffect(.degrees(propertiesOpen ? 180 : 0))
                 }
-                .foregroundStyle(propertiesOpen ? Color.keisakuAccent : Color.keisakuSub)
+                .foregroundStyle(Color.keisakuSub)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(Color.keisakuCardOff, in: Capsule())
                 .overlay(
                     Capsule()
                         .strokeBorder(
-                            propertiesOpen ? Color.keisakuAccent : Color.keisakuDivider,
+                            propertiesOpen ? Color.keisakuSub.opacity(0.45) : Color.keisakuDivider,
                             lineWidth: KeisakuStyle.strokeWidth
                         )
                 )
@@ -553,18 +428,33 @@ struct ManageMeAppView: View {
 
                     if prop.isList {
                         InlinePropertyListEditor(
-                            placeholder: "Add \(prop.key)…",
+                            placeholder: "",
                             items: $prop.listItems,
                             autoFocus: newlyAddedPropID == prop.id,
+                            onTapWikilink: { target in
+                                exitNavMode()
+                                vault.openWikilink(target)
+                                focusBlock(.note)
+                            },
                             onChange: {
                                 vault.scheduleSave()
                             }
                         )
                     } else {
                         InlinePropertyValueField(
-                            placeholder: pType == .date ? "DD-MM-YYYY" : "value…",
-                            text: $prop.value,
+                            placeholder: pType == .date ? "DD-MM-YYYY" : "",
+                            text: pType == .date
+                                ? Binding(
+                                    get: { ObsidianDateHelper.displayDMY(prop.value) },
+                                    set: { prop.value = $0 }
+                                )
+                                : $prop.value,
                             autoFocus: newlyAddedPropID == prop.id,
+                            onTapWikilink: { target in
+                                exitNavMode()
+                                vault.openWikilink(target)
+                                focusBlock(.note)
+                            },
                             onChange: {
                                 vault.scheduleSave()
                             }
@@ -574,7 +464,7 @@ struct ManageMeAppView: View {
             }
 
             if isAddingProperty {
-                inlineNewPropertyPicker
+                inlineNewPropertyInputRow
             }
 
             Button {
@@ -591,6 +481,7 @@ struct ManageMeAppView: View {
             }
             .buttonStyle(.plain)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
         .overlay(alignment: .bottom) {
@@ -598,17 +489,17 @@ struct ManageMeAppView: View {
         }
     }
 
-    private var inlineNewPropertyPicker: some View {
+    private var inlineNewPropertyInputRow: some View {
         let q = draftPropertyKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let available = vault.knownProperties(excluding: vault.document.properties)
         let filtered = available.filter { q.isEmpty || $0.key.lowercased().contains(q) }
 
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(spacing: 10) {
             TextField("property…", text: $draftPropertyKey)
-                .font(.custom("Nunito-Light", size: 11.5))
+                .font(.custom("Nunito-Light", size: 12))
                 .foregroundStyle(Color.keisakuText)
+                .tint(Color.keisakuAccent)
                 .focused($isDraftPropKeyFocused)
-                .frame(width: 102, alignment: .leading)
                 .padding(.vertical, 3)
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(Color.keisakuAccent.opacity(0.6)).frame(height: 1)
@@ -618,64 +509,83 @@ struct ManageMeAppView: View {
                     commitNewProperty(key: chosen)
                 }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if filtered.isEmpty && !q.isEmpty {
-                        let customKey = draftPropertyKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let inferred = ObsidianPropertyType.infer(key: customKey)
+            Button {
+                isAddingProperty = false
+                draftPropertyKey = ""
+                isDraftPropKeyFocused = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .light))
+                    .foregroundStyle(Color.keisakuSub)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var floatingPropertySuggestions: some View {
+        let q = draftPropertyKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let available = vault.knownProperties(excluding: vault.document.properties)
+        let filtered = available.filter { q.isEmpty || $0.key.lowercased().contains(q) }
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 2) {
+                if filtered.isEmpty && !q.isEmpty {
+                    let customKey = draftPropertyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let inferred = ObsidianPropertyType.infer(key: customKey)
+                    Button {
+                        commitNewProperty(key: customKey)
+                    } label: {
+                        HStack(spacing: 8) {
+                            propertyTypeIcon(inferred)
+                                .font(.system(size: 12, weight: .light))
+                                .foregroundStyle(Color.keisakuAccent)
+                                .frame(width: 16)
+                            Text("+ \"\(customKey)\"")
+                                .font(.custom("Nunito-Light", size: 13))
+                                .foregroundStyle(Color.keisakuAccent)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.keisakuAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, entry in
                         Button {
-                            commitNewProperty(key: customKey)
+                            commitNewProperty(key: entry.key)
                         } label: {
                             HStack(spacing: 8) {
-                                propertyTypeIcon(inferred)
-                                    .font(.system(size: 11, weight: .light))
-                                    .foregroundStyle(Color.keisakuAccent)
-                                    .frame(width: 14)
-                                Text("+ \"\(customKey)\"")
-                                    .font(.custom("Nunito-Light", size: 12))
-                                    .foregroundStyle(Color.keisakuAccent)
+                                propertyTypeIcon(entry.type)
+                                    .font(.system(size: 12, weight: .light))
+                                    .foregroundStyle(idx == 0 ? Color.keisakuAccent : Color.keisakuSub)
+                                    .frame(width: 16)
+                                Text(entry.key)
+                                    .font(.custom("Nunito-Light", size: 13))
+                                    .foregroundStyle(idx == 0 ? Color.keisakuAccent : Color.keisakuText)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.keisakuAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(
+                                idx == 0 ? Color.keisakuAccent.opacity(0.09) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 9)
+                            )
                         }
                         .buttonStyle(.plain)
-                    } else {
-                        ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, entry in
-                            Button {
-                                commitNewProperty(key: entry.key)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    propertyTypeIcon(entry.type)
-                                        .font(.system(size: 11, weight: .light))
-                                        .foregroundStyle(idx == 0 ? Color.keisakuAccent : Color.keisakuSub)
-                                        .frame(width: 14)
-                                    Text(entry.key)
-                                        .font(.custom("Nunito-Light", size: 12))
-                                        .foregroundStyle(idx == 0 ? Color.keisakuAccent : Color.keisakuText)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(
-                                    idx == 0 ? Color.keisakuAccent.opacity(0.09) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 8)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
                     }
                 }
-                .padding(4)
             }
-            .frame(maxHeight: 148)
-            .background(Color.keisakuCardOff, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
-            )
+            .padding(6)
         }
+        .frame(maxWidth: .infinity, maxHeight: 220, alignment: .top)
+        .background(Color(red: 22/255, green: 22/255, blue: 25/255), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+        )
+        .shadow(color: Color.black.opacity(0.55), radius: 16, y: 8)
     }
 
     private func commitNewProperty(key: String) {
@@ -685,10 +595,18 @@ struct ManageMeAppView: View {
         guard !clean.isEmpty else { return }
         let lower = clean.lowercased()
         let isList = (lower == "tags" || lower == "aliases" || lower == "cssclasses")
+        vault.recordUndoSnapshot()
         let prop = ObsidianYAMLProperty(key: clean, value: "", isList: isList, listItems: [])
         vault.document.properties.append(prop)
         newlyAddedPropID = prop.id
         vault.scheduleSave()
+    }
+
+    private func deleteProperty(at idx: Int) {
+        guard vault.document.properties.indices.contains(idx) else { return }
+        vault.recordUndoSnapshot()
+        vault.document.properties.remove(at: idx)
+        vault.saveCurrentNoteImmediately()
     }
 
     private func propertyTypeIcon(_ type: ObsidianPropertyType) -> Image {
@@ -701,66 +619,173 @@ struct ManageMeAppView: View {
         }
     }
 
-    // MARK: Per-Line Live Preview Markdown (Only Clicked Line Shows Raw Markdown)
+    // MARK: Per-Line Live Preview Markdown (Universal Heading & Indented-Child Folding)
 
-    private struct RoutedLine: Identifiable {
+    private struct VisibleMarkdownLine: Identifiable {
         let id: Int
         let text: String
-        let isScheduleBucket: Bool
+        let hasChildren: Bool
+        let isFolded: Bool
+        let indentPx: CGFloat
     }
 
-    private func routedLines() -> [RoutedLine] {
-        let rawLines = vault.document.body.components(separatedBy: "\n")
-        let isDaily = vault.isViewingDailyNote
-        var result: [RoutedLine] = []
-        var inScheduleSection = false
+    private func indentLevel(_ line: String) -> Int {
+        var spaces = 0
+        for ch in line {
+            if ch == " " { spaces += 1 }
+            else if ch == "\t" { spaces += 2 }
+            else { break }
+        }
+        return spaces
+    }
 
-        for (idx, line) in rawLines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if isDaily {
-                if trimmed.range(of: #"^#{1,3}\s+schedule\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil {
-                    inScheduleSection = true
-                    continue // Replaced by collapsible "Schedule ⌄" header
+    private func headingLevel(_ line: String) -> Int? {
+        if line.hasPrefix("### ") { return 3 }
+        if line.hasPrefix("## ") { return 2 }
+        if line.hasPrefix("# ") { return 1 }
+        return nil
+    }
+
+    private func foldEndIndex(in lines: [String], at idx: Int) -> Int? {
+        let line = lines[idx]
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+
+        // 1. Heading folds everything until next heading of same or higher level
+        if let level = headingLevel(line) {
+            var lastNonEmpty = -1
+            for j in (idx + 1)..<lines.count {
+                if let nextLevel = headingLevel(lines[j]), nextLevel <= level { break }
+                if !lines[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                    lastNonEmpty = j
                 }
-                if trimmed.range(of: #"^#{1,3}\s+"#, options: .regularExpression) != nil {
-                    inScheduleSection = false
-                }
-                let isSched = inScheduleSection || DayPlannerBlock.isScheduleTimestampLine(line)
-                result.append(RoutedLine(id: idx, text: line, isScheduleBucket: isSched))
+            }
+            return lastNonEmpty > idx ? lastNonEmpty : nil
+        }
+
+        // 2. Any parent line with indented/tabbed lines directly below it
+        let baseIndent = indentLevel(line)
+        var lastChild = -1
+        for j in (idx + 1)..<lines.count {
+            let t = lines[j].trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { continue }
+            if headingLevel(lines[j]) != nil { break }
+            if indentLevel(lines[j]) > baseIndent {
+                lastChild = j
             } else {
-                result.append(RoutedLine(id: idx, text: line, isScheduleBucket: false))
+                break
             }
         }
-        return result
+        return lastChild > idx ? lastChild : nil
+    }
+
+    private func currentNoteFoldedSet(lines: [String]) -> Set<Int> {
+        let key = vault.document.relativePath
+        if let existing = foldedLinesByNote[key] {
+            return existing
+        }
+        // Default: fold "## Schedule" on daily notes
+        if vault.isViewingDailyNote {
+            var initial = Set<Int>()
+            for (i, line) in lines.enumerated() {
+                if MarkdownLineRegex.matches(MarkdownLineRegex.scheduleHeading, in: line.trimmingCharacters(in: .whitespaces)) {
+                    initial.insert(i)
+                }
+            }
+            return initial
+        }
+        return []
+    }
+
+    private func toggleFold(at lineIndex: Int) {
+        let key = vault.document.relativePath
+        let lines = vault.document.body.components(separatedBy: "\n")
+        var set = currentNoteFoldedSet(lines: lines)
+        if set.contains(lineIndex) {
+            set.remove(lineIndex)
+        } else {
+            set.insert(lineIndex)
+        }
+        foldedLinesByNote[key] = set
+        ManageMeFoldPersistence.saveFoldedLines(foldedLinesByNote)
+    }
+
+    private func setScheduleFolded(_ folded: Bool) {
+        let key = vault.document.relativePath
+        let lines = vault.document.body.components(separatedBy: "\n")
+        var set = currentNoteFoldedSet(lines: lines)
+        for (i, line) in lines.enumerated() {
+            if MarkdownLineRegex.matches(MarkdownLineRegex.scheduleHeading, in: line.trimmingCharacters(in: .whitespaces)) {
+                if folded { set.insert(i) } else { set.remove(i) }
+            }
+        }
+        foldedLinesByNote[key] = set
+        ManageMeFoldPersistence.saveFoldedLines(foldedLinesByNote)
+    }
+
+    private func visibleMarkdownLines() -> [VisibleMarkdownLine] {
+        let lines = vault.document.body.components(separatedBy: "\n")
+        let foldedSet = currentNoteFoldedSet(lines: lines)
+        var visible: [VisibleMarkdownLine] = []
+        var hiddenUntil = -1
+
+        for (idx, line) in lines.enumerated() {
+            if idx <= hiddenUntil && idx != editingLineIndex { continue }
+            let endIdx = foldEndIndex(in: lines, at: idx)
+            let hasChildren = endIdx != nil
+            let isFolded = hasChildren && foldedSet.contains(idx)
+            if isFolded, let endIdx {
+                hiddenUntil = max(hiddenUntil, endIdx)
+            }
+            let indent = min(48, CGFloat(indentLevel(line)) * 8)
+            visible.append(VisibleMarkdownLine(id: idx, text: line, hasChildren: hasChildren, isFolded: isFolded, indentPx: indent))
+        }
+        return visible
     }
 
     @ViewBuilder
-    private func noteLivePreviewLines(forSchedule: Bool) -> some View {
-        let items = routedLines().filter { $0.isScheduleBucket == forSchedule }
+    private func noteLivePreviewLines() -> some View {
+        let items = visibleMarkdownLines()
         VStack(alignment: .leading, spacing: 6) {
             ForEach(items) { item in
                 if editingLineIndex == item.id {
                     InlineMarkdownLineEditor(
-                        text: lineBinding(at: item.id),
-                        onSubmitNewLine: {
+                        text: $activeLineBuffer,
+                        onFlush: { latest in
+                            commitActiveLineBuffer(at: item.id, text: latest, saveImmediately: false)
+                        },
+                        onSubmitNewLine: { latest in
+                            commitActiveLineBuffer(at: item.id, text: latest, saveImmediately: false)
                             insertNewLineAfter(item.id)
                         },
-                        onEndEditing: {
+                        onEndEditing: { latest in
+                            commitActiveLineBuffer(at: item.id, text: latest, saveImmediately: true)
                             if editingLineIndex == item.id {
                                 editingLineIndex = nil
                             }
                         }
                     )
                 } else {
-                    renderedMarkdownRow(line: item.text, lineIndex: item.id)
+                    renderedMarkdownRow(item: item)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private func renderedMarkdownRow(line: String, lineIndex: Int) -> some View {
+    private func renderedMarkdownRow(item: VisibleMarkdownLine) -> some View {
+        let line = item.text
+        let lineIndex = item.id
         let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let onTapRow: () -> Void = {
+            if item.hasChildren {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    toggleFold(at: lineIndex)
+                }
+            } else {
+                startEditingLine(lineIndex)
+            }
+        }
 
         if trimmed.isEmpty {
             Color.clear
@@ -768,28 +793,40 @@ struct ManageMeAppView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { startEditingLine(lineIndex) }
         } else if let heading = parseHeading(line) {
-            inlineFormattedLineView(heading.text, fontSize: heading.fontSize, color: heading.color, lineIndex: lineIndex)
-                .padding(.top, 3)
+            inlineFormattedLineView(
+                heading.text,
+                fontSize: heading.fontSize,
+                color: heading.color,
+                showTrailingFoldArrow: item.isFolded,
+                lineIndex: lineIndex,
+                onTapText: onTapRow
+            )
+            .padding(.top, 3)
+            .onLongPressGesture(minimumDuration: 0.28) {
+                if item.hasChildren { startEditingLine(lineIndex) }
+            }
         } else if let task = parseTaskLine(line) {
-            HStack(alignment: .top, spacing: 9) {
-                // Checkbox circle ONLY toggles [ ] / [x]
+            HStack(alignment: .top, spacing: 10) {
+                // Checkbox circle ONLY toggles [ ] / [x] (filled accent circle + dark checkmark when checked)
                 Button {
                     toggleLineCheckbox(at: lineIndex, currentlyDone: task.isDone)
                 } label: {
                     ZStack {
-                        Circle()
-                            .strokeBorder(
-                                task.isDone ? Color.keisakuAccent : Color.keisakuSub.opacity(0.55),
-                                lineWidth: KeisakuStyle.strokeWidth
-                            )
-                            .frame(width: 15, height: 15)
                         if task.isDone {
                             Circle()
                                 .fill(Color.keisakuAccent)
-                                .frame(width: 7, height: 7)
+                                .frame(width: 16, height: 16)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.keisakuCard)
+                        } else {
+                            Circle()
+                                .strokeBorder(Color.keisakuSub.opacity(0.6), lineWidth: 1.2)
+                                .frame(width: 16, height: 16)
                         }
                     }
-                    .padding(.top, 3)
+                    .frame(width: 16, height: 16)
+                    .padding(.top, 2)
                     .contentShape(Rectangle().inset(by: -6))
                 }
                 .buttonStyle(.plain)
@@ -799,30 +836,77 @@ struct ManageMeAppView: View {
                     fontSize: 14,
                     color: task.isDone ? Color.keisakuSub : Color.keisakuText,
                     strikethrough: task.isDone,
-                    lineIndex: lineIndex
+                    showTrailingFoldArrow: item.isFolded,
+                    lineIndex: lineIndex,
+                    onTapText: onTapRow
                 )
+                .onLongPressGesture(minimumDuration: 0.28) {
+                    if item.hasChildren { startEditingLine(lineIndex) }
+                }
             }
-        } else if trimmed.hasPrefix("> ") {
+            .padding(.leading, item.indentPx)
+        } else if trimmed == ">" || trimmed.hasPrefix("> ") {
+            let quoteText = trimmed.count > 2 ? String(trimmed.dropFirst(2)) : ""
             HStack(spacing: 10) {
                 Rectangle()
                     .fill(Color.keisakuAccent)
                     .frame(width: 1.5)
-                inlineFormattedLineView(String(trimmed.dropFirst(2)), fontSize: 13.5, color: Color.keisakuSub, italic: true, lineIndex: lineIndex)
+                inlineFormattedLineView(
+                    quoteText,
+                    fontSize: 13.5,
+                    color: Color.keisakuSub,
+                    italic: true,
+                    showTrailingFoldArrow: item.isFolded,
+                    lineIndex: lineIndex,
+                    onTapText: onTapRow
+                )
             }
-        } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-            HStack(alignment: .top, spacing: 8) {
-                Circle()
-                    .fill(Color.keisakuSub)
-                    .frame(width: 4, height: 4)
-                    .padding(.top, 8)
-                inlineFormattedLineView(String(trimmed.dropFirst(2)), fontSize: 14, color: Color.keisakuText, lineIndex: lineIndex)
+            .padding(.leading, item.indentPx)
+            .onLongPressGesture(minimumDuration: 0.28) {
+                if item.hasChildren { startEditingLine(lineIndex) }
+            }
+        } else if trimmed == "-" || trimmed == "*" || trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+            let bulletText = trimmed.count > 2 ? String(trimmed.dropFirst(2)) : ""
+            HStack(alignment: .top, spacing: 10) {
+                // Centered inside exact 16x16 leading column so bullet dot & text align dead-on with checkboxes
+                ZStack {
+                    Circle()
+                        .fill(Color.keisakuSub.opacity(0.85))
+                        .frame(width: 4.5, height: 4.5)
+                }
+                .frame(width: 16, height: 16)
+                .padding(.top, 2)
+
+                inlineFormattedLineView(
+                    bulletText,
+                    fontSize: 14,
+                    color: Color.keisakuText,
+                    showTrailingFoldArrow: item.isFolded,
+                    lineIndex: lineIndex,
+                    onTapText: onTapRow
+                )
+            }
+            .padding(.leading, item.indentPx)
+            .onLongPressGesture(minimumDuration: 0.28) {
+                if item.hasChildren { startEditingLine(lineIndex) }
             }
         } else {
-            inlineFormattedLineView(line, fontSize: 14, color: Color.keisakuText, lineIndex: lineIndex)
+            inlineFormattedLineView(
+                line.trimmingCharacters(in: .whitespaces),
+                fontSize: 14,
+                color: Color.keisakuText,
+                showTrailingFoldArrow: item.isFolded,
+                lineIndex: lineIndex,
+                onTapText: onTapRow
+            )
+            .padding(.leading, item.indentPx)
+            .onLongPressGesture(minimumDuration: 0.28) {
+                if item.hasChildren { startEditingLine(lineIndex) }
+            }
         }
     }
 
-    /// Renders time badge, [[wikilinks]] (tap to open, long-press to edit line), and styled text.
+    /// Renders time badge, [[wikilinks]] (tap to open, long-press to edit line), trailing fold arrow when collapsed, and styled text.
     @ViewBuilder
     private func inlineFormattedLineView(
         _ raw: String,
@@ -830,7 +914,9 @@ struct ManageMeAppView: View {
         color: Color,
         strikethrough: Bool = false,
         italic: Bool = false,
-        lineIndex: Int
+        showTrailingFoldArrow: Bool = false,
+        lineIndex: Int,
+        onTapText: @escaping () -> Void
     ) -> some View {
         let (timeToken, remainder) = extractLeadingTimeToken(raw)
         let segments = splitWikilinkSegments(remainder)
@@ -845,83 +931,48 @@ struct ManageMeAppView: View {
                     .padding(.vertical, 1)
                     .background(Color.keisakuAccent.opacity(0.08), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.keisakuAccent.opacity(0.35), lineWidth: KeisakuStyle.strokeWidth))
-                    .onTapGesture { startEditingLine(lineIndex) }
+                    .onTapGesture { onTapText() }
             }
 
             if segments.count == 1 && !segments[0].isWikilink {
-                Text(segments[0].display)
-                    .font(.custom("Nunito-Light", size: fontSize))
-                    .italic(italic)
-                    .strikethrough(strikethrough, color: Color.keisakuSub)
-                    .foregroundStyle(color)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { startEditingLine(lineIndex) }
+                HStack(alignment: .center, spacing: 6) {
+                    Text(segments[0].display)
+                        .font(.custom("Nunito-Light", size: fontSize))
+                        .italic(italic)
+                        .strikethrough(strikethrough, color: Color.keisakuSub)
+                        .foregroundStyle(color)
+                    if showTrailingFoldArrow {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .regular))
+                            .foregroundStyle(Color.keisakuAccent.opacity(0.88))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { onTapText() }
             } else {
-                // Render inline wikilink pills alongside text (tap link = open note; hold link = edit line)
-                WrappingInlineRow(segments: segments, fontSize: fontSize, color: color, strikethrough: strikethrough, italic: italic) { target in
+                WrappingInlineRow(
+                    segments: segments,
+                    fontSize: fontSize,
+                    color: color,
+                    strikethrough: strikethrough,
+                    italic: italic,
+                    showTrailingFoldArrow: showTrailingFoldArrow
+                ) { target in
                     exitNavMode()
                     vault.openWikilink(target)
                     focusBlock(.note)
                 } onHoldWikilink: {
                     startEditingLine(lineIndex)
                 } onTapPlainText: {
-                    startEditingLine(lineIndex)
+                    onTapText()
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: Collapsible Schedule Section inside Daily Note (Closed by Default)
-
-    private var collapsibleScheduleSection: some View {
-        let blockCount = vault.scheduledBlocksForPlannerDate.count
-
-        return VStack(alignment: .leading, spacing: 6) {
-            Rectangle()
-                .fill(Color.keisakuDivider)
-                .frame(height: 1)
-
-            Button {
-                focusBlock(.note)
-                withAnimation(.easeInOut(duration: 0.24)) {
-                    scheduleSectionOpen.toggle()
-                }
-            } label: {
-                HStack {
-                    HStack(spacing: 7) {
-                        Text("Schedule")
-                            .font(.custom("Nunito-Light", size: 13.5))
-                            .foregroundStyle(Color.keisakuText)
-                        Text("\(blockCount)")
-                            .font(.custom("Nunito-Light", size: 10))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.keisakuAccent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 1)
-                            .background(Color.keisakuAccent.opacity(0.1), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.keisakuAccent.opacity(0.32), lineWidth: KeisakuStyle.strokeWidth))
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .light))
-                        .foregroundStyle(scheduleSectionOpen ? Color.keisakuAccent : Color.keisakuSub)
-                        .rotationEffect(.degrees(scheduleSectionOpen ? 180 : 0))
-                }
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if scheduleSectionOpen {
-                noteLivePreviewLines(forSchedule: true)
-                    .padding(.top, 2)
-            }
-        }
-    }
-
-    // MARK: 5 Individually Collapsible Bases below Schedule (Inside Daily Note)
+    // MARK: 5 Individually Collapsible Bases below Note Content (Inside Daily Note)
 
     private var basesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -934,6 +985,7 @@ struct ManageMeAppView: View {
                         focusBlock(.note)
                         withAnimation(.easeInOut(duration: 0.22)) {
                             baseExpanded[base] = !isOpen
+                            ManageMeFoldPersistence.saveBaseExpanded(baseExpanded)
                         }
                     } label: {
                         HStack {
@@ -1020,57 +1072,68 @@ struct ManageMeAppView: View {
         .padding(.top, 2)
     }
 
-    // MARK: Bottom Obsidian Formatting Toolbar (Clock Icon First, Same Styling)
+    // MARK: Bottom Obsidian Formatting Toolbar (Uniform 17pt Vector Icons Matching HTML + Right Divider + Keyboard Collapse)
 
     private var obsidianFormattingToolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                toolbarIconButton(systemName: "clock") {
-                    let hr = Calendar.current.component(.hour, from: Date())
-                    let h1 = String(format: "%02d:00", hr)
-                    let h2 = String(format: "%02d:00", (hr + 1) % 24)
-                    prefixActiveLine("- [ ] \(h1)-\(h2) ")
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    toolbarVectorButton(.clock) {
+                        let hr = Calendar.current.component(.hour, from: Date())
+                        let h1 = String(format: "%02d:00", hr)
+                        let h2 = String(format: "%02d:00", (hr + 1) % 24)
+                        prefixActiveLine("- [ ] \(h1)-\(h2) ")
+                    }
+                    toolbarVectorButton(.wikilink) { appendToActiveLine("[[]]") }
+                    toolbarVectorButton(.bullet) { prefixActiveLine("- ") }
+                    toolbarVectorButton(.checkbox) { prefixActiveLine("- [ ] ") }
+                    toolbarVectorButton(.heading) { prefixActiveLine("## ") }
+                    toolbarVectorButton(.bold) { appendToActiveLine("****") }
+                    toolbarVectorButton(.italic) { appendToActiveLine("**") }
+                    toolbarVectorButton(.quote) { prefixActiveLine("> ") }
                 }
-                toolbarTextButton("[[ ]]") { appendToActiveLine("[[]]") }
-                toolbarTextButton("•") { prefixActiveLine("- ") }
-                toolbarTextButton("☑") { prefixActiveLine("- [ ] ") }
-                toolbarTextButton("H") { prefixActiveLine("## ") }
-                toolbarTextButton("B") { appendToActiveLine("****") }
-                toolbarTextButton("I") { appendToActiveLine("**") }
-                toolbarTextButton("”") { prefixActiveLine("> ") }
+                .padding(.leading, 12)
+                .padding(.trailing, 6)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+
+            Rectangle()
+                .fill(Color.keisakuDivider)
+                .frame(width: 1, height: 18)
+                .padding(.leading, 4)
+                .padding(.trailing, 4)
+
+            Button {
+                if let idx = editingLineIndex {
+                    commitActiveLineBuffer(at: idx, text: activeLineBuffer, saveImmediately: true)
+                }
+                editingLineIndex = nil
+                isTitleFocused = false
+                isAddingProperty = false
+                isDraftPropKeyFocused = false
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            } label: {
+                ManageMeToolbarVectorIcon(kind: .keyboardDismiss)
+                    .frame(width: 17, height: 17)
+                    .frame(width: 36, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ManageMeNavIconButtonStyle())
+            .padding(.trailing, 8)
         }
+        .padding(.vertical, 6)
         .overlay(alignment: .top) {
             Rectangle().fill(Color.keisakuDivider).frame(height: 1)
         }
     }
 
-    private func toolbarTextButton(_ label: String, action: @escaping () -> Void) -> some View {
+    private func toolbarVectorButton(_ kind: ManageMeToolbarIconKind, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label)
-                .font(.custom("Nunito-Light", size: 12))
-                .foregroundStyle(Color.keisakuText)
-                .frame(minWidth: 34, minHeight: 30)
-                .padding(.horizontal, 9)
-                .background(Color.keisakuCardOff, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth))
+            ManageMeToolbarVectorIcon(kind: kind)
+                .frame(width: 17, height: 17)
+                .frame(width: 34, height: 32)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-    }
-
-    private func toolbarIconButton(systemName: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 13, weight: .light))
-                .foregroundStyle(Color.keisakuText)
-                .frame(minWidth: 34, minHeight: 30)
-                .padding(.horizontal, 9)
-                .background(Color.keisakuCardOff, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth))
-        }
-        .buttonStyle(.plain)
+        .buttonStyle(ManageMeNavIconButtonStyle())
     }
 
     // MARK: Search Notes & Command Palette Views (Inside Note Area)
@@ -1084,6 +1147,60 @@ struct ManageMeAppView: View {
 
     private var allCommands: [ManageMeCommand] {
         [
+            ManageMeCommand(id: "undo", title: "Undo", category: "Editor") {
+                vault.undoCurrentNote()
+                editingLineIndex = nil
+            },
+            ManageMeCommand(id: "redo", title: "Redo", category: "Editor") {
+                vault.redoCurrentNote()
+                editingLineIndex = nil
+            },
+            ManageMeCommand(id: "copy", title: "Copy note / active line", category: "Editor") {
+                if let idx = editingLineIndex {
+                    let lines = vault.document.body.components(separatedBy: "\n")
+                    UIPasteboard.general.string = lines.indices.contains(idx) ? lines[idx] : vault.document.body
+                } else {
+                    UIPasteboard.general.string = vault.document.body
+                }
+            },
+            ManageMeCommand(id: "cut", title: "Cut active line", category: "Editor") {
+                var lines = vault.document.body.components(separatedBy: "\n")
+                let targetIdx = editingLineIndex ?? (lines.count - 1)
+                guard lines.indices.contains(targetIdx) else { return }
+                vault.recordUndoSnapshot()
+                UIPasteboard.general.string = lines[targetIdx]
+                lines.remove(at: targetIdx)
+                vault.document.body = lines.joined(separator: "\n")
+                editingLineIndex = nil
+                vault.saveCurrentNoteImmediately()
+            },
+            ManageMeCommand(id: "paste", title: "Paste from clipboard", category: "Editor") {
+                guard let clip = UIPasteboard.general.string, !clip.isEmpty else { return }
+                vault.recordUndoSnapshot()
+                if let idx = editingLineIndex {
+                    var lines = vault.document.body.components(separatedBy: "\n")
+                    while lines.count <= idx { lines.append("") }
+                    lines[idx] += clip
+                    vault.document.body = lines.joined(separator: "\n")
+                    activeLineBuffer = lines[idx]
+                    vault.saveCurrentNoteImmediately()
+                } else {
+                    appendAndEditLine(clip)
+                }
+            },
+            ManageMeCommand(id: "delete-property", title: "Delete property", category: "Note") {
+                let count = vault.document.properties.count
+                if count == 1 {
+                    deleteProperty(at: 0)
+                } else if count > 1 {
+                    enterNavMode(.deleteProperty)
+                }
+            },
+            ManageMeCommand(id: "delete-note", title: "Delete current note", category: "Note") {
+                guard !vault.isViewingDailyNote else { return }
+                editingLineIndex = nil
+                vault.deleteCurrentStandaloneNote()
+            },
             ManageMeCommand(id: "new-note", title: "Create new note", category: "Note") {
                 createPlainNoteAndFocusTitle()
             },
@@ -1100,7 +1217,7 @@ struct ManageMeAppView: View {
                 vault.jumpToCurrentPlannerDailyNote()
             },
             ManageMeCommand(id: "insert-time", title: "Insert time block", category: "Editor") {
-                if vault.isViewingDailyNote { scheduleSectionOpen = true }
+                if vault.isViewingDailyNote { setScheduleFolded(false) }
                 let hr = Calendar.current.component(.hour, from: Date())
                 appendAndEditLine(String(format: "- [ ] %02d:00-%02d:00 ", hr, (hr + 1) % 24))
             },
@@ -1118,13 +1235,19 @@ struct ManageMeAppView: View {
             },
             ManageMeCommand(id: "toggle-schedule", title: "Toggle schedule section", category: "Daily") {
                 if !vault.isViewingDailyNote { vault.jumpToCurrentPlannerDailyNote() }
-                withAnimation(.easeInOut(duration: 0.22)) { scheduleSectionOpen.toggle() }
+                let lines = vault.document.body.components(separatedBy: "\n")
+                let set = currentNoteFoldedSet(lines: lines)
+                if let schedIdx = lines.firstIndex(where: { MarkdownLineRegex.matches(MarkdownLineRegex.scheduleHeading, in: $0.trimmingCharacters(in: .whitespaces)) }) {
+                    setScheduleFolded(!set.contains(schedIdx))
+                }
             },
             ManageMeCommand(id: "collapse-bases", title: "Collapse all bases", category: "Bases") {
                 for b in ManageMeBaseKind.allCases { baseExpanded[b] = false }
+                ManageMeFoldPersistence.saveBaseExpanded(baseExpanded)
             },
             ManageMeCommand(id: "expand-bases", title: "Expand all bases", category: "Bases") {
                 for b in ManageMeBaseKind.allCases { baseExpanded[b] = true }
+                ManageMeFoldPersistence.saveBaseExpanded(baseExpanded)
             },
             ManageMeCommand(id: "mark-done", title: "Mark current project done (today)", category: "Project") {
                 guard !vault.isViewingDailyNote else { return }
@@ -1140,12 +1263,12 @@ struct ManageMeAppView: View {
                 snapTrigger += 1
             },
             ManageMeCommand(id: "zoom-in", title: "Zoom in planner timeline", category: "Planner") {
-                hourHeight = min(130, hourHeight * 1.25)
-                pinchBaseHourHeight = hourHeight
+                zoomCommandFactor = 1.25
+                zoomCommandTrigger += 1
             },
             ManageMeCommand(id: "zoom-out", title: "Zoom out planner timeline", category: "Planner") {
-                hourHeight = max(28, hourHeight * 0.8)
-                pinchBaseHourHeight = hourHeight
+                zoomCommandFactor = 0.8
+                zoomCommandTrigger += 1
             },
             ManageMeCommand(id: "open-menu", title: "Open ManageMe menu & templates", category: "App") {
                 showMenuSheet = true
@@ -1178,7 +1301,7 @@ struct ManageMeAppView: View {
                                 .padding(.top, 24)
                         } else {
                             ForEach(matches) { rec in
-                                let badge = rec.propertyValue(matching: ["project ends", "end"])
+                                let badge = ObsidianDateHelper.displayDMY(rec.propertyValue(matching: ["project ends", "end"]))
                                 let snippet = rec.body.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
                                 Button {
                                     exitNavMode()
@@ -1219,6 +1342,66 @@ struct ManageMeAppView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
+            } else if navMode == .deleteProperty {
+                let indexed = Array(vault.document.properties.enumerated()).filter { _, prop in
+                    q.isEmpty || prop.key.lowercased().contains(q)
+                }
+
+                paletteHeader(title: "DELETE PROPERTY", count: indexed.count)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 6) {
+                        if indexed.isEmpty {
+                            Text("No matching properties")
+                                .font(.custom("Nunito-Light", size: 12.5))
+                                .foregroundStyle(Color.keisakuSub)
+                                .padding(.top, 24)
+                        } else {
+                            ForEach(indexed, id: \.element.id) { idx, prop in
+                                let pType = ObsidianPropertyType.infer(key: prop.key, isList: prop.isList)
+                                let previewVal = prop.isList
+                                    ? prop.listItems.joined(separator: ", ")
+                                    : (pType == .date ? ObsidianDateHelper.displayDMY(prop.value) : prop.value)
+                                Button {
+                                    deleteProperty(at: idx)
+                                    exitNavMode()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        propertyTypeIcon(pType)
+                                            .font(.system(size: 12, weight: .light))
+                                            .foregroundStyle(Color.keisakuSub)
+                                            .frame(width: 16)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(prop.key)
+                                                .font(.custom("Nunito-Light", size: 13.5))
+                                                .foregroundStyle(Color.keisakuText)
+                                            if !previewVal.isEmpty {
+                                                Text(previewVal)
+                                                    .font(.custom("Nunito-Light", size: 11))
+                                                    .foregroundStyle(Color.keisakuSub)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 6)
+                                        Text("Delete")
+                                            .font(.custom("Nunito-Light", size: 10))
+                                            .foregroundStyle(Color.keisakuAccent)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                            .overlay(Capsule().strokeBorder(Color.keisakuAccent.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
+                                    }
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .background(Color.keisakuCardOff, in: RoundedRectangle(cornerRadius: 13))
+                                    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
             } else {
                 let matches = allCommands.filter {
                     q.isEmpty || $0.title.lowercased().contains(q) || $0.category.lowercased().contains(q)
@@ -1236,7 +1419,11 @@ struct ManageMeAppView: View {
                         } else {
                             ForEach(matches) { cmd in
                                 Button {
-                                    exitNavMode()
+                                    if cmd.id != "delete-property" {
+                                        exitNavMode()
+                                    } else if vault.document.properties.count <= 1 {
+                                        exitNavMode()
+                                    }
                                     cmd.action()
                                 } label: {
                                     HStack(spacing: 10) {
@@ -1296,14 +1483,19 @@ struct ManageMeAppView: View {
                 navIconButton(systemName: "chevron.right") { vault.goForward() }
                 navIconButton(systemName: "plus") { createPlainNoteAndFocusTitle() }
                 navIconButton(systemName: "magnifyingglass") { enterNavMode(.search) }
-                navIconButton(systemName: "chevron.forward.to.line") { enterNavMode(.command) }
+                navIconButton(systemName: "command") { enterNavMode(.command) }
             } else {
                 HStack(spacing: 9) {
-                    Image(systemName: navMode == .search ? "magnifyingglass" : "terminal")
+                    Image(systemName: navMode == .search ? "magnifyingglass" : (navMode == .deleteProperty ? "trash" : "command"))
                         .font(.system(size: 15, weight: .light))
                         .foregroundStyle(Color.keisakuAccent)
 
-                    TextField(navMode == .search ? "Search notes…" : "Type a command…", text: $navQuery)
+                    TextField(
+                        navMode == .search
+                            ? "Search notes…"
+                            : (navMode == .deleteProperty ? "Select property to delete…" : "Type a command…"),
+                        text: $navQuery
+                    )
                         .font(.custom("Nunito-Light", size: 14))
                         .foregroundStyle(Color.keisakuText)
                         .focused($isNavInputFocused)
@@ -1325,13 +1517,13 @@ struct ManageMeAppView: View {
                 .padding(.horizontal, 14)
             }
         }
-        .frame(height: 48)
+        .frame(height: 50)
         .background(
             Color.keisakuCard,
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            in: Capsule(style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            Capsule(style: .continuous)
                 .strokeBorder(
                     navMode == .normal ? Color.keisakuDivider : Color.keisakuAccent.opacity(0.45),
                     lineWidth: KeisakuStyle.strokeWidth
@@ -1355,29 +1547,24 @@ struct ManageMeAppView: View {
         if focusedBlock == target { return }
         focusedBlock = target
         if target == .planner {
+            if let idx = editingLineIndex {
+                commitActiveLineBuffer(at: idx, text: activeLineBuffer, saveImmediately: true)
+            }
             editingLineIndex = nil
             isTitleFocused = false
             exitNavMode()
         } else {
-            plannerIdleTask?.cancel()
             snapTrigger += 1
         }
     }
 
     private func stepPlannerDate(by days: Int) {
         if let next = Calendar.current.date(byAdding: .day, value: days, to: vault.currentDate) {
+            if let idx = editingLineIndex {
+                commitActiveLineBuffer(at: idx, text: activeLineBuffer, saveImmediately: true)
+            }
             editingLineIndex = nil
             vault.loadPlannerDate(next, alsoFocusDailyNote: false)
-        }
-    }
-
-    private func schedulePlannerAutoSnap() {
-        plannerIdleTask?.cancel()
-        guard !activeBlockInteraction else { return }
-        plannerIdleTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            guard !Task.isCancelled, !activeBlockInteraction else { return }
-            snapTrigger += 1
         }
     }
 
@@ -1414,8 +1601,15 @@ struct ManageMeAppView: View {
         let q = navQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if navMode == .command {
             if let top = allCommands.first(where: { q.isEmpty || $0.title.lowercased().contains(q) || $0.category.lowercased().contains(q) }) {
-                exitNavMode()
+                if top.id != "delete-property" || vault.document.properties.count <= 1 {
+                    exitNavMode()
+                }
                 top.action()
+            }
+        } else if navMode == .deleteProperty {
+            if let match = vault.document.properties.enumerated().first(where: { q.isEmpty || $0.element.key.lowercased().contains(q) }) {
+                deleteProperty(at: match.offset)
+                exitNavMode()
             }
         } else if navMode == .search {
             if let top = vault.baseRecords.first(where: { q.isEmpty || $0.title.lowercased().contains(q) || $0.body.lowercased().contains(q) }) {
@@ -1427,18 +1621,41 @@ struct ManageMeAppView: View {
     }
 
     private func startEditingLine(_ idx: Int) {
+        if let prevIdx = editingLineIndex, prevIdx != idx {
+            commitActiveLineBuffer(at: prevIdx, text: activeLineBuffer, saveImmediately: false)
+        }
         focusBlock(.note)
         let lines = vault.document.body.components(separatedBy: "\n")
-        editingLineIndex = max(0, min(max(0, lines.count - 1), idx))
+        let clamped = max(0, min(max(0, lines.count - 1), idx))
+        activeLineBuffer = lines.indices.contains(clamped) ? lines[clamped] : ""
+        editingLineIndex = clamped
     }
 
     private func appendAndEditLine(_ initialText: String) {
+        if let prevIdx = editingLineIndex {
+            commitActiveLineBuffer(at: prevIdx, text: activeLineBuffer, saveImmediately: false)
+        }
         var lines = vault.document.body.isEmpty ? [] : vault.document.body.components(separatedBy: "\n")
         lines.append(initialText)
         vault.document.body = lines.joined(separator: "\n")
         vault.scheduleSave()
         focusBlock(.note)
+        activeLineBuffer = initialText
         editingLineIndex = lines.count - 1
+    }
+
+    private func commitActiveLineBuffer(at idx: Int, text: String, saveImmediately: Bool) {
+        var lines = vault.document.body.components(separatedBy: "\n")
+        while lines.count <= idx { lines.append("") }
+        guard lines[idx] != text else { return }
+        vault.recordUndoSnapshot()
+        lines[idx] = text
+        vault.document.body = lines.joined(separator: "\n")
+        if saveImmediately {
+            vault.saveCurrentNoteImmediately()
+        } else {
+            vault.scheduleSave()
+        }
     }
 
     private func insertNewLineAfter(_ idx: Int) {
@@ -1446,36 +1663,22 @@ struct ManageMeAppView: View {
         guard lines.indices.contains(idx) else { return }
         let current = lines[idx]
         var nextPrefix = ""
-        if current.range(of: #"^\s*[-*]\s+\[[ xX]\]\s+$"#, options: .regularExpression) != nil {
+        if MarkdownLineRegex.matches(MarkdownLineRegex.emptyCheckbox, in: current) {
             lines[idx] = ""
             vault.document.body = lines.joined(separator: "\n")
             vault.scheduleSave()
+            activeLineBuffer = ""
             return
-        } else if current.range(of: #"^\s*[-*]\s+\[[ xX]\]\s+"#, options: .regularExpression) != nil {
+        } else if MarkdownLineRegex.matches(MarkdownLineRegex.checkboxPrefix, in: current) {
             nextPrefix = "- [ ] "
-        } else if current.range(of: #"^\s*[-*]\s+"#, options: .regularExpression) != nil {
+        } else if MarkdownLineRegex.matches(MarkdownLineRegex.bulletPrefix, in: current) {
             nextPrefix = "- "
         }
         lines.insert(nextPrefix, at: idx + 1)
         vault.document.body = lines.joined(separator: "\n")
         vault.scheduleSave()
+        activeLineBuffer = nextPrefix
         editingLineIndex = idx + 1
-    }
-
-    private func lineBinding(at idx: Int) -> Binding<String> {
-        Binding(
-            get: {
-                let lines = vault.document.body.components(separatedBy: "\n")
-                return lines.indices.contains(idx) ? lines[idx] : ""
-            },
-            set: { newVal in
-                var lines = vault.document.body.components(separatedBy: "\n")
-                while lines.count <= idx { lines.append("") }
-                lines[idx] = newVal
-                vault.document.body = lines.joined(separator: "\n")
-                vault.scheduleSave()
-            }
-        )
     }
 
     private func toggleLineCheckbox(at idx: Int, currentlyDone: Bool) {
@@ -1495,11 +1698,8 @@ struct ManageMeAppView: View {
             appendAndEditLine(prefix)
             return
         }
-        var lines = vault.document.body.components(separatedBy: "\n")
-        guard lines.indices.contains(idx) else { return }
-        lines[idx] = prefix + lines[idx]
-        vault.document.body = lines.joined(separator: "\n")
-        vault.scheduleSave()
+        activeLineBuffer = prefix + activeLineBuffer
+        commitActiveLineBuffer(at: idx, text: activeLineBuffer, saveImmediately: false)
     }
 
     private func appendToActiveLine(_ suffix: String) {
@@ -1507,27 +1707,22 @@ struct ManageMeAppView: View {
             appendAndEditLine(suffix)
             return
         }
-        var lines = vault.document.body.components(separatedBy: "\n")
-        guard lines.indices.contains(idx) else { return }
-        lines[idx] += suffix
-        vault.document.body = lines.joined(separator: "\n")
-        vault.scheduleSave()
+        activeLineBuffer += suffix
+        commitActiveLineBuffer(at: idx, text: activeLineBuffer, saveImmediately: false)
     }
 
-    private func currentMinutesOfDay(_ date: Date) -> Int {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
-    }
-
-    private func syncPlannerAlarms() {
-        let blocks = vault.scheduledBlocksForPlannerDate
+    private func scheduleDebouncedAlarmSync() {
+        alarmSyncTask?.cancel()
+        let blocks = vault.cachedScheduledBlocks
         let date = vault.currentDate
-        Task {
+        alarmSyncTask = Task { @MainActor [weak plannerAlarms] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let plannerAlarms else { return }
             await plannerAlarms.syncAlarms(for: blocks, on: date)
         }
     }
 
-    // MARK: Markdown Line Parsing Helpers
+    // MARK: Markdown Line Parsing Helpers (Precompiled Regexes)
 
     private func parseHeading(_ line: String) -> (text: String, fontSize: CGFloat, color: Color)? {
         if line.hasPrefix("### ") { return (String(line.dropFirst(4)), 14.5, Color.keisakuText) }
@@ -1537,8 +1732,7 @@ struct ManageMeAppView: View {
     }
 
     private func parseTaskLine(_ line: String) -> (isDone: Bool, text: String)? {
-        let pattern = #"^\s*[-*]\s+\[([ xX])\]\s*(.*)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = MarkdownLineRegex.taskLine,
               let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
               let r1 = Range(match.range(at: 1), in: line),
               let r2 = Range(match.range(at: 2), in: line) else {
@@ -1548,14 +1742,19 @@ struct ManageMeAppView: View {
     }
 
     private func extractLeadingTimeToken(_ raw: String) -> (String?, String) {
-        let pattern = #"^((?:\d{1,2}-\d{1,2}-\d{4}\s+)?\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)(?:\s+|$)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
+        guard let regex = MarkdownLineRegex.leadingTime,
               let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..<raw.endIndex, in: raw)),
               let fullRange = Range(match.range(at: 0), in: raw),
               let tokenRange = Range(match.range(at: 1), in: raw) else {
             return (nil, raw)
         }
-        let cleaned = String(raw[tokenRange]).replacingOccurrences(of: #"\s*[-–]\s*"#, with: "-", options: .regularExpression)
+        let rawToken = String(raw[tokenRange])
+        let cleaned: String
+        if let dashRe = MarkdownLineRegex.dashSpaces {
+            cleaned = dashRe.stringByReplacingMatches(in: rawToken, range: NSRange(rawToken.startIndex..<rawToken.endIndex, in: rawToken), withTemplate: "-")
+        } else {
+            cleaned = rawToken
+        }
         let rest = String(raw[fullRange.upperBound...])
         return (cleaned, rest)
     }
@@ -1568,8 +1767,7 @@ struct ManageMeAppView: View {
     }
 
     private func splitWikilinkSegments(_ raw: String) -> [InlineSegment] {
-        let pattern = #"\[\[([^\]]+)\]\]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+        guard let regex = MarkdownLineRegex.wikilink else {
             return [InlineSegment(id: 0, display: raw, target: nil)]
         }
         let nsRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
@@ -1599,6 +1797,281 @@ struct ManageMeAppView: View {
             segments.append(InlineSegment(id: nextID, display: String(raw[cursor..<raw.endIndex]), target: nil))
         }
         return segments
+    }
+}
+
+// MARK: - Isolated 24h Day Planner Card (Pinch-Zoom & Clock Ticks Never Redraw Note/Bases)
+
+private struct ManageMePlannerCardView: View {
+    let blocks: [DayPlannerBlock]
+    let isPlannerFocused: Bool
+    let isCollapsed: Bool
+    let snapTrigger: Int
+    let zoomCommandFactor: CGFloat
+    let zoomCommandTrigger: Int
+    let onFocusPlanner: () -> Void
+    let onDoubleTapOpenSource: (String) -> Void
+    let onToggleComplete: (DayPlannerBlock) -> Void
+    let onCommitTimeChange: (DayPlannerBlock, Int, Int) -> Void
+
+    @State private var hourHeight: CGFloat = 54
+    @State private var pinchBaseHourHeight: CGFloat = 54
+    @State private var selectedBlockID: String? = nil
+    @State private var activeBlockInteraction: Bool = false
+    @State private var plannerIdleTask: Task<Void, Never>? = nil
+    @State private var resizeSnapTask: Task<Void, Never>? = nil
+    @State private var localSnapTrigger: Int = 0
+    @State private var nowDate: Date = Date()
+    @State private var lastTrackedHour: Int = Calendar.current.component(.hour, from: Date())
+
+    private let clockTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+
+    private func currentMinutesOfDay(_ date: Date) -> Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    private func scheduleAutoSnap() {
+        plannerIdleTask?.cancel()
+        guard !activeBlockInteraction else { return }
+        plannerIdleTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, !activeBlockInteraction else { return }
+            localSnapTrigger += 1
+        }
+    }
+
+    /// Snaps immediately AND once more after the 0.30s elastic height animation settles.
+    private func snapAfterResize() {
+        resizeSnapTask?.cancel()
+        localSnapTrigger += 1
+        resizeSnapTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 340_000_000)
+            guard !Task.isCancelled, !isCollapsed, !activeBlockInteraction else { return }
+            localSnapTrigger += 1
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        // Hour grid: 00:00 .. 23:00 + closing 00:00 (symmetric 28pt top & bottom gap)
+                        VStack(spacing: 0) {
+                            ForEach(0..<24, id: \.self) { hr in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text(String(format: "%02d:00", hr))
+                                        .font(.custom("Nunito-Light", size: 10.5))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color.keisakuSub.opacity(0.72))
+                                        .frame(width: 36, alignment: .leading)
+                                        .offset(y: -6)
+
+                                    Rectangle()
+                                        .fill(Color.keisakuDivider)
+                                        .frame(height: 1)
+                                }
+                                .frame(height: hourHeight, alignment: .top)
+                                .id("hour-\(hr)")
+                            }
+
+                            HStack(alignment: .top, spacing: 10) {
+                                Text("00:00")
+                                    .font(.custom("Nunito-Light", size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.keisakuSub.opacity(0.72))
+                                    .frame(width: 36, alignment: .leading)
+                                    .offset(y: -6)
+
+                                Rectangle()
+                                    .fill(Color.keisakuDivider)
+                                    .frame(height: 1)
+                            }
+                            .frame(height: 1, alignment: .top)
+                            .id("hour-24")
+                        }
+
+                        // Current-time yellow indicator bar
+                        let nowMinutes = currentMinutesOfDay(nowDate)
+                        let nowY = (CGFloat(nowMinutes) / 60.0) * hourHeight
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.keisakuAccent)
+                                .frame(width: 6, height: 6)
+                            Rectangle()
+                                .fill(Color.keisakuAccent.opacity(0.78))
+                                .frame(height: 1)
+                        }
+                        .padding(.leading, 40)
+                        .offset(y: nowY - 3)
+                        .allowsHitTesting(false)
+
+                        // Interactive Schedule Blocks (with side-by-side overlap layout)
+                        GeometryReader { trackGeo in
+                            let trackLeft: CGFloat = 46
+                            let trackWidth = max(40, trackGeo.size.width - trackLeft - 2)
+                            let pxPerMin = hourHeight / 60.0
+
+                            ForEach(blocks) { block in
+                                let colCount = max(1, block.colCount)
+                                let colGap: CGFloat = 4
+                                let colWidth = (trackWidth - CGFloat(colCount - 1) * colGap) / CGFloat(colCount)
+                                let colX = trackLeft + CGFloat(block.colIndex) * (colWidth + colGap)
+
+                                PlannerBlockCardView(
+                                    block: block,
+                                    pxPerMin: pxPerMin,
+                                    width: colWidth,
+                                    xOffset: colX,
+                                    isSelected: selectedBlockID == block.id,
+                                    onTapSelect: {
+                                        if !isPlannerFocused {
+                                            onFocusPlanner()
+                                        } else {
+                                            selectedBlockID = (selectedBlockID == block.id) ? nil : block.id
+                                        }
+                                        scheduleAutoSnap()
+                                    },
+                                    onDoubleTapOpenSource: {
+                                        if block.isExternal {
+                                            onDoubleTapOpenSource(block.sourceRelativePath)
+                                        }
+                                    },
+                                    onToggleComplete: {
+                                        onToggleComplete(block)
+                                        scheduleAutoSnap()
+                                    },
+                                    onInteractionChanged: { active in
+                                        activeBlockInteraction = active
+                                        if active {
+                                            plannerIdleTask?.cancel()
+                                            selectedBlockID = block.id
+                                        } else {
+                                            scheduleAutoSnap()
+                                        }
+                                    },
+                                    onCommitTimeChange: { newStart, newEnd in
+                                        onCommitTimeChange(block, newStart, newEnd)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    .frame(height: 24 * hourHeight + 1)
+                    .padding(.horizontal, 14)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !isPlannerFocused {
+                            onFocusPlanner()
+                        } else if selectedBlockID != nil {
+                            selectedBlockID = nil
+                        }
+                        scheduleAutoSnap()
+                    }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    Color.clear.frame(height: 28)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: 28)
+                }
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            hourHeight = min(130, max(28, pinchBaseHourHeight * scale))
+                        }
+                        .onEnded { _ in
+                            pinchBaseHourHeight = hourHeight
+                            scheduleAutoSnap()
+                        }
+                )
+                .onChange(of: isPlannerFocused) { _, _ in
+                    if !isCollapsed {
+                        snapAfterResize()
+                    }
+                }
+                .onChange(of: isCollapsed) { _, collapsed in
+                    if !collapsed {
+                        snapAfterResize()
+                    }
+                }
+                .onChange(of: snapTrigger) { _, _ in
+                    plannerIdleTask?.cancel()
+                    let hr = Calendar.current.component(.hour, from: Date())
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("hour-\(hr)", anchor: .top)
+                    }
+                }
+                .onChange(of: localSnapTrigger) { _, _ in
+                    let hr = Calendar.current.component(.hour, from: Date())
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo("hour-\(hr)", anchor: .top)
+                    }
+                }
+                .onChange(of: zoomCommandTrigger) { _, _ in
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        hourHeight = min(130, max(28, hourHeight * zoomCommandFactor))
+                        pinchBaseHourHeight = hourHeight
+                    }
+                }
+                .onAppear {
+                    let hr = Calendar.current.component(.hour, from: Date())
+                    DispatchQueue.main.async {
+                        proxy.scrollTo("hour-\(hr)", anchor: .top)
+                    }
+                }
+            }
+
+            // Symmetric 28pt top & bottom fade to card background
+            VStack {
+                LinearGradient(
+                    colors: [Color.keisakuCard, Color.keisakuCard.opacity(0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 28)
+                .allowsHitTesting(false)
+
+                Spacer()
+
+                LinearGradient(
+                    colors: [Color.keisakuCard.opacity(0), Color.keisakuCard],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 28)
+                .allowsHitTesting(false)
+            }
+        }
+        .background(
+            Color.keisakuCard,
+            in: RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous)
+                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: KeisakuStyle.cardRadius, style: .continuous))
+        .overlay {
+            if !isPlannerFocused {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onFocusPlanner()
+                    }
+            }
+        }
+        .onReceive(clockTimer) { tick in
+            nowDate = tick
+            let hr = Calendar.current.component(.hour, from: tick)
+            if hr != lastTrackedHour {
+                lastTrackedHour = hr
+                if !activeBlockInteraction {
+                    localSnapTrigger += 1
+                }
+            }
+        }
     }
 }
 
@@ -1690,19 +2163,20 @@ private struct PlannerBlockCardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // Top-aligned checkbox circle
+                // Top-aligned checkbox circle (filled accent circle + dark checkmark when checked)
                 Button(action: onToggleComplete) {
                     ZStack {
-                        Circle()
-                            .strokeBorder(
-                                block.isCompleted ? Color.keisakuAccent : Color.keisakuSub.opacity(0.55),
-                                lineWidth: KeisakuStyle.strokeWidth
-                            )
-                            .frame(width: 16, height: 16)
                         if block.isCompleted {
                             Circle()
                                 .fill(Color.keisakuAccent)
-                                .frame(width: 7, height: 7)
+                                .frame(width: 16, height: 16)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.keisakuCard)
+                        } else {
+                            Circle()
+                                .strokeBorder(Color.keisakuSub.opacity(0.6), lineWidth: 1.2)
+                                .frame(width: 16, height: 16)
                         }
                     }
                     .contentShape(Rectangle().inset(by: -5))
@@ -1825,13 +2299,15 @@ private struct PlannerBlockCardView: View {
     }
 }
 
-// MARK: - Seamless Inline Markdown Line Editor (No Highlight Box, No Placeholder)
+// MARK: - Seamless Inline Markdown Line Editor (Local Buffer for 120fps Typing, No Highlight Box, No Placeholder)
 
 private struct InlineMarkdownLineEditor: View {
     @Binding var text: String
-    let onSubmitNewLine: () -> Void
-    let onEndEditing: () -> Void
+    let onFlush: (String) -> Void
+    let onSubmitNewLine: (String) -> Void
+    let onEndEditing: (String) -> Void
 
+    @State private var flushTask: Task<Void, Never>? = nil
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -1841,8 +2317,17 @@ private struct InlineMarkdownLineEditor: View {
             .tint(Color.keisakuAccent)
             .focused($isFocused)
             .submitLabel(.return)
+            .onChange(of: text) { _, newValue in
+                flushTask?.cancel()
+                flushTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    guard !Task.isCancelled else { return }
+                    onFlush(newValue)
+                }
+            }
             .onSubmit {
-                onSubmitNewLine()
+                flushTask?.cancel()
+                onSubmitNewLine(text)
             }
             .onAppear {
                 DispatchQueue.main.async {
@@ -1851,9 +2336,155 @@ private struct InlineMarkdownLineEditor: View {
             }
             .onChange(of: isFocused) { _, focused in
                 if !focused {
-                    onEndEditing()
+                    flushTask?.cancel()
+                    onEndEditing(text)
                 }
             }
+    }
+}
+
+// MARK: - Persistent Fold State (UserDefaults for Per-Note Folded Lines & Base Open States)
+
+private enum ManageMeFoldPersistence {
+    private static let foldedLinesKey = "manageme.foldedLines.v1"
+    private static let baseExpandedKey = "manageme.baseOpenState.v1"
+
+    static func loadFoldedLines() -> [String: Set<Int>] {
+        guard let raw = UserDefaults.standard.dictionary(forKey: foldedLinesKey) as? [String: [Int]] else {
+            return [:]
+        }
+        var out: [String: Set<Int>] = [:]
+        for (k, arr) in raw { out[k] = Set(arr) }
+        return out
+    }
+
+    static func saveFoldedLines(_ map: [String: Set<Int>]) {
+        var encoded: [String: [Int]] = [:]
+        for (k, set) in map { encoded[k] = Array(set) }
+        UserDefaults.standard.set(encoded, forKey: foldedLinesKey)
+    }
+
+    static func loadBaseExpanded() -> [ManageMeBaseKind: Bool] {
+        var result: [ManageMeBaseKind: Bool] = [:]
+        for b in ManageMeBaseKind.allCases { result[b] = b.defaultExpanded }
+        if let raw = UserDefaults.standard.dictionary(forKey: baseExpandedKey) as? [String: Bool] {
+            for (k, v) in raw {
+                if let kind = ManageMeBaseKind(rawValue: k) {
+                    result[kind] = v
+                }
+            }
+        }
+        return result
+    }
+
+    static func saveBaseExpanded(_ map: [ManageMeBaseKind: Bool]) {
+        var encoded: [String: Bool] = [:]
+        for (k, v) in map { encoded[k.rawValue] = v }
+        UserDefaults.standard.set(encoded, forKey: baseExpandedKey)
+    }
+}
+
+// MARK: - Uniform 17pt Vector Formatting Toolbar Icons (1:1 Match with HTML SVGs)
+
+private enum ManageMeToolbarIconKind {
+    case clock
+    case wikilink
+    case bullet
+    case checkbox
+    case heading
+    case bold
+    case italic
+    case quote
+    case keyboardDismiss
+}
+
+private struct ManageMeToolbarVectorIcon: View {
+    let kind: ManageMeToolbarIconKind
+
+    var body: some View {
+        Canvas { ctx, size in
+            let sx = size.width / 24.0
+            let sy = size.height / 24.0
+            let style = StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
+
+            var p = Path()
+            switch kind {
+            case .clock:
+                p.addEllipse(in: CGRect(x: 3.5 * sx, y: 3.5 * sy, width: 17 * sx, height: 17 * sy))
+                p.move(to: pt(12, 7.5))
+                p.addLine(to: pt(12, 12))
+                p.addLine(to: pt(15.2, 13.8))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .wikilink:
+                p.move(to: pt(6, 5)); p.addLine(to: pt(3.5, 5)); p.addLine(to: pt(3.5, 19)); p.addLine(to: pt(6, 19))
+                p.move(to: pt(10, 5)); p.addLine(to: pt(7.5, 5)); p.addLine(to: pt(7.5, 19)); p.addLine(to: pt(10, 19))
+                p.move(to: pt(14, 5)); p.addLine(to: pt(16.5, 5)); p.addLine(to: pt(16.5, 19)); p.addLine(to: pt(14, 19))
+                p.move(to: pt(18, 5)); p.addLine(to: pt(20.5, 5)); p.addLine(to: pt(20.5, 19)); p.addLine(to: pt(18, 19))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .bullet:
+                p.move(to: pt(9, 6.5)); p.addLine(to: pt(20, 6.5))
+                p.move(to: pt(9, 12)); p.addLine(to: pt(20, 12))
+                p.move(to: pt(9, 17.5)); p.addLine(to: pt(20, 17.5))
+                ctx.stroke(p, with: .foreground, style: style)
+                for cy in [6.5, 12.0, 17.5] as [CGFloat] {
+                    let dot = Path(ellipseIn: CGRect(x: 3.5 * sx, y: (cy - 1.0) * sy, width: 2.0 * sx, height: 2.0 * sy))
+                    ctx.fill(dot, with: .foreground)
+                }
+
+            case .checkbox:
+                p.addRoundedRect(in: CGRect(x: 4 * sx, y: 4 * sy, width: 16 * sx, height: 16 * sy), cornerSize: CGSize(width: 3.5 * sx, height: 3.5 * sy))
+                p.move(to: pt(8.5, 12.2))
+                p.addLine(to: pt(11, 14.7))
+                p.addLine(to: pt(15.8, 9.6))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .heading:
+                p.move(to: pt(6, 5)); p.addLine(to: pt(6, 19))
+                p.move(to: pt(18, 5)); p.addLine(to: pt(18, 19))
+                p.move(to: pt(6, 12)); p.addLine(to: pt(18, 12))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .bold:
+                p.move(to: pt(7, 5))
+                p.addLine(to: pt(13, 5))
+                p.addArc(center: pt(13, 8.5), radius: 3.5 * sx, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+                p.addLine(to: pt(7, 12))
+                p.closeSubpath()
+                p.move(to: pt(7, 12))
+                p.addLine(to: pt(14, 12))
+                p.addArc(center: pt(14, 15.5), radius: 3.5 * sx, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+                p.addLine(to: pt(7, 19))
+                p.closeSubpath()
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .italic:
+                p.move(to: pt(10, 5)); p.addLine(to: pt(18, 5))
+                p.move(to: pt(6, 19)); p.addLine(to: pt(14, 19))
+                p.move(to: pt(14, 5)); p.addLine(to: pt(10, 19))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .quote:
+                p.move(to: pt(5, 5.5)); p.addLine(to: pt(5, 18.5))
+                p.move(to: pt(10, 8.5)); p.addLine(to: pt(19.5, 8.5))
+                p.move(to: pt(10, 12.5)); p.addLine(to: pt(18, 12.5))
+                p.move(to: pt(10, 16.5)); p.addLine(to: pt(15, 16.5))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .keyboardDismiss:
+                p.addRoundedRect(in: CGRect(x: 2.5 * sx, y: 4.5 * sy, width: 19 * sx, height: 11.5 * sy), cornerSize: CGSize(width: 2 * sx, height: 2 * sy))
+                p.move(to: pt(8.5, 12)); p.addLine(to: pt(15.5, 12))
+                p.move(to: pt(9.2, 19)); p.addLine(to: pt(12, 21.6)); p.addLine(to: pt(14.8, 19))
+                ctx.stroke(p, with: .foreground, style: style)
+                for cx in [6.5, 10.2, 13.8, 17.5] as [CGFloat] {
+                    let dot = Path(ellipseIn: CGRect(x: (cx - 0.7) * sx, y: 7.8 * sy, width: 1.4 * sx, height: 1.4 * sy))
+                    ctx.fill(dot, with: .foreground)
+                }
+            }
+        }
     }
 }
 
@@ -1865,6 +2496,7 @@ private struct WrappingInlineRow: View {
     let color: Color
     let strikethrough: Bool
     let italic: Bool
+    let showTrailingFoldArrow: Bool
     let onTapWikilink: (String) -> Void
     let onHoldWikilink: () -> Void
     let onTapPlainText: () -> Void
@@ -1894,35 +2526,78 @@ private struct WrappingInlineRow: View {
                         }
                 }
             }
+            if showTrailingFoldArrow {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundStyle(Color.keisakuAccent.opacity(0.88))
+                    .padding(.leading, 4)
+            }
             Spacer(minLength: 0)
         }
     }
 }
 
-// MARK: - Inline Property Value & List Editors
+// MARK: - Inline Property Value & List Editors (Obsidian [[Wikilink]] Support)
+
+private func parseWikilinkValue(_ raw: String) -> (target: String, label: String)? {
+    let cleaned = raw
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+    guard cleaned.hasPrefix("[["), cleaned.hasSuffix("]]"), cleaned.count > 4 else { return nil }
+    let inner = String(cleaned.dropFirst(2).dropLast(2))
+    let parts = inner.split(separator: "|", maxSplits: 1).map(String.init)
+    let target = parts[0].trimmingCharacters(in: .whitespaces)
+    let label = (parts.count > 1 ? parts[1] : parts[0]).trimmingCharacters(in: .whitespaces)
+    guard !target.isEmpty else { return nil }
+    return (target, label)
+}
 
 private struct InlinePropertyValueField: View {
     let placeholder: String
     @Binding var text: String
     let autoFocus: Bool
+    let onTapWikilink: (String) -> Void
     let onChange: () -> Void
 
+    @State private var isEditingRaw: Bool = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField(placeholder, text: $text)
-            .font(.custom("Nunito-Light", size: 12))
-            .foregroundStyle(Color.keisakuText)
-            .tint(Color.keisakuAccent)
-            .focused($isFocused)
-            .onChange(of: text) { _, _ in onChange() }
-            .onAppear {
-                if autoFocus {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        isFocused = true
+        if !isEditingRaw, let link = parseWikilinkValue(text) {
+            HStack(spacing: 4) {
+                Text(link.label)
+                    .font(.custom("Nunito-Light", size: 11.5))
+                    .foregroundStyle(Color.keisakuAccent)
+                    .underline(true, color: Color.keisakuAccent.opacity(0.45))
+                    .lineLimit(1)
+                    .onTapGesture {
+                        onTapWikilink(link.target)
+                    }
+                    .onLongPressGesture(minimumDuration: 0.28) {
+                        isEditingRaw = true
+                        DispatchQueue.main.async { isFocused = true }
+                    }
+                Spacer(minLength: 0)
+            }
+        } else {
+            TextField(placeholder, text: $text)
+                .font(.custom("Nunito-Light", size: 12))
+                .foregroundStyle(Color.keisakuText)
+                .tint(Color.keisakuAccent)
+                .focused($isFocused)
+                .onChange(of: text) { _, _ in onChange() }
+                .onChange(of: isFocused) { _, focused in
+                    if !focused { isEditingRaw = false }
+                }
+                .onAppear {
+                    if autoFocus {
+                        isEditingRaw = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            isFocused = true
+                        }
                     }
                 }
-            }
+        }
     }
 }
 
@@ -1930,6 +2605,7 @@ private struct InlinePropertyListEditor: View {
     let placeholder: String
     @Binding var items: [String]
     let autoFocus: Bool
+    let onTapWikilink: (String) -> Void
     let onChange: () -> Void
 
     @State private var draft: String = ""
@@ -1939,10 +2615,21 @@ private struct InlinePropertyListEditor: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                    let link = parseWikilinkValue(item)
                     HStack(spacing: 4) {
-                        Text(item)
-                            .font(.custom("Nunito-Light", size: 10.5))
-                            .foregroundStyle(Color.keisakuText)
+                        if let link {
+                            Text(link.label)
+                                .font(.custom("Nunito-Light", size: 10.5))
+                                .foregroundStyle(Color.keisakuAccent)
+                                .underline(true, color: Color.keisakuAccent.opacity(0.45))
+                                .onTapGesture {
+                                    onTapWikilink(link.target)
+                                }
+                        } else {
+                            Text(item)
+                                .font(.custom("Nunito-Light", size: 10.5))
+                                .foregroundStyle(Color.keisakuText)
+                        }
                         Button {
                             items.remove(at: idx)
                             onChange()
@@ -1955,8 +2642,16 @@ private struct InlinePropertyListEditor: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2.5)
-                    .background(Color.keisakuCardOff, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth))
+                    .background(
+                        link != nil ? Color.keisakuAccent.opacity(0.08) : Color.keisakuCardOff,
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            link != nil ? Color.keisakuAccent.opacity(0.35) : Color.keisakuDivider,
+                            lineWidth: KeisakuStyle.strokeWidth
+                        )
+                    )
                 }
 
                 TextField(placeholder, text: $draft)
@@ -1994,6 +2689,16 @@ private struct ManageMeMenuSheet: View {
     let onReturnToLauncher: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var isSearchingTemplate: Bool = false
+    @State private var templateSearchQuery: String = ""
+    @FocusState private var isTemplateSearchFocused: Bool
+
+    private var filteredTemplateMatches: [String] {
+        let q = templateSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let all = vault.templateCandidates
+        if q.isEmpty { return Array(all.prefix(12)) }
+        return all.filter { $0.lowercased().contains(q) }
+    }
 
     var body: some View {
         KeisakuSheetContainer(title: "ManageMe Menu", onDone: { dismiss() }) {
@@ -2046,44 +2751,121 @@ private struct ManageMeMenuSheet: View {
                 }
             }
 
-            // Section 2: Daily Notes Template Picker
+            // Section 2: Search-Oriented Daily Notes Template Picker
             KeisakuSheetSectionLabel("DAILY NOTES TEMPLATE")
             KeisakuSheetCard {
-                let candidates = vault.templateCandidates.prefix(6)
-                if candidates.isEmpty {
-                    Text("No template .md files found yet")
-                        .font(.custom("Nunito-Light", size: 13))
-                        .foregroundStyle(Color.keisakuSub)
-                        .padding(16)
-                } else {
-                    ForEach(Array(candidates.enumerated()), id: \.element) { idx, path in
-                        let isSelected = vault.templateRelativePath == path
-                        Button {
-                            vault.templateRelativePath = path
-                            vault.applySelectedTemplateToCurrentNote()
-                            dismiss()
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text((path as NSString).lastPathComponent)
-                                        .font(.custom("Nunito-Light", size: 14))
-                                        .foregroundStyle(isSelected ? Color.keisakuAccent : Color.keisakuText)
-                                    Text(path)
-                                        .font(.custom("Nunito-Light", size: 11))
-                                        .foregroundStyle(Color.keisakuSub)
-                                }
-                                Spacer()
-                                KeisakuSheetCheckmark(isSelected: isSelected)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vault.templateRelativePath.isEmpty
+                             ? "Default Minimal Template"
+                             : (vault.templateRelativePath as NSString).lastPathComponent)
+                            .font(.custom("Nunito-Light", size: 14.5))
+                            .foregroundStyle(Color.keisakuText)
+                            .lineLimit(1)
+                        Text(vault.templateRelativePath.isEmpty ? "No vault note selected" : vault.templateRelativePath)
+                            .font(.custom("Nunito-Light", size: 11))
+                            .foregroundStyle(Color.keisakuSub)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSearchingTemplate.toggle()
+                        }
+                        if isSearchingTemplate {
+                            templateSearchQuery = ""
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                isTemplateSearchFocused = true
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .contentShape(Rectangle())
+                        } else {
+                            isTemplateSearchFocused = false
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        Text(isSearchingTemplate ? "Cancel" : (vault.templateRelativePath.isEmpty ? "Select" : "Change"))
+                            .font(.custom("Nunito-Light", size: 11.5))
+                            .foregroundStyle(Color.keisakuAccent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .overlay(Capsule().strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
 
-                        if idx < candidates.count - 1 {
-                            Rectangle().fill(Color.keisakuDivider).frame(height: 1)
+                if isSearchingTemplate {
+                    Rectangle().fill(Color.keisakuDivider).frame(height: 1)
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .light))
+                            .foregroundStyle(Color.keisakuAccent)
+                        TextField("Search template note…", text: $templateSearchQuery)
+                            .font(.custom("Nunito-Light", size: 13.5))
+                            .foregroundStyle(Color.keisakuText)
+                            .tint(Color.keisakuAccent)
+                            .focused($isTemplateSearchFocused)
+                        if !templateSearchQuery.isEmpty {
+                            Button {
+                                templateSearchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 11, weight: .light))
+                                    .foregroundStyle(Color.keisakuSub)
+                            }
+                            .buttonStyle(.plain)
                         }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.keisakuCardOff)
+
+                    Rectangle().fill(Color.keisakuDivider).frame(height: 1)
+
+                    let matches = filteredTemplateMatches
+                    if matches.isEmpty {
+                        Text("No matching notes in vault")
+                            .font(.custom("Nunito-Light", size: 12.5))
+                            .foregroundStyle(Color.keisakuSub)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 0) {
+                                ForEach(Array(matches.enumerated()), id: \.element) { idx, path in
+                                    let isSelected = vault.templateRelativePath == path
+                                    Button {
+                                        vault.templateRelativePath = path
+                                        vault.applySelectedTemplateToCurrentNote()
+                                        isSearchingTemplate = false
+                                        isTemplateSearchFocused = false
+                                    } label: {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text((path as NSString).lastPathComponent)
+                                                    .font(.custom("Nunito-Light", size: 13.5))
+                                                    .foregroundStyle(isSelected ? Color.keisakuAccent : Color.keisakuText)
+                                                Text(path)
+                                                    .font(.custom("Nunito-Light", size: 10.5))
+                                                    .foregroundStyle(Color.keisakuSub)
+                                            }
+                                            Spacer()
+                                            KeisakuSheetCheckmark(isSelected: isSelected)
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 10)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if idx < matches.count - 1 {
+                                        Rectangle().fill(Color.keisakuDivider).frame(height: 1)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 200)
                     }
                 }
             }
