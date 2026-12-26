@@ -17,9 +17,9 @@ targets:
     info:
       path: Watchful/Info.plist
       properties:
-        CFBundleDisplayName: Keisaku
+        CFBundleDisplayName: Test App
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "42"
+        CFBundleVersion: "43"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSAlarmKitUsageDescription: "Keisaku uses system alarms for Zen awareness strikes."
@@ -51,7 +51,7 @@ targets:
       properties:
         CFBundleDisplayName: Keisaku Zen Widget
         CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "42"
+        CFBundleVersion: "43"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

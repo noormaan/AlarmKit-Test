@@ -715,9 +715,10 @@ public final class ZenManager: ObservableObject {
     }
 
     private func cancelAllScheduledAlarms(excluding excludedID: UUID? = nil) {
+        let plannerIDStrings = Set(defaults.stringArray(forKey: "keisaku.planner.scheduledAlarmIDs") ?? [])
         var idsToCancel = Set(loadScheduledIDs())
         if let systemAlarms = try? manager.alarms {
-            for alarm in systemAlarms {
+            for alarm in systemAlarms where !plannerIDStrings.contains(alarm.id.uuidString) {
                 idsToCancel.insert(alarm.id)
             }
         }

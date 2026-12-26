@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ContentView: View {
+    var onReturnToLauncher: (() -> Void)? = nil
+
     @Environment(\.scenePhase) private var scenePhase
 
     @StateObject private var engine = SessionEngine()
@@ -220,7 +222,8 @@ struct ContentView: View {
                                         activeMenuSection = .reading
                                     }
                                 },
-                                onDismissMenu: { setMenuOpen(false) }
+                                onDismissMenu: { setMenuOpen(false) },
+                                onReturnToLauncher: onReturnToLauncher
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
