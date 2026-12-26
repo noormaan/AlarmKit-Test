@@ -162,7 +162,7 @@ struct TestAppLauncherView: View {
 
 private struct KeisakuLauncherIcon: View {
     var body: some View {
-        ZazenCrescentIcon()
+        KeisakuCrescentMoonShape()
             .stroke(
                 Color.keisakuAccent,
                 style: StrokeStyle(lineWidth: KeisakuStyle.strokeWidth, lineCap: .round, lineJoin: .round)
@@ -179,7 +179,7 @@ private struct ManageMeLauncherIcon: View {
             let sy = h / 24.0
             let style = StrokeStyle(lineWidth: KeisakuStyle.strokeWidth, lineCap: .round, lineJoin: .round)
 
-            var frame = Path(roundedRect: CGRect(x: 3.5 * sx, y: 3.5 * sy, width: 17 * sx, height: 17 * sy), cornerRadius: 4 * sx)
+            let frame = Path(roundedRect: CGRect(x: 3.5 * sx, y: 3.5 * sy, width: 17 * sx, height: 17 * sy), cornerRadius: 4 * sx)
             ctx.stroke(frame, with: .color(Color.keisakuAccent), style: style)
 
             var lines = Path()

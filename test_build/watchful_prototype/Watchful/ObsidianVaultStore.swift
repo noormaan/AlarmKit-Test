@@ -3,7 +3,106 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 
+// MARK: - DD-MM-YYYY Date Helper (Obsidian & ManageMe Standard)
+
+enum ObsidianDateHelper {
+    static let dmyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "dd-MM-yyyy"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    static let isoFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    static func formatDMY(_ date: Date) -> String {
+        dmyFormatter.string(from: date)
+    }
+
+    static func dateKey(for date: Date) -> Int {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return (c.year ?? 0) * 10000 + (c.month ?? 0) * 100 + (c.day ?? 0)
+    }
+
+    /// Parses `DD-MM-YYYY` (primary) or `YYYY-MM-DD` (fallback for existing Obsidian files) into comparable `YYYYMMDD` int.
+    static func parseDateKey(_ raw: String) -> Int? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        let parts = s.split(separator: "-")
+        guard parts.count == 3,
+              let p0 = Int(parts[0]),
+              let p1 = Int(parts[1]),
+              let p2 = Int(parts[2]) else {
+            return nil
+        }
+        // DD-MM-YYYY
+        if p2 >= 1900 && (1...12).contains(p1) && (1...31).contains(p0) {
+            return p2 * 10000 + p1 * 100 + p0
+        }
+        // YYYY-MM-DD fallback
+        if p0 >= 1900 && (1...12).contains(p1) && (1...31).contains(p2) {
+            return p0 * 10000 + p1 * 100 + p2
+        }
+        return nil
+    }
+
+    static func parseDate(_ raw: String) -> Date? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let d = dmyFormatter.date(from: s) { return d }
+        if let d = isoFormatter.date(from: s) { return d }
+        return nil
+    }
+
+    static func isDailyNoteTitle(_ title: String) -> Bool {
+        parseDateKey(title) != nil
+    }
+}
+
 // MARK: - YAML Frontmatter Models (Obsidian Compatible)
+
+enum ObsidianPropertyType: String, Hashable {
+    case aliases
+    case tags
+    case list
+    case date
+    case text
+
+    static func infer(key: String, isList: Bool = false, obsidianTypeHint: String? = nil) -> ObsidianPropertyType {
+        let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "aliases" { return .aliases }
+        if lower == "tags" || lower == "tag" { return .tags }
+        if lower == "cssclasses" { return .list }
+        if let hint = obsidianTypeHint?.lowercased() {
+            if hint == "date" || hint == "datetime" { return .date }
+            if hint == "multitext" || hint == "aliases" { return .list }
+            if hint == "tags" { return .tags }
+        }
+        if isList { return .list }
+        if lower.contains("start") || lower.contains("end") || lower.contains("done") ||
+            lower.contains("date") || lower.contains("created") || lower.contains("updated") {
+            return .date
+        }
+        return .text
+    }
+}
+
+struct IndexedVaultProperty: Identifiable, Hashable {
+    var id: String { key.lowercased() }
+    let key: String
+    let type: ObsidianPropertyType
+}
 
 struct ObsidianYAMLProperty: Identifiable, Hashable {
     let id: UUID
@@ -32,6 +131,18 @@ struct ObsidianNoteDocument: Equatable {
     var relativePath: String
     var properties: [ObsidianYAMLProperty]
     var body: String
+
+    var displayTitle: String {
+        (fileName as NSString).deletingPathExtension
+    }
+
+    func propertyValue(matching keys: [String]) -> String {
+        let lowered = Set(keys.map { $0.lowercased() })
+        guard let prop = properties.first(where: { lowered.contains($0.key.trimmingCharacters(in: .whitespaces).lowercased()) }) else {
+            return ""
+        }
+        return prop.isList ? prop.listItems.joined(separator: ", ") : prop.value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     /// Parses a Markdown string with optional Obsidian `--- ... ---` YAML frontmatter.
     static func parse(fileName: String, relativePath: String, raw: String) -> ObsidianNoteDocument {
@@ -85,9 +196,10 @@ struct ObsidianNoteDocument: Equatable {
             if let colonIdx = line.firstIndex(of: ":") {
                 let rawKey = String(line[..<colonIdx]).trimmingCharacters(in: .whitespaces)
                 let rawVal = String(line[line.index(after: colonIdx)...]).trimmingCharacters(in: .whitespaces)
+                let lowerKey = rawKey.lowercased()
+                let isBuiltInList = (lowerKey == "tags" || lowerKey == "aliases" || lowerKey == "cssclasses")
 
                 if rawVal.isEmpty {
-                    // Check if following indented lines are YAML list items (`  - item`)
                     var items: [String] = []
                     var j = i + 1
                     while j < yamlLines.count {
@@ -101,9 +213,9 @@ struct ObsidianNoteDocument: Equatable {
                             break
                         }
                     }
-                    if !items.isEmpty {
+                    if !items.isEmpty || isBuiltInList {
                         props.append(ObsidianYAMLProperty(key: rawKey, isList: true, listItems: items))
-                        i = j
+                        i = max(i + 1, j)
                         continue
                     } else {
                         props.append(ObsidianYAMLProperty(key: rawKey, value: ""))
@@ -117,7 +229,12 @@ struct ObsidianNoteDocument: Equatable {
                     props.append(ObsidianYAMLProperty(key: rawKey, isList: true, listItems: items))
                 } else {
                     let cleaned = rawVal.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-                    props.append(ObsidianYAMLProperty(key: rawKey, value: cleaned))
+                    if isBuiltInList {
+                        let items = cleaned.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        props.append(ObsidianYAMLProperty(key: rawKey, isList: true, listItems: items))
+                    } else {
+                        props.append(ObsidianYAMLProperty(key: rawKey, value: cleaned))
+                    }
                 }
             }
             i += 1
@@ -140,9 +257,14 @@ struct ObsidianNoteDocument: Equatable {
                 let key = prop.key.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !key.isEmpty else { continue }
                 if prop.isList {
-                    out += "\(key):\n"
-                    for item in prop.listItems where !item.trimmingCharacters(in: .whitespaces).isEmpty {
-                        out += "  - \(item)\n"
+                    let validItems = prop.listItems.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    if validItems.isEmpty {
+                        out += "\(key):\n"
+                    } else {
+                        out += "\(key):\n"
+                        for item in validItems {
+                            out += "  - \(item)\n"
+                        }
                     }
                 } else {
                     out += "\(key): \(prop.value)\n"
@@ -155,92 +277,192 @@ struct ObsidianNoteDocument: Equatable {
     }
 }
 
-// MARK: - Day Planner Block Model (Parsed Live from Daily Note Markdown)
+// MARK: - Day Planner Block Model (3-Source Aggregation + Overlap Columns)
 
 struct DayPlannerBlock: Identifiable, Hashable {
     let id: String
+    let sourceRelativePath: String
+    let sourceTitle: String
+    let isExternal: Bool
     let lineIndex: Int
     let startMinutes: Int
     let endMinutes: Int
     let title: String
     let isCompleted: Bool
     let isCheckbox: Bool
+    var colIndex: Int = 0
+    var colCount: Int = 1
 
+    /// Compact `HH:MM-HH:MM` format with no spaces around `-`.
     var formattedTimeRange: String {
         let s = Self.formatMinutes(startMinutes)
         if endMinutes > startMinutes {
-            return "\(s) – \(Self.formatMinutes(endMinutes))"
+            return "\(s)-\(Self.formatMinutes(endMinutes))"
         }
         return s
     }
 
     static func formatMinutes(_ total: Int) -> String {
-        let clamped = ((total % 1440) + 1440) % 1440
+        let clamped = max(0, min(1440, total))
+        if clamped == 1440 { return "00:00" }
         return String(format: "%02d:%02d", clamped / 60, clamped % 60)
     }
 
-    /// Parses Obsidian Day Planner lines like:
-    /// `- [ ] 09:00 - 10:00 Deep work`
-    /// `- [x] 14:30 Meditate`
-    /// `- 18:00 - 18:45 Walk`
-    static func parseBlocks(from body: String) -> [DayPlannerBlock] {
+    static func isScheduleTimestampLine(_ line: String) -> Bool {
+        let pattern = #"^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?(?:\s+.*)?$"#
+        return line.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// Parses both date-prefixed (`DD-MM-YYYY HH:MM-HH:MM ...`) and undated (`HH:MM-HH:MM ...`) lines.
+    static func parseBlocks(
+        from body: String,
+        sourceRelativePath: String,
+        sourceTitle: String,
+        targetDateKey: Int,
+        allowUndated: Bool,
+        isExternal: Bool
+    ) -> [DayPlannerBlock] {
         let lines = body.components(separatedBy: "\n")
         var blocks: [DayPlannerBlock] = []
 
-        // Regex: optional bullet (- / *), optional checkbox ([ ] / [x]), start HH:mm, optional - HH:mm, title
-        let pattern = #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?\s+(.+?)\s*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let datedPattern = #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}-\d{1,2}-\d{4})\s+(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
+        let undatedPattern = #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
+
+        guard let datedRegex = try? NSRegularExpression(pattern: datedPattern),
+              let undatedRegex = try? NSRegularExpression(pattern: undatedPattern) else {
+            return []
+        }
+
+        func group(_ match: NSTextCheckingResult, _ n: Int, in line: String) -> String? {
+            let r = match.range(at: n)
+            guard r.location != NSNotFound, let swiftRange = Range(r, in: line) else { return nil }
+            return String(line[swiftRange])
+        }
 
         for (idx, line) in lines.enumerated() {
             let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
-            guard let match = regex.firstMatch(in: line, range: nsRange) else { continue }
 
-            func group(_ n: Int) -> String? {
-                let r = match.range(at: n)
-                guard r.location != NSNotFound, let swiftRange = Range(r, in: line) else { return nil }
-                return String(line[swiftRange])
-            }
-
-            guard let shStr = group(2), let smStr = group(3),
-                  let sh = Int(shStr), let sm = Int(smStr),
-                  (0...23).contains(sh), (0...59).contains(sm),
-                  let title = group(6), !title.isEmpty else {
+            // 1. Date-prefixed timestamp -> applies ONLY to that exact date
+            if let dm = datedRegex.firstMatch(in: line, range: nsRange) {
+                guard let dateStr = group(dm, 2, in: line),
+                      ObsidianDateHelper.parseDateKey(dateStr) == targetDateKey,
+                      let shStr = group(dm, 3, in: line), let smStr = group(dm, 4, in: line),
+                      let sh = Int(shStr), let sm = Int(smStr),
+                      (0...23).contains(sh), (0...59).contains(sm) else {
+                    continue
+                }
+                let startMins = sh * 60 + sm
+                var endMins = min(1440, startMins + 30)
+                if let ehStr = group(dm, 5, in: line), let emStr = group(dm, 6, in: line),
+                   let eh = Int(ehStr), let em = Int(emStr),
+                   (0...24).contains(eh), (0...59).contains(em) {
+                    let parsedEnd = min(1440, eh * 60 + em)
+                    if parsedEnd > startMins { endMins = parsedEnd }
+                }
+                let rawTitle = (group(dm, 7, in: line) ?? "").trimmingCharacters(in: .whitespaces)
+                let checkMark = group(dm, 1, in: line)
+                blocks.append(
+                    DayPlannerBlock(
+                        id: "\(sourceRelativePath):\(idx)",
+                        sourceRelativePath: sourceRelativePath,
+                        sourceTitle: sourceTitle,
+                        isExternal: isExternal,
+                        lineIndex: idx,
+                        startMinutes: startMins,
+                        endMinutes: endMins,
+                        title: rawTitle.isEmpty ? (isExternal ? sourceTitle : "") : rawTitle,
+                        isCompleted: checkMark?.lowercased() == "x",
+                        isCheckbox: checkMark != nil
+                    )
+                )
                 continue
             }
 
-            let startMins = sh * 60 + sm
-            var endMins = min(1439, startMins + 30)
-            if let ehStr = group(4), let emStr = group(5),
-               let eh = Int(ehStr), let em = Int(emStr),
-               (0...23).contains(eh), (0...59).contains(em) {
-                let parsedEnd = eh * 60 + em
-                if parsedEnd > startMins {
-                    endMins = parsedEnd
-                }
+            // 2. Undated timestamp -> included for daily note OR active project range
+            guard allowUndated, let um = undatedRegex.firstMatch(in: line, range: nsRange) else { continue }
+            guard let shStr = group(um, 2, in: line), let smStr = group(um, 3, in: line),
+                  let sh = Int(shStr), let sm = Int(smStr),
+                  (0...23).contains(sh), (0...59).contains(sm) else {
+                continue
             }
-
-            let checkMark = group(1)
-            let isCheckbox = checkMark != nil
-            let isCompleted = (checkMark?.lowercased() == "x")
-
+            let startMins = sh * 60 + sm
+            var endMins = min(1440, startMins + 30)
+            if let ehStr = group(um, 4, in: line), let emStr = group(um, 5, in: line),
+               let eh = Int(ehStr), let em = Int(emStr),
+               (0...24).contains(eh), (0...59).contains(em) {
+                let parsedEnd = min(1440, eh * 60 + em)
+                if parsedEnd > startMins { endMins = parsedEnd }
+            }
+            let rawTitle = (group(um, 6, in: line) ?? "").trimmingCharacters(in: .whitespaces)
+            let checkMark = group(um, 1, in: line)
             blocks.append(
                 DayPlannerBlock(
-                    id: "\(idx)-\(startMins)-\(title)",
+                    id: "\(sourceRelativePath):\(idx)",
+                    sourceRelativePath: sourceRelativePath,
+                    sourceTitle: sourceTitle,
+                    isExternal: isExternal,
                     lineIndex: idx,
                     startMinutes: startMins,
                     endMinutes: endMins,
-                    title: title,
-                    isCompleted: isCompleted,
-                    isCheckbox: isCheckbox
+                    title: rawTitle.isEmpty ? (isExternal ? sourceTitle : "") : rawTitle,
+                    isCompleted: checkMark?.lowercased() == "x",
+                    isCheckbox: checkMark != nil
                 )
             )
         }
 
-        return blocks.sorted { $0.startMinutes < $1.startMinutes }
+        return blocks
+    }
+
+    /// Apple Calendar-style side-by-side column assignment for overlapping blocks.
+    static func assignOverlapColumns(_ blocks: [DayPlannerBlock]) -> [DayPlannerBlock] {
+        var sorted = blocks.sorted {
+            if $0.startMinutes != $1.startMinutes { return $0.startMinutes < $1.startMinutes }
+            return ($0.endMinutes - $0.startMinutes) > ($1.endMinutes - $1.startMinutes)
+        }
+        guard !sorted.isEmpty else { return [] }
+
+        var clusterRanges: [Range<Int>] = []
+        var clusterStart = 0
+        var clusterEnd = max(sorted[0].startMinutes + 10, sorted[0].endMinutes)
+
+        for i in 1..<sorted.count {
+            let b = sorted[i]
+            let bEnd = max(b.startMinutes + 10, b.endMinutes)
+            if b.startMinutes < clusterEnd {
+                clusterEnd = max(clusterEnd, bEnd)
+            } else {
+                clusterRanges.append(clusterStart..<i)
+                clusterStart = i
+                clusterEnd = bEnd
+            }
+        }
+        clusterRanges.append(clusterStart..<sorted.count)
+
+        for range in clusterRanges {
+            var colEnds: [Int] = []
+            for idx in range {
+                let b = sorted[idx]
+                let bEnd = max(b.startMinutes + 10, b.endMinutes)
+                if let col = colEnds.firstIndex(where: { $0 <= b.startMinutes }) {
+                    colEnds[col] = bEnd
+                    sorted[idx].colIndex = col
+                } else {
+                    sorted[idx].colIndex = colEnds.count
+                    colEnds.append(bEnd)
+                }
+            }
+            let totalCols = max(1, colEnds.count)
+            for idx in range {
+                sorted[idx].colCount = totalCols
+            }
+        }
+
+        return sorted
     }
 }
 
-// MARK: - Obsidian Bases Record (YAML File Database Row)
+// MARK: - Obsidian Bases Record & 5 ManageMe Filtered Bases
 
 struct ObsidianBaseRecord: Identifiable, Hashable {
     var id: String { relativePath }
@@ -251,6 +473,94 @@ struct ObsidianBaseRecord: Identifiable, Hashable {
     let modifiedAt: Date
     let properties: [String: String]
     let tags: [String]
+    let body: String
+
+    func propertyValue(matching keys: [String]) -> String {
+        let lowered = Set(keys.map { $0.lowercased() })
+        for (k, v) in properties where lowered.contains(k.trimmingCharacters(in: .whitespaces).lowercased()) {
+            return v.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+}
+
+enum ManageMeBaseKind: String, CaseIterable, Identifiable {
+    case today
+    case overdue
+    case active
+    case todo
+    case scheduled
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return "Today"
+        case .overdue: return "Overdue"
+        case .active: return "Active"
+        case .todo: return "To Do"
+        case .scheduled: return "Scheduled"
+        }
+    }
+
+    var rightColumnLabel: String {
+        switch self {
+        case .scheduled: return "starts"
+        default: return "ends"
+        }
+    }
+
+    var defaultExpanded: Bool {
+        switch self {
+        case .today, .overdue, .active: return true
+        case .todo, .scheduled: return false
+        }
+    }
+
+    func rightColumnValue(for record: ObsidianBaseRecord) -> String {
+        switch self {
+        case .scheduled:
+            let s = record.propertyValue(matching: ["project starts", "start"])
+            return s.isEmpty ? "—" : s
+        default:
+            let e = record.propertyValue(matching: ["project ends", "end"])
+            return e.isEmpty ? "—" : e
+        }
+    }
+
+    func matches(_ record: ObsidianBaseRecord, todayKey: Int) -> Bool {
+        // Daily notes and template files don't belong in project Bases
+        if ObsidianDateHelper.isDailyNoteTitle(record.title) { return false }
+        if record.relativePath.localizedCaseInsensitiveContains("template") { return false }
+
+        let startStr = record.propertyValue(matching: ["project starts", "start"])
+        let endStr = record.propertyValue(matching: ["project ends", "end"])
+        let doneStr = record.propertyValue(matching: ["project done", "done"])
+        guard doneStr.isEmpty else { return false }
+
+        let startKey = ObsidianDateHelper.parseDateKey(startStr)
+        let endKey = ObsidianDateHelper.parseDateKey(endStr)
+
+        switch self {
+        case .today:
+            return endKey != nil && endKey == todayKey
+        case .overdue:
+            return endKey != nil && endKey! < todayKey
+        case .active:
+            return startKey != nil && startKey! <= todayKey && endKey != nil && endKey! >= todayKey
+        case .todo:
+            return !endStr.isEmpty && startStr.isEmpty && endKey != nil && endKey! > todayKey
+        case .scheduled:
+            return !startStr.isEmpty && startKey != nil && startKey! > todayKey
+        }
+    }
+}
+
+// MARK: - Navigation History Entry
+
+enum ManageMeHistoryEntry: Equatable {
+    case daily(Date)
+    case note(relativePath: String)
 }
 
 // MARK: - Obsidian Vault Store (iCloud Drive Security-Scoped Bookmark + Local Fallback)
@@ -275,18 +585,28 @@ final class ObsidianVaultStore: ObservableObject {
         didSet { UserDefaults.standard.set(templateRelativePath, forKey: Keys.templatePath) }
     }
 
+    /// Date anchored to the Day Planner (only changes via top `<` / `>` arrows or `Today` pill).
     @Published var currentDate: Date = Date()
-    @Published var document: ObsidianNoteDocument = ObsidianNoteDocument(
-        fileName: "",
-        relativePath: "",
-        properties: [],
-        body: ""
+    /// The Daily Note document corresponding to `currentDate` (drives the planner's daily blocks).
+    @Published var plannerDailyDocument: ObsidianNoteDocument = ObsidianNoteDocument(
+        fileName: "", relativePath: "", properties: [], body: ""
     )
+    /// The active Note document currently shown in the bottom Note container (daily note OR standalone note).
+    @Published var document: ObsidianNoteDocument = ObsidianNoteDocument(
+        fileName: "", relativePath: "", properties: [], body: ""
+    )
+    @Published var isViewingDailyNote: Bool = true
+
     @Published var markdownFiles: [String] = []
     @Published var vaultFolders: [String] = [""]
     @Published var baseRecords: [ObsidianBaseRecord] = []
+    @Published var indexedProperties: [IndexedVaultProperty] = []
     @Published var statusMessage: String? = nil
     @Published var lastSavedAt: Date? = nil
+
+    // Navigation history stack (Back / Forward)
+    @Published private(set) var navHistory: [ManageMeHistoryEntry] = []
+    @Published private(set) var navHistoryIndex: Int = -1
 
     private var saveTask: Task<Void, Never>?
 
@@ -297,7 +617,7 @@ final class ObsidianVaultStore: ObservableObject {
         self.isConnectedToExternalVault = UserDefaults.standard.data(forKey: Keys.vaultBookmark) != nil
 
         refreshVaultIndex()
-        loadDailyNote(for: Date())
+        loadPlannerDate(Date(), alsoFocusDailyNote: true, recordHistory: true)
     }
 
     // MARK: - Vault Root Resolution (iCloud Drive Bookmark or Local Sandbox Fallback)
@@ -346,7 +666,7 @@ final class ObsidianVaultStore: ObservableObject {
             isConnectedToExternalVault = true
             statusMessage = "Connected to \(url.lastPathComponent)"
             refreshVaultIndex()
-            loadDailyNote(for: currentDate)
+            loadPlannerDate(currentDate, alsoFocusDailyNote: true, recordHistory: true)
         } catch {
             statusMessage = "Could not connect folder: \(error.localizedDescription)"
         }
@@ -360,18 +680,46 @@ final class ObsidianVaultStore: ObservableObject {
         templateRelativePath = ""
         dailyNotesFolder = ""
         refreshVaultIndex()
-        loadDailyNote(for: currentDate)
+        loadPlannerDate(currentDate, alsoFocusDailyNote: true, recordHistory: true)
     }
 
-    // MARK: - Indexing Vault (.md files & folders)
+    // MARK: - Indexing Vault (.md files, folders & Obsidian Property Types)
 
     func refreshVaultIndex() {
         var foundFiles: [String] = []
         var foundFolders: Set<String> = [""]
         var records: [ObsidianBaseRecord] = []
+        var obsidianTypeHints: [String: String] = [:]
+
+        // Built-in Obsidian default properties
+        var propOrder: [String] = ["aliases", "cssclasses", "tags"]
+        var propMap: [String: IndexedVaultProperty] = [
+            "aliases": IndexedVaultProperty(key: "aliases", type: .aliases),
+            "cssclasses": IndexedVaultProperty(key: "cssclasses", type: .list),
+            "tags": IndexedVaultProperty(key: "tags", type: .tags)
+        ]
 
         _ = withVaultURL { root in
             let fm = FileManager.default
+
+            // Read `.obsidian/types.json` if present in the vault
+            let typesURL = root.appendingPathComponent(".obsidian/types.json")
+            if let data = try? Data(contentsOf: typesURL),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let typesDict = json["types"] as? [String: String] {
+                for (k, v) in typesDict {
+                    obsidianTypeHints[k.lowercased()] = v
+                    let lower = k.lowercased()
+                    if propMap[lower] == nil {
+                        propOrder.append(lower)
+                        propMap[lower] = IndexedVaultProperty(
+                            key: k,
+                            type: ObsidianPropertyType.infer(key: k, obsidianTypeHint: v)
+                        )
+                    }
+                }
+            }
+
             guard let enumerator = fm.enumerator(
                 at: root,
                 includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
@@ -398,14 +746,27 @@ final class ObsidianVaultStore: ObservableObject {
                     var propDict: [String: String] = [:]
                     var tags: [String] = []
                     for prop in parsed.properties {
-                        if prop.key.lowercased() == "tags" || prop.key.lowercased() == "tag" {
+                        let cleanKey = prop.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let lowerKey = cleanKey.lowercased()
+                        if !cleanKey.isEmpty, propMap[lowerKey] == nil {
+                            propOrder.append(lowerKey)
+                            propMap[lowerKey] = IndexedVaultProperty(
+                                key: cleanKey,
+                                type: ObsidianPropertyType.infer(
+                                    key: cleanKey,
+                                    isList: prop.isList,
+                                    obsidianTypeHint: obsidianTypeHints[lowerKey]
+                                )
+                            )
+                        }
+                        if lowerKey == "tags" || lowerKey == "tag" {
                             if prop.isList {
                                 tags.append(contentsOf: prop.listItems)
                             } else if !prop.value.isEmpty {
                                 tags.append(contentsOf: prop.value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
                             }
                         } else {
-                            propDict[prop.key] = prop.isList ? prop.listItems.joined(separator: ", ") : prop.value
+                            propDict[cleanKey] = prop.isList ? prop.listItems.joined(separator: ", ") : prop.value
                         }
                     }
                     let folder = (rel as NSString).deletingLastPathComponent
@@ -417,7 +778,8 @@ final class ObsidianVaultStore: ObservableObject {
                             folder: folder,
                             modifiedAt: values?.contentModificationDate ?? Date.distantPast,
                             properties: propDict,
-                            tags: tags
+                            tags: tags,
+                            body: parsed.body
                         )
                     )
                 }
@@ -427,119 +789,258 @@ final class ObsidianVaultStore: ObservableObject {
         markdownFiles = foundFiles.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         vaultFolders = foundFolders.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         baseRecords = records.sorted { $0.modifiedAt > $1.modifiedAt }
+        indexedProperties = propOrder.compactMap { propMap[$0] }
     }
 
-    var allBaseTags: [String] {
-        Array(Set(baseRecords.flatMap { $0.tags })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    func knownProperties(excluding currentProps: [ObsidianYAMLProperty]) -> [IndexedVaultProperty] {
+        let existing = Set(currentProps.map { $0.key.trimmingCharacters(in: .whitespaces).lowercased() })
+        return indexedProperties.filter { !existing.contains($0.key.lowercased()) }
     }
 
-    var allBasePropertyKeys: [String] {
-        Array(Set(baseRecords.flatMap { $0.properties.keys })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    func records(for base: ManageMeBaseKind) -> [ObsidianBaseRecord] {
+        let todayKey = ObsidianDateHelper.dateKey(for: Date())
+        return baseRecords.filter { base.matches($0, todayKey: todayKey) }
     }
 
-    func updateBaseProperty(relativePath: String, key: String, value: String) {
-        guard let raw = readFile(relativePath: relativePath) else { return }
-        let fileName = (relativePath as NSString).lastPathComponent
-        var doc = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relativePath, raw: raw)
-        if let idx = doc.properties.firstIndex(where: { $0.key == key }) {
-            doc.properties[idx].isList = false
-            doc.properties[idx].value = value
-        } else {
-            doc.properties.append(ObsidianYAMLProperty(key: key, value: value))
-        }
-        _ = writeFile(relativePath: relativePath, content: doc.serialize())
-        if document.relativePath == relativePath {
-            document = doc
-        }
-        refreshVaultIndex()
-    }
-
-    /// Suggested template candidates (prioritizing files in a Templates folder).
     var templateCandidates: [String] {
         let templatesFirst = markdownFiles.filter { $0.localizedCaseInsensitiveContains("template") }
         let others = markdownFiles.filter { !$0.localizedCaseInsensitiveContains("template") }
         return templatesFirst + others
     }
 
-    // MARK: - Daily Note Loading, Template Expansion & Saving
-
-    private static let dailyDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
+    // MARK: - Daily Note & Standalone Note Loading
 
     func dailyNoteRelativePath(for date: Date) -> String {
-        let name = "\(Self.dailyDateFormatter.string(from: date)).md"
         let folder = dailyNotesFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        return folder.isEmpty ? name : "\(folder)/\(name)"
+        let dmyName = "\(ObsidianDateHelper.formatDMY(date)).md"
+        let dmyPath = folder.isEmpty ? dmyName : "\(folder)/\(dmyName)"
+        if fileExists(relativePath: dmyPath) { return dmyPath }
+
+        // Fallback if the user's vault already has an existing YYYY-MM-DD.md file for this date
+        let isoName = "\(ObsidianDateHelper.isoFormatter.string(from: date)).md"
+        let isoPath = folder.isEmpty ? isoName : "\(folder)/\(isoName)"
+        if fileExists(relativePath: isoPath) { return isoPath }
+
+        return dmyPath
     }
 
-    func loadDailyNote(for date: Date) {
+    func loadPlannerDate(_ date: Date, alsoFocusDailyNote: Bool, recordHistory: Bool = true) {
         currentDate = date
         let relPath = dailyNoteRelativePath(for: date)
         let fileName = (relPath as NSString).lastPathComponent
 
+        let loaded: ObsidianNoteDocument
         if let raw = readFile(relativePath: relPath) {
-            document = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relPath, raw: raw)
-            return
+            loaded = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relPath, raw: raw)
+        } else {
+            let title = (fileName as NSString).deletingPathExtension
+            let generatedRaw = buildDailyNoteFromTemplate(for: date, title: title)
+            loaded = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relPath, raw: generatedRaw)
+            _ = writeFile(relativePath: relPath, content: loaded.serialize())
+            refreshVaultIndex()
         }
 
-        // Create from selected template (or clean Obsidian default daily note)
-        let generatedRaw = buildDailyNoteFromTemplate(for: date, title: fileName.replacingOccurrences(of: ".md", with: ""))
-        document = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relPath, raw: generatedRaw)
-        saveCurrentNoteImmediately()
+        plannerDailyDocument = loaded
+
+        if alsoFocusDailyNote || isViewingDailyNote {
+            document = loaded
+            isViewingDailyNote = true
+            if recordHistory {
+                pushHistory(.daily(date))
+            }
+        }
+    }
+
+    func jumpToCurrentPlannerDailyNote() {
+        document = plannerDailyDocument
+        isViewingDailyNote = true
+        pushHistory(.daily(currentDate))
+    }
+
+    func jumpToToday() {
+        loadPlannerDate(Date(), alsoFocusDailyNote: true, recordHistory: true)
+    }
+
+    func openNote(relativePath: String, recordHistory: Bool = true) {
+        let fileName = (relativePath as NSString).lastPathComponent
+        let raw = readFile(relativePath: relativePath) ?? ""
+        let parsed = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relativePath, raw: raw)
+        document = parsed
+        isViewingDailyNote = (relativePath == plannerDailyDocument.relativePath)
+        if recordHistory {
+            pushHistory(isViewingDailyNote ? .daily(currentDate) : .note(relativePath: relativePath))
+        }
+    }
+
+    /// Creates a completely plain standalone note (`properties: []`, `body: ""`) and opens it.
+    func createNewPlainNote() {
+        var baseName = "Untitled"
+        var candidate = "\(baseName).md"
+        var counter = 2
+        while fileExists(relativePath: candidate) {
+            baseName = "Untitled \(counter)"
+            candidate = "\(baseName).md"
+            counter += 1
+        }
+        let doc = ObsidianNoteDocument(
+            fileName: candidate,
+            relativePath: candidate,
+            properties: [],
+            body: ""
+        )
+        _ = writeFile(relativePath: candidate, content: "")
+        document = doc
+        isViewingDailyNote = false
+        pushHistory(.note(relativePath: candidate))
         refreshVaultIndex()
     }
 
-    func openNote(relativePath: String) {
-        let fileName = (relativePath as NSString).lastPathComponent
-        let raw = readFile(relativePath: relativePath) ?? ""
-        document = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relativePath, raw: raw)
+    /// Renames the active standalone note file on disk (daily notes remain locked).
+    func renameCurrentStandaloneNote(to rawTitle: String) {
+        guard !isViewingDailyNote else { return }
+        let sanitized = rawTitle
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        guard !sanitized.isEmpty else { return }
+        let newFileName = sanitized.hasSuffix(".md") ? sanitized : "\(sanitized).md"
+        let folder = (document.relativePath as NSString).deletingLastPathComponent
+        let newRelPath = folder.isEmpty ? newFileName : "\(folder)/\(newFileName)"
+        guard newRelPath != document.relativePath else { return }
+
+        let oldPath = document.relativePath
+        let moved = withVaultURL { root -> Bool in
+            let oldURL = root.appendingPathComponent(oldPath)
+            let newURL = root.appendingPathComponent(newRelPath)
+            guard !FileManager.default.fileExists(atPath: newURL.path) else { return false }
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
+            return true
+        } ?? false
+
+        if moved {
+            document.fileName = newFileName
+            document.relativePath = newRelPath
+            // Update history entries pointing to oldPath
+            for i in navHistory.indices {
+                if case .note(let p) = navHistory[i], p == oldPath {
+                    navHistory[i] = .note(relativePath: newRelPath)
+                }
+            }
+            refreshVaultIndex()
+        }
     }
 
+    /// Obsidian-style `[[wikilink]]` resolution: matches standalone note, daily note, or creates on demand.
+    func openWikilink(_ rawTarget: String) {
+        let clean = rawTarget.split(separator: "|").first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !clean.isEmpty else { return }
+
+        // 1. Existing note matching title (case-insensitive)
+        if let match = baseRecords.first(where: { $0.title.caseInsensitiveCompare(clean) == .orderedSame }) {
+            openNote(relativePath: match.relativePath)
+            return
+        }
+
+        // 2. Daily note date (DD-MM-YYYY)
+        if let parsedDate = ObsidianDateHelper.parseDate(clean) {
+            loadPlannerDate(parsedDate, alsoFocusDailyNote: true, recordHistory: true)
+            return
+        }
+
+        // 3. Create new plain note on demand
+        let safeName = clean.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let relPath = "\(safeName).md"
+        let doc = ObsidianNoteDocument(fileName: relPath, relativePath: relPath, properties: [], body: "")
+        _ = writeFile(relativePath: relPath, content: "")
+        document = doc
+        isViewingDailyNote = false
+        pushHistory(.note(relativePath: relPath))
+        refreshVaultIndex()
+    }
+
+    // MARK: - Navigation History (Back / Forward)
+
+    var canGoBack: Bool { navHistoryIndex > 0 }
+    var canGoForward: Bool { navHistoryIndex >= 0 && navHistoryIndex < navHistory.count - 1 }
+
+    private func pushHistory(_ entry: ManageMeHistoryEntry) {
+        if navHistoryIndex >= 0, navHistoryIndex < navHistory.count, navHistory[navHistoryIndex] == entry {
+            return
+        }
+        if navHistoryIndex + 1 < navHistory.count {
+            navHistory.removeSubrange((navHistoryIndex + 1)...)
+        }
+        navHistory.append(entry)
+        navHistoryIndex = navHistory.count - 1
+    }
+
+    func goBack() {
+        guard canGoBack else { return }
+        navHistoryIndex -= 1
+        applyHistoryEntry(navHistory[navHistoryIndex])
+    }
+
+    func goForward() {
+        guard canGoForward else { return }
+        navHistoryIndex += 1
+        applyHistoryEntry(navHistory[navHistoryIndex])
+    }
+
+    private func applyHistoryEntry(_ entry: ManageMeHistoryEntry) {
+        switch entry {
+        case .daily(let date):
+            loadPlannerDate(date, alsoFocusDailyNote: true, recordHistory: false)
+        case .note(let relPath):
+            openNote(relativePath: relPath, recordHistory: false)
+        }
+    }
+
+    // MARK: - Templates & Saving
+
     func applySelectedTemplateToCurrentNote() {
-        let title = document.fileName.replacingOccurrences(of: ".md", with: "")
+        let title = document.displayTitle
         let raw = buildDailyNoteFromTemplate(for: currentDate, title: title)
         document = ObsidianNoteDocument.parse(fileName: document.fileName, relativePath: document.relativePath, raw: raw)
+        if isViewingDailyNote {
+            plannerDailyDocument = document
+        }
         saveCurrentNoteImmediately()
     }
 
     private func buildDailyNoteFromTemplate(for date: Date, title: String) -> String {
-        let dateStr = Self.dailyDateFormatter.string(from: date)
-        let timeStr = Self.timeFormatter.string(from: Date())
+        let dmyStr = ObsidianDateHelper.formatDMY(date)
+        let isoStr = ObsidianDateHelper.isoFormatter.string(from: date)
+        let timeStr = ObsidianDateHelper.timeFormatter.string(from: Date())
 
         if !templateRelativePath.isEmpty, let tpl = readFile(relativePath: templateRelativePath) {
             return tpl
-                .replacingOccurrences(of: "{{date}}", with: dateStr)
+                .replacingOccurrences(of: "{{date}}", with: dmyStr)
                 .replacingOccurrences(of: "{{title}}", with: title)
                 .replacingOccurrences(of: "{{time}}", with: timeStr)
-                .replacingOccurrences(of: "{{date:YYYY-MM-DD}}", with: dateStr)
+                .replacingOccurrences(of: "{{date:DD-MM-YYYY}}", with: dmyStr)
+                .replacingOccurrences(of: "{{date:YYYY-MM-DD}}", with: isoStr)
         }
 
         return """
         ---
-        date: \(dateStr)
+        date: \(dmyStr)
         tags:
           - daily
         ---
 
-        - [ ] 09:00 - 09:30 Morning Zazen
+        ## Schedule
+        - [ ] 09:00-09:30 Morning Zazen
         """
     }
 
     func scheduleSave() {
+        if isViewingDailyNote {
+            plannerDailyDocument = document
+        }
+        syncCurrentDocumentIntoBaseCache()
         saveTask?.cancel()
         saveTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 550_000_000)
+            try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             self?.saveCurrentNoteImmediately()
         }
@@ -547,44 +1048,181 @@ final class ObsidianVaultStore: ObservableObject {
 
     func saveCurrentNoteImmediately() {
         guard !document.relativePath.isEmpty else { return }
+        if isViewingDailyNote {
+            plannerDailyDocument = document
+        }
+        syncCurrentDocumentIntoBaseCache()
         let serialized = document.serialize()
         if writeFile(relativePath: document.relativePath, content: serialized) {
             lastSavedAt = Date()
         }
     }
 
-    // MARK: - Day Planner Two-Way Editing Helpers
+    /// Updates the in-memory `baseRecords` entry for `document` immediately so Bases & Schedule react live without waiting for disk re-index.
+    private func syncCurrentDocumentIntoBaseCache() {
+        let rel = document.relativePath
+        guard !rel.isEmpty else { return }
+        var propDict: [String: String] = [:]
+        var tags: [String] = []
+        for prop in document.properties {
+            let k = prop.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if k.lowercased() == "tags" || k.lowercased() == "tag" {
+                tags.append(contentsOf: prop.isList ? prop.listItems : prop.value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+            } else {
+                propDict[k] = prop.isList ? prop.listItems.joined(separator: ", ") : prop.value
+            }
+        }
+        let updated = ObsidianBaseRecord(
+            relativePath: rel,
+            fileName: document.fileName,
+            title: document.displayTitle,
+            folder: (rel as NSString).deletingLastPathComponent,
+            modifiedAt: Date(),
+            properties: propDict,
+            tags: tags,
+            body: document.body
+        )
+        if let idx = baseRecords.firstIndex(where: { $0.relativePath == rel }) {
+            baseRecords[idx] = updated
+        } else {
+            baseRecords.insert(updated, at: 0)
+        }
+        // Also ensure any newly typed property key is indexed immediately
+        for prop in document.properties {
+            let k = prop.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !k.isEmpty else { continue }
+            if !indexedProperties.contains(where: { $0.key.caseInsensitiveCompare(k) == .orderedSame }) {
+                indexedProperties.append(IndexedVaultProperty(key: k, type: ObsidianPropertyType.infer(key: k, isList: prop.isList)))
+            }
+        }
+    }
 
-    var parsedDayPlannerBlocks: [DayPlannerBlock] {
-        DayPlannerBlock.parseBlocks(from: document.body)
+    // MARK: - 3-Source Schedule Aggregation & Two-Way Block Editing
+
+    /// Aggregates schedule blocks for `currentDate` from:
+    /// 1) Daily Note (`currentDate`)
+    /// 2) Active Project Notes (`project starts <= D <= project ends`, keeping blocks on `project done` day for record keeping and hiding after)
+    /// 3) Date-prefixed timestamps (`DD-MM-YYYY HH:MM-HH:MM ...`) in any note matching `currentDate`
+    var scheduledBlocksForPlannerDate: [DayPlannerBlock] {
+        let targetKey = ObsidianDateHelper.dateKey(for: currentDate)
+        let dailyDoc = isViewingDailyNote ? document : plannerDailyDocument
+
+        var allBlocks = DayPlannerBlock.parseBlocks(
+            from: dailyDoc.body,
+            sourceRelativePath: dailyDoc.relativePath,
+            sourceTitle: dailyDoc.displayTitle,
+            targetDateKey: targetKey,
+            allowUndated: true,
+            isExternal: false
+        )
+
+        for record in baseRecords {
+            if record.relativePath == dailyDoc.relativePath { continue }
+            if ObsidianDateHelper.isDailyNoteTitle(record.title) { continue }
+            if record.relativePath.localizedCaseInsensitiveContains("template") { continue }
+
+            let startKey = ObsidianDateHelper.parseDateKey(record.propertyValue(matching: ["project starts", "start"]))
+            let endKey = ObsidianDateHelper.parseDateKey(record.propertyValue(matching: ["project ends", "end"]))
+            let doneKey = ObsidianDateHelper.parseDateKey(record.propertyValue(matching: ["project done", "done"]))
+
+            let inRange = (startKey != nil && endKey != nil && startKey! <= targetKey && endKey! >= targetKey)
+            // Keep blocks on the `project done` date itself for record keeping; hide starting the day after
+            let completedBeforeDay = (doneKey != nil && doneKey! < targetKey)
+            let allowUndated = inRange && !completedBeforeDay
+
+            let parsed = DayPlannerBlock.parseBlocks(
+                from: record.body,
+                sourceRelativePath: record.relativePath,
+                sourceTitle: record.title,
+                targetDateKey: targetKey,
+                allowUndated: allowUndated,
+                isExternal: true
+            )
+            allBlocks.append(contentsOf: parsed)
+        }
+
+        return DayPlannerBlock.assignOverlapColumns(allBlocks)
     }
 
     func togglePlannerBlock(_ block: DayPlannerBlock) {
-        var lines = document.body.components(separatedBy: "\n")
-        guard lines.indices.contains(block.lineIndex) else { return }
-        let line = lines[block.lineIndex]
-        if block.isCompleted {
-            lines[block.lineIndex] = line.replacingOccurrences(of: "[x]", with: "[ ]", options: .caseInsensitive)
-        } else if block.isCheckbox {
-            lines[block.lineIndex] = line.replacingOccurrences(of: "[ ]", with: "[x]")
+        mutateLine(in: block.sourceRelativePath, at: block.lineIndex) { line in
+            if block.isCompleted {
+                return line.replacingOccurrences(of: "[x]", with: "[ ]", options: .caseInsensitive)
+            } else if block.isCheckbox {
+                return line.replacingOccurrences(of: "[ ]", with: "[x]")
+            }
+            return line
         }
-        document.body = lines.joined(separator: "\n")
-        saveCurrentNoteImmediately()
     }
 
-    func appendTimeBlock(startMinutes: Int, endMinutes: Int, title: String) {
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTitle.isEmpty else { return }
-        let line = "- [ ] \(DayPlannerBlock.formatMinutes(startMinutes)) - \(DayPlannerBlock.formatMinutes(endMinutes)) \(cleanTitle)"
-        if document.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            document.body = line
-        } else {
-            document.body += "\n\(line)"
+    func updateBlockTime(_ block: DayPlannerBlock, newStartMinutes: Int, newEndMinutes: Int) {
+        let pattern = #"^(\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?)(\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)(\s*.*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        let formatted = "\(DayPlannerBlock.formatMinutes(newStartMinutes))-\(DayPlannerBlock.formatMinutes(newEndMinutes))"
+
+        mutateLine(in: block.sourceRelativePath, at: block.lineIndex) { line in
+            let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
+            guard let match = regex.firstMatch(in: line, range: nsRange),
+                  let r1 = Range(match.range(at: 1), in: line),
+                  let r3 = Range(match.range(at: 3), in: line) else {
+                return line
+            }
+            return "\(line[r1])\(formatted)\(line[r3])"
         }
-        saveCurrentNoteImmediately()
+    }
+
+    private func mutateLine(in relativePath: String, at lineIndex: Int, transform: (String) -> String) {
+        if relativePath == document.relativePath {
+            var lines = document.body.components(separatedBy: "\n")
+            guard lines.indices.contains(lineIndex) else { return }
+            lines[lineIndex] = transform(lines[lineIndex])
+            document.body = lines.joined(separator: "\n")
+            saveCurrentNoteImmediately()
+            return
+        }
+
+        if relativePath == plannerDailyDocument.relativePath {
+            var lines = plannerDailyDocument.body.components(separatedBy: "\n")
+            guard lines.indices.contains(lineIndex) else { return }
+            lines[lineIndex] = transform(lines[lineIndex])
+            plannerDailyDocument.body = lines.joined(separator: "\n")
+            _ = writeFile(relativePath: relativePath, content: plannerDailyDocument.serialize())
+            refreshVaultIndex()
+            return
+        }
+
+        guard let raw = readFile(relativePath: relativePath) else { return }
+        let fileName = (relativePath as NSString).lastPathComponent
+        var doc = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relativePath, raw: raw)
+        var lines = doc.body.components(separatedBy: "\n")
+        guard lines.indices.contains(lineIndex) else { return }
+        lines[lineIndex] = transform(lines[lineIndex])
+        doc.body = lines.joined(separator: "\n")
+        _ = writeFile(relativePath: relativePath, content: doc.serialize())
+
+        // Update in-memory baseRecords immediately
+        if let idx = baseRecords.firstIndex(where: { $0.relativePath == relativePath }) {
+            let old = baseRecords[idx]
+            baseRecords[idx] = ObsidianBaseRecord(
+                relativePath: old.relativePath,
+                fileName: old.fileName,
+                title: old.title,
+                folder: old.folder,
+                modifiedAt: Date(),
+                properties: old.properties,
+                tags: old.tags,
+                body: doc.body
+            )
+        }
     }
 
     // MARK: - Coordinated File I/O
+
+    private func fileExists(relativePath: String) -> Bool {
+        withVaultURL { root in
+            FileManager.default.fileExists(atPath: root.appendingPathComponent(relativePath).path)
+        } ?? false
+    }
 
     private func readFile(relativePath: String) -> String? {
         withVaultURL { root in

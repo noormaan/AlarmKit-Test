@@ -106,7 +106,7 @@ final class DayPlannerAlarmManager: ObservableObject {
             }
 
             let id = UUID()
-            let titleText = item.block.title
+            let titleText = item.block.title.isEmpty ? item.block.formattedTimeRange : item.block.title
             let stopBtn = AlarmButton(
                 text: "Stop",
                 textColor: .white,
@@ -131,7 +131,7 @@ final class DayPlannerAlarmManager: ObservableObject {
                 metadata: WatchfulAlarmMetadata(label: titleText),
                 tintColor: .keisakuAccent
             )
-            let config = AlarmManager.AlarmConfiguration.alarm(
+            let config = AlarmManager.AlarmConfiguration(
                 countdownDuration: Alarm.CountdownDuration(preAlert: nil, postAlert: snoozeSeconds),
                 schedule: .fixed(item.fireDate),
                 attributes: attributes,
