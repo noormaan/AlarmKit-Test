@@ -1032,6 +1032,11 @@ final class ObsidianVaultStore: ObservableObject {
     }
 
     /// Renames the active standalone note file on disk (daily notes remain locked).
+    /// Date keys (`YYYYMMDD`) for all existing daily notes in the vault (used by the top-bar calendar popup).
+    var existingDailyDateKeys: Set<Int> {
+        Set(baseRecords.compactMap { ObsidianDateHelper.parseDateKey($0.title) })
+    }
+
     func renameCurrentStandaloneNote(to rawTitle: String) {
         guard !isViewingDailyNote else { return }
         let sanitized = rawTitle
@@ -1039,7 +1044,8 @@ final class ObsidianVaultStore: ObservableObject {
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
         guard !sanitized.isEmpty else { return }
-        let newFileName = sanitized.hasSuffix(".md") ? sanitized : "\(sanitized).md"
+        let baseTitle = sanitized.hasSuffix(".md") ? String(sanitized.dropLast(3)) : sanitized
+        let newFileName = "\(baseTitle).md"
         let folder = (document.relativePath as NSString).deletingLastPathComponent
         let newRelPath = folder.isEmpty ? newFileName : "\(folder)/\(newFileName)"
         guard newRelPath != document.relativePath else { return }
@@ -1056,6 +1062,17 @@ final class ObsidianVaultStore: ObservableObject {
         if moved {
             document.fileName = newFileName
             document.relativePath = newRelPath
+
+            // Auto-apply selected Daily Note template when a new empty note is named in DD-MM-YYYY format
+            let isEmptyPlainNote = document.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && document.properties.isEmpty
+            if isEmptyPlainNote,
+               baseTitle.range(of: #"^\d{2}-\d{2}-\d{4}$"#, options: .regularExpression) != nil,
+               let parsedDate = ObsidianDateHelper.parseDate(baseTitle) {
+                let rawTemplate = buildDailyNoteFromTemplate(for: parsedDate, title: baseTitle)
+                document = ObsidianNoteDocument.parse(fileName: newFileName, relativePath: newRelPath, raw: rawTemplate)
+                _ = writeFile(relativePath: newRelPath, content: document.serialize())
+            }
+
             // Update history entries pointing to oldPath
             for i in navHistory.indices {
                 if case .note(let p) = navHistory[i], p == oldPath {

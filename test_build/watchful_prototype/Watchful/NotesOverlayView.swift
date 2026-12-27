@@ -42,6 +42,8 @@ struct ManageMeAppView: View {
     @StateObject private var editorController = ObsidianLiveEditorController()
     @State private var isBodyEditing: Bool = false
     @State private var focusedPropertyIDs: Set<UUID> = []
+    @State private var isWritingLayoutActive: Bool = false
+    @State private var writingExitDebounceTask: Task<Void, Never>? = nil
     @State private var propertiesOpen: Bool = false
     @State private var baseExpanded: [ManageMeBaseKind: Bool] = ManageMeFoldPersistence.loadBaseExpanded()
     @State private var foldedLinesByNote: [String: Set<Int>] = ManageMeFoldPersistence.loadFoldedLines()
@@ -63,6 +65,8 @@ struct ManageMeAppView: View {
     // Top-right ManageMe Menu Sheet & iCloud Folder Picker
     @State private var showMenuSheet: Bool = false
     @State private var showFolderPicker: Bool = false
+    @State private var showDatePickerPopover: Bool = false
+    @State private var calendarDisplayMonth: Date = Date()
 
     private var isViewingTodayDate: Bool {
         ObsidianDateHelper.dateKey(for: vault.currentDate) == ObsidianDateHelper.dateKey(for: Date())
@@ -74,11 +78,30 @@ struct ManageMeAppView: View {
     }
 
     private var isActivelyEditingNote: Bool {
-        isWritingInNoteArea || navMode != .normal
+        isWritingLayoutActive || navMode != .normal
     }
 
     private var hideBottomNavForWriting: Bool {
-        focusedBlock == .note && isWritingInNoteArea && navMode == .normal
+        focusedBlock == .note && isWritingLayoutActive && navMode == .normal
+    }
+
+    private func syncWritingLayoutState(_ nowWriting: Bool) {
+        writingExitDebounceTask?.cancel()
+        writingExitDebounceTask = nil
+        if nowWriting {
+            if !isWritingLayoutActive {
+                isWritingLayoutActive = true
+            }
+        } else {
+            // Brief 140ms debounce prevents nav bar / timeline flicker when focus jumps from note body -> property field
+            writingExitDebounceTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+                if !isWritingInNoteArea {
+                    isWritingLayoutActive = false
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -145,11 +168,50 @@ struct ManageMeAppView: View {
             .padding(.bottom, hideBottomNavForWriting ? 8 : 30)
             .ignoresSafeArea(.container, edges: .bottom)
             .animation(.easeInOut(duration: 0.24), value: hideBottomNavForWriting)
+
+            // Floating Keisaku Calendar Date Picker Popup (left-aligned flush with containers)
+            if showDatePickerPopover {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showDatePickerPopover = false
+                        }
+                    }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    ManageMeDatePickerPopover(
+                        selectedDate: vault.currentDate,
+                        displayMonth: $calendarDisplayMonth,
+                        existingDailyDateKeys: vault.existingDailyDateKeys,
+                        onSelectDate: { chosenDate in
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showDatePickerPopover = false
+                            }
+                            exitNavMode()
+                            editorController.dismissKeyboard()
+                            vault.loadPlannerDate(chosenDate, alsoFocusDailyNote: true)
+                            snapTrigger += 1
+                        }
+                    )
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.leading, 16)
+                .padding(.top, 48)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .zIndex(80)
+            }
         }
         .preferredColorScheme(.dark)
+        .onChange(of: isWritingInNoteArea) { _, writing in
+            syncWritingLayoutState(writing)
+        }
         .onDisappear {
             alarmSyncTask?.cancel()
             alarmSyncTask = nil
+            writingExitDebounceTask?.cancel()
+            writingExitDebounceTask = nil
         }
         .sheet(isPresented: $showMenuSheet) {
             ManageMeMenuSheet(
@@ -197,41 +259,29 @@ struct ManageMeAppView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    stepPlannerDate(by: -1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10, weight: .light))
-                        .foregroundStyle(Color.keisakuSub)
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(Color.keisakuSub.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
+            Button {
+                if !showDatePickerPopover {
+                    calendarDisplayMonth = vault.currentDate
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    exitNavMode()
-                    vault.jumpToCurrentPlannerDailyNote()
-                    focusBlock(.note)
-                } label: {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showDatePickerPopover.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
                     Text(ObsidianDateHelper.formatDMY(vault.currentDate))
                         .font(.custom("Nunito-Light", size: 18))
                         .monospacedDigit()
                         .foregroundStyle(Color.keisakuText)
-                }
-                .buttonStyle(.plain)
 
-                Button {
-                    stepPlannerDate(by: 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .light))
-                        .foregroundStyle(Color.keisakuSub)
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(Color.keisakuSub.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .light))
+                        .foregroundStyle(showDatePickerPopover ? Color.keisakuAccent : Color.keisakuSub)
+                        .rotationEffect(.degrees(showDatePickerPopover ? 180 : 0))
+                        .animation(.easeOut(duration: 0.18), value: showDatePickerPopover)
                 }
-                .buttonStyle(.plain)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             Spacer()
 
@@ -337,7 +387,7 @@ struct ManageMeAppView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 16)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, isWritingLayoutActive ? 220 : 24)
                     }
                     .overlay(alignment: .top) {
                         LinearGradient(
@@ -368,7 +418,7 @@ struct ManageMeAppView: View {
                     }
                 }
 
-                if focusedBlock == .note && isBodyEditing {
+                if focusedBlock == .note && isWritingLayoutActive && navMode == .normal {
                     obsidianFormattingToolbar
                 }
             }
@@ -409,12 +459,22 @@ struct ManageMeAppView: View {
                     .focused($isTitleFocused)
                     .submitLabel(.return)
                     .onSubmit {
-                        vault.renameCurrentStandaloneNote(to: draftNoteTitle)
+                        // Transfer first responder synchronously before renaming so the keyboard stays up seamlessly
                         editorController.textView?.becomeFirstResponder()
+                        let trimmed = draftNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed != vault.document.displayTitle {
+                            vault.renameCurrentStandaloneNote(to: draftNoteTitle)
+                        }
                     }
                     .onChange(of: isTitleFocused) { _, focused in
-                        if focused { focusBlock(.note) }
-                        else { vault.renameCurrentStandaloneNote(to: draftNoteTitle) }
+                        if focused {
+                            focusBlock(.note)
+                        } else {
+                            let trimmed = draftNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if trimmed != vault.document.displayTitle {
+                                vault.renameCurrentStandaloneNote(to: draftNoteTitle)
+                            }
+                        }
                     }
             }
 
@@ -1192,9 +1252,15 @@ struct ManageMeAppView: View {
                 navIconButton(.command) { enterNavMode(.command) }
             } else {
                 HStack(spacing: 9) {
-                    Image(systemName: navMode == .search ? "magnifyingglass" : (navMode == .deleteProperty ? "trash" : "command"))
-                        .font(.system(size: 15, weight: .light))
-                        .foregroundStyle(Color.keisakuAccent)
+                    if navMode == .command {
+                        ManageMeNavVectorIcon(kind: .command)
+                            .frame(width: 16, height: 16)
+                            .foregroundStyle(Color.keisakuAccent)
+                    } else {
+                        Image(systemName: navMode == .search ? "magnifyingglass" : "trash")
+                            .font(.system(size: 15, weight: .light))
+                            .foregroundStyle(Color.keisakuAccent)
+                    }
 
                     TextField(
                         navMode == .search
@@ -1441,7 +1507,12 @@ private struct ManageMePlannerCardView: View {
     @State private var isGroupDragging: Bool = false
     @State private var groupDragDeltaMins: Int = 0
     @State private var groupVisualDY: CGFloat = 0
+    @State private var singleDragBlockID: String? = nil
+    @State private var singleDragDeltaMins: Int = 0
+    @State private var singleDragVisualDY: CGFloat = 0
+    @State private var singleDragDidMove: Bool = false
     @State private var draftBlockStart: Int? = nil
+    @State private var draftBlockVisualY: CGFloat? = nil
     @State private var activeBlockInteraction: Bool = false
     @State private var plannerIdleTask: Task<Void, Never>? = nil
     @State private var resizeSnapTask: Task<Void, Never>? = nil
@@ -1477,6 +1548,132 @@ private struct ManageMePlannerCardView: View {
         }
     }
 
+    private func snap5(_ mins: CGFloat) -> Int {
+        Int((mins / 5.0).rounded()) * 5
+    }
+
+    private func hitTestBlock(at contentPoint: CGPoint, scrollWidth: CGFloat) -> DayPlannerBlock? {
+        let pxPerMin = hourHeight / 60.0
+        let outerPad: CGFloat = 14
+        let trackLeft: CGFloat = 46
+        let trackWidth = max(40, (scrollWidth - outerPad * 2) - trackLeft - 2)
+        let localX = contentPoint.x - outerPad
+
+        for block in blocks.reversed() {
+            let colCount = max(1, block.colCount)
+            let colGap: CGFloat = 4
+            let colWidth = (trackWidth - CGFloat(colCount - 1) * colGap) / CGFloat(colCount)
+            let colX = trackLeft + CGFloat(block.colIndex) * (colWidth + colGap)
+            let topY = CGFloat(block.startMinutes) * pxPerMin + 1
+            let blockH = max(28, CGFloat(max(block.startMinutes + 10, block.endMinutes) - block.startMinutes) * pxPerMin - 2)
+            let rect = CGRect(x: colX, y: topY, width: colWidth, height: blockH)
+            if rect.contains(CGPoint(x: localX, y: contentPoint.y)) {
+                return block
+            }
+        }
+        return nil
+    }
+
+    private func handleNativeLongPressBegan(at pt: CGPoint, scrollWidth: CGFloat) {
+        guard isPlannerFocused else { return }
+        let pxPerMin = hourHeight / 60.0
+        plannerIdleTask?.cancel()
+        activeBlockInteraction = true
+
+        if let hit = hitTestBlock(at: pt, scrollWidth: scrollWidth) {
+            if multiSelectedIDs.contains(hit.id) {
+                isGroupDragging = true
+                groupDragDeltaMins = 0
+                groupVisualDY = 0
+            } else {
+                singleDragBlockID = hit.id
+                singleDragDeltaMins = 0
+                singleDragVisualDY = 0
+                singleDragDidMove = false
+                selectedBlockID = hit.id
+            }
+        } else {
+            selectedBlockID = nil
+            multiSelectedIDs.removeAll()
+            let snapped = max(0, min(1410, snap5(pt.y / max(0.1, pxPerMin))))
+            draftBlockStart = snapped
+            draftBlockVisualY = max(1, min(1410 * pxPerMin + 1, pt.y))
+        }
+    }
+
+    private func handleNativeLongPressChanged(at pt: CGPoint, dy: CGFloat) {
+        let pxPerMin = hourHeight / 60.0
+
+        if isGroupDragging {
+            let selectedBlocks = blocks.filter { multiSelectedIDs.contains($0.id) }
+            guard !selectedBlocks.isEmpty else { return }
+            let minStart = selectedBlocks.map(\.startMinutes).min() ?? 0
+            let maxEnd = selectedBlocks.map { max($0.startMinutes + 10, $0.endMinutes) }.max() ?? 1440
+            let rawDelta = snap5(dy / max(0.1, pxPerMin))
+            groupDragDeltaMins = max(-minStart, min(1440 - maxEnd, rawDelta))
+            let minDY = -CGFloat(minStart) * pxPerMin
+            let maxDY = CGFloat(1440 - maxEnd) * pxPerMin
+            groupVisualDY = max(minDY, min(maxDY, dy))
+        } else if let dragID = singleDragBlockID, let blk = blocks.first(where: { $0.id == dragID }) {
+            if abs(dy) >= 4 { singleDragDidMove = true }
+            let dur = max(10, blk.endMinutes - blk.startMinutes)
+            let minDY = -CGFloat(blk.startMinutes) * pxPerMin
+            let maxDY = CGFloat(1440 - dur - blk.startMinutes) * pxPerMin
+            singleDragVisualDY = max(minDY, min(maxDY, dy))
+            let rawDelta = snap5(dy / max(0.1, pxPerMin))
+            singleDragDeltaMins = max(-blk.startMinutes, min(1440 - dur - blk.startMinutes, rawDelta))
+        } else if draftBlockStart != nil {
+            let clampedY = max(1, min(1410 * pxPerMin + 1, pt.y))
+            draftBlockVisualY = clampedY
+            draftBlockStart = max(0, min(1410, snap5(clampedY / max(0.1, pxPerMin))))
+        }
+    }
+
+    private func handleNativeLongPressEnded() {
+        activeBlockInteraction = false
+
+        if isGroupDragging {
+            let delta = groupDragDeltaMins
+            isGroupDragging = false
+            groupDragDeltaMins = 0
+            groupVisualDY = 0
+            if delta != 0 {
+                let updates: [(DayPlannerBlock, Int, Int)] = blocks
+                    .filter { multiSelectedIDs.contains($0.id) }
+                    .map { blk in
+                        let dur = max(10, blk.endMinutes - blk.startMinutes)
+                        let ns = blk.startMinutes + delta
+                        return (blk, ns, ns + dur)
+                    }
+                onCommitBatchTimeChanges(updates)
+            }
+        } else if let dragID = singleDragBlockID {
+            let delta = singleDragDeltaMins
+            let moved = singleDragDidMove
+            singleDragBlockID = nil
+            singleDragDeltaMins = 0
+            singleDragVisualDY = 0
+            singleDragDidMove = false
+            if let blk = blocks.first(where: { $0.id == dragID }) {
+                if !moved && delta == 0 {
+                    // Long-pressed & released without moving -> enter dotted multi-select mode
+                    selectedBlockID = nil
+                    multiSelectedIDs = [blk.id]
+                } else if delta != 0 {
+                    let dur = max(10, blk.endMinutes - blk.startMinutes)
+                    let ns = blk.startMinutes + delta
+                    onCommitTimeChange(blk, ns, ns + dur)
+                }
+            }
+        } else if let finalStart = draftBlockStart {
+            draftBlockStart = nil
+            draftBlockVisualY = nil
+            onCreateBlockAboveSchedule(finalStart, finalStart + 30)
+        }
+
+        scheduleAutoSnap()
+    }
+
     var body: some View {
         ZStack {
             PlannerZoomScrollView(
@@ -1486,11 +1683,21 @@ private struct ManageMePlannerCardView: View {
                 edgeInset: 28,
                 snapTrigger: snapTrigger + localSnapTrigger,
                 isInteractionBlocked: activeBlockInteraction || isCollapsed,
+                isLongPressEnabled: isPlannerFocused && !isCollapsed,
                 onUserInteractionEnded: {
                     scheduleAutoSnap()
                 },
                 onUserInteractionBegan: {
                     plannerIdleTask?.cancel()
+                },
+                onLongPressBegan: { pt, width in
+                    handleNativeLongPressBegan(at: pt, scrollWidth: width)
+                },
+                onLongPressChanged: { pt, dy in
+                    handleNativeLongPressChanged(at: pt, dy: dy)
+                },
+                onLongPressEnded: { _, _ in
+                    handleNativeLongPressEnded()
                 }
             ) {
                 ZStack(alignment: .topLeading) {
@@ -1558,6 +1765,11 @@ private struct ManageMePlannerCardView: View {
                             let colX = trackLeft + CGFloat(block.colIndex) * (colWidth + colGap)
 
                             let isMultiSelected = multiSelectedIDs.contains(block.id)
+                            let isSingleDraggingThis = (singleDragBlockID == block.id)
+                            let isGroupDraggingThis = (isGroupDragging && isMultiSelected)
+                            let activeExternalDelta = isGroupDraggingThis ? groupDragDeltaMins : (isSingleDraggingThis ? singleDragDeltaMins : 0)
+                            let activeExternalDY = isGroupDraggingThis ? groupVisualDY : (isSingleDraggingThis ? singleDragVisualDY : 0)
+
                             PlannerBlockCardView(
                                 block: block,
                                 pxPerMin: pxPerMin,
@@ -1565,9 +1777,9 @@ private struct ManageMePlannerCardView: View {
                                 xOffset: colX,
                                 isSelected: !isMultiSelected && multiSelectedIDs.isEmpty && selectedBlockID == block.id,
                                 isMultiSelected: isMultiSelected,
-                                isGroupDraggingThis: isGroupDragging && isMultiSelected,
-                                groupDragDeltaMins: (isGroupDragging && isMultiSelected) ? groupDragDeltaMins : 0,
-                                groupVisualDY: (isGroupDragging && isMultiSelected) ? groupVisualDY : 0,
+                                isExternallyDragging: isGroupDraggingThis || isSingleDraggingThis,
+                                externalDeltaMins: activeExternalDelta,
+                                externalVisualDY: activeExternalDY,
                                 onTapSelect: {
                                     if !isPlannerFocused {
                                         onFocusPlanner()
@@ -1580,48 +1792,6 @@ private struct ManageMePlannerCardView: View {
                                         selectedBlockID = nil
                                     } else {
                                         selectedBlockID = (selectedBlockID == block.id) ? nil : block.id
-                                    }
-                                    scheduleAutoSnap()
-                                },
-                                onEnterMultiSelect: {
-                                    selectedBlockID = nil
-                                    multiSelectedIDs = [block.id]
-                                    scheduleAutoSnap()
-                                },
-                                onGroupDragChanged: { rawDY, rawDelta in
-                                    let selectedBlocks = blocks.filter { multiSelectedIDs.contains($0.id) }
-                                    guard !selectedBlocks.isEmpty else { return }
-                                    let minStart = selectedBlocks.map(\.startMinutes).min() ?? 0
-                                    let maxEnd = selectedBlocks.map { max($0.startMinutes + 10, $0.endMinutes) }.max() ?? 1440
-                                    let clamped = max(-minStart, min(1440 - maxEnd, rawDelta))
-                                    let minDY = -CGFloat(minStart) * pxPerMin
-                                    let maxDY = CGFloat(1440 - maxEnd) * pxPerMin
-                                    let clampedDY = max(minDY, min(maxDY, rawDY))
-                                    if !isGroupDragging {
-                                        isGroupDragging = true
-                                        activeBlockInteraction = true
-                                        plannerIdleTask?.cancel()
-                                    }
-                                    groupVisualDY = clampedDY
-                                    if groupDragDeltaMins != clamped {
-                                        groupDragDeltaMins = clamped
-                                    }
-                                },
-                                onGroupDragEnded: {
-                                    let delta = groupDragDeltaMins
-                                    isGroupDragging = false
-                                    groupDragDeltaMins = 0
-                                    groupVisualDY = 0
-                                    activeBlockInteraction = false
-                                    if delta != 0 {
-                                        let updates: [(DayPlannerBlock, Int, Int)] = blocks
-                                            .filter { multiSelectedIDs.contains($0.id) }
-                                            .map { blk in
-                                                let dur = max(10, blk.endMinutes - blk.startMinutes)
-                                                let ns = blk.startMinutes + delta
-                                                return (blk, ns, ns + dur)
-                                            }
-                                        onCommitBatchTimeChanges(updates)
                                     }
                                     scheduleAutoSnap()
                                 },
@@ -1638,9 +1808,6 @@ private struct ManageMePlannerCardView: View {
                                     activeBlockInteraction = active
                                     if active {
                                         plannerIdleTask?.cancel()
-                                        if multiSelectedIDs.isEmpty {
-                                            selectedBlockID = block.id
-                                        }
                                     } else {
                                         scheduleAutoSnap()
                                     }
@@ -1655,7 +1822,7 @@ private struct ManageMePlannerCardView: View {
                         if let draftStart = draftBlockStart {
                             let draftEnd = draftStart + 30
                             let draftH = max(28, 30 * pxPerMin - 2)
-                            let draftTop = CGFloat(draftStart) * pxPerMin + 1
+                            let draftTop = draftBlockVisualY ?? (CGFloat(draftStart) * pxPerMin + 1)
                             let draftLabel = "\(DayPlannerBlock.formatMinutes(draftStart))-\(DayPlannerBlock.formatMinutes(draftEnd))"
                             Text(draftLabel)
                                 .font(.custom("Nunito-Light", size: 10))
@@ -1695,35 +1862,6 @@ private struct ManageMePlannerCardView: View {
                     }
                     scheduleAutoSnap()
                 }
-                .simultaneousGesture(
-                    LongPressGesture(minimumDuration: 0.26, maximumDistance: 8)
-                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-                        .onChanged { value in
-                            guard isPlannerFocused else { return }
-                            if case .second(true, let drag) = value, let y = drag?.location.y {
-                                let rawMins = (y / max(1, hourHeight)) * 60.0
-                                let snapped = Int((rawMins / 5.0).rounded()) * 5
-                                let clamped = max(0, min(1410, snapped))
-                                if draftBlockStart == nil {
-                                    selectedBlockID = nil
-                                    multiSelectedIDs.removeAll()
-                                    activeBlockInteraction = true
-                                    plannerIdleTask?.cancel()
-                                }
-                                if draftBlockStart != clamped {
-                                    draftBlockStart = clamped
-                                }
-                            }
-                        }
-                        .onEnded { _ in
-                            if let finalStart = draftBlockStart {
-                                draftBlockStart = nil
-                                activeBlockInteraction = false
-                                onCreateBlockAboveSchedule(finalStart, finalStart + 30)
-                                scheduleAutoSnap()
-                            }
-                        }
-                )
             }
             .onChange(of: isPlannerFocused) { _, _ in
                 if !isCollapsed {
@@ -1745,7 +1883,11 @@ private struct ManageMePlannerCardView: View {
                 isGroupDragging = false
                 groupDragDeltaMins = 0
                 groupVisualDY = 0
+                singleDragBlockID = nil
+                singleDragDeltaMins = 0
+                singleDragVisualDY = 0
                 draftBlockStart = nil
+                draftBlockVisualY = nil
             }
             .onDisappear {
                 plannerIdleTask?.cancel()
@@ -1847,16 +1989,12 @@ private struct ManageMeNavVectorIcon: View {
                 path.move(to: pt(15.8, 15.8))
                 path.addLine(to: pt(21, 21))
             case .command:
-                // Exact single-stroke Apple Command (⌘) loop spanning y: 3..21
-                path.move(to: pt(15, 6))
-                path.addArc(center: pt(18, 6), radius: 3 * s, startAngle: .degrees(180), endAngle: .degrees(90), clockwise: false)
-                path.addLine(to: pt(6, 9))
-                path.addArc(center: pt(6, 6), radius: 3 * s, startAngle: .degrees(90), endAngle: .degrees(0), clockwise: false)
-                path.addLine(to: pt(9, 18))
-                path.addArc(center: pt(6, 18), radius: 3 * s, startAngle: .degrees(0), endAngle: .degrees(270), clockwise: false)
-                path.addLine(to: pt(18, 15))
-                path.addArc(center: pt(18, 18), radius: 3 * s, startAngle: .degrees(270), endAngle: .degrees(180), clockwise: false)
-                path.closeSubpath()
+                // Terminal prompt ( >_ ) matching uniform nav bar height with clean gap
+                path.move(to: pt(2.5, 4))
+                path.addLine(to: pt(10.5, 12))
+                path.addLine(to: pt(2.5, 20))
+                path.move(to: pt(14, 20))
+                path.addLine(to: pt(22, 20))
             }
             ctx.stroke(path, with: .foreground, style: strokeStyle)
         }
@@ -1872,13 +2010,10 @@ private struct PlannerBlockCardView: View {
     let xOffset: CGFloat
     let isSelected: Bool
     let isMultiSelected: Bool
-    let isGroupDraggingThis: Bool
-    let groupDragDeltaMins: Int
-    let groupVisualDY: CGFloat
+    let isExternallyDragging: Bool
+    let externalDeltaMins: Int
+    let externalVisualDY: CGFloat
     let onTapSelect: () -> Void
-    let onEnterMultiSelect: () -> Void
-    let onGroupDragChanged: (CGFloat, Int) -> Void
-    let onGroupDragEnded: () -> Void
     let onDoubleTapOpenSource: () -> Void
     let onToggleComplete: () -> Void
     let onInteractionChanged: (Bool) -> Void
@@ -1886,19 +2021,16 @@ private struct PlannerBlockCardView: View {
 
     @State private var liveStart: Int? = nil
     @State private var liveEnd: Int? = nil
-    @State private var liveVisualDY: CGFloat = 0
-    @State private var isMoving: Bool = false
     @State private var isResizing: Bool = false
-    @State private var didMoveDuringDrag: Bool = false
 
     private var effectiveStart: Int {
-        if isGroupDraggingThis {
-            return block.startMinutes + groupDragDeltaMins
+        if isExternallyDragging {
+            return block.startMinutes + externalDeltaMins
         }
         return liveStart ?? block.startMinutes
     }
     private var effectiveEnd: Int {
-        if isGroupDraggingThis {
+        if isExternallyDragging {
             let dur = max(10, block.endMinutes - block.startMinutes)
             return effectiveStart + dur
         }
@@ -1911,21 +2043,15 @@ private struct PlannerBlockCardView: View {
 
     var body: some View {
         let baseTopY = CGFloat(effectiveStart) * pxPerMin + 1
-        let topY: CGFloat = {
-            if isMoving {
-                return max(1, min(1440 * pxPerMin - 28, CGFloat(block.startMinutes) * pxPerMin + 1 + liveVisualDY))
-            }
-            if isGroupDraggingThis {
-                return max(1, min(1440 * pxPerMin - 28, CGFloat(block.startMinutes) * pxPerMin + 1 + groupVisualDY))
-            }
-            return baseTopY
-        }()
+        let topY: CGFloat = isExternallyDragging
+            ? max(1, min(1440 * pxPerMin - 28, CGFloat(block.startMinutes) * pxPerMin + 1 + externalVisualDY))
+            : baseTopY
         let blockH = max(28, CGFloat(effectiveEnd - effectiveStart) * pxPerMin - 2)
         let isCompactRow = blockH < 42
         let hideCompactTime = isCompactRow && block.colCount > 1 && !block.title.trimmingCharacters(in: .whitespaces).isEmpty
         let timeLabel = "\(DayPlannerBlock.formatMinutes(effectiveStart))-\(DayPlannerBlock.formatMinutes(effectiveEnd))"
         let showSourceSuffix = block.isExternal && !block.sourceTitle.isEmpty && block.title != block.sourceTitle
-        let isVisuallyLifted = isMoving || isGroupDraggingThis
+        let isVisuallyLifted = isExternallyDragging
 
         return ZStack {
             // Card body: Row 1 = [Title (+ inline time if compact single-col) | Concentric 14pt Checkbox];
@@ -2045,62 +2171,6 @@ private struct PlannerBlockCardView: View {
             .onTapGesture(count: 1) {
                 onTapSelect()
             }
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.26, maximumDistance: 8)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                    .onChanged { value in
-                        switch value {
-                        case .second(true, let drag):
-                            if isMultiSelected {
-                                let dy = drag?.translation.height ?? 0
-                                onGroupDragChanged(dy, snap5(dy / pxPerMin))
-                            } else {
-                                if !isMoving {
-                                    isMoving = true
-                                    didMoveDuringDrag = false
-                                    liveVisualDY = 0
-                                    onInteractionChanged(true)
-                                }
-                                if let dy = drag?.translation.height {
-                                    if abs(dy) >= 4 { didMoveDuringDrag = true }
-                                    let dur = max(10, block.endMinutes - block.startMinutes)
-                                    let minDY = -CGFloat(block.startMinutes) * pxPerMin
-                                    let maxDY = CGFloat(1440 - dur - block.startMinutes) * pxPerMin
-                                    liveVisualDY = max(minDY, min(maxDY, dy))
-                                    let delta = snap5(dy / pxPerMin)
-                                    let ns = max(0, min(1440 - dur, block.startMinutes + delta))
-                                    if liveStart != ns {
-                                        liveStart = ns
-                                        liveEnd = ns + dur
-                                    }
-                                }
-                            }
-                        default:
-                            break
-                        }
-                    }
-                    .onEnded { _ in
-                        if isMultiSelected {
-                            onGroupDragEnded()
-                        } else if isMoving {
-                            let finalStart = effectiveStart
-                            let finalEnd = effectiveEnd
-                            let moved = didMoveDuringDrag
-                            isMoving = false
-                            didMoveDuringDrag = false
-                            liveVisualDY = 0
-                            liveStart = nil
-                            liveEnd = nil
-                            onInteractionChanged(false)
-                            if !moved && finalStart == block.startMinutes {
-                                // Long-pressed & released without moving -> enter multi-select mode (dotted outline)
-                                onEnterMultiSelect()
-                            } else if finalStart != block.startMinutes || finalEnd != block.endMinutes {
-                                onCommitTimeChange(finalStart, finalEnd)
-                            }
-                        }
-                    }
-            )
 
             // Apple Calendar-style top & bottom resize handles when single-selected
             if isSelected || isResizing {
@@ -2502,6 +2572,149 @@ private struct InlinePropertyListEditor: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Top-Bar Floating Keisaku Calendar Date Picker Popover
+
+private struct ManageMeDatePickerPopover: View {
+    let selectedDate: Date
+    @Binding var displayMonth: Date
+    let existingDailyDateKeys: Set<Int>
+    let onSelectDate: (Date) -> Void
+
+    private let weekdays = ["M", "T", "W", "T", "F", "S", "S"]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
+
+    private static let monthFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMMM yyyy"
+        return f
+    }()
+
+    private func calendarCells() -> [(date: Date, isCurrentMonth: Bool)] {
+        let cal = Calendar.current
+        guard let monthInterval = cal.dateInterval(of: .month, for: displayMonth),
+              let dayRange = cal.range(of: .day, in: .month, for: displayMonth) else {
+            return []
+        }
+        let firstOfMonth = monthInterval.start
+        // Monday = 0 .. Sunday = 6
+        let weekday = cal.component(.weekday, from: firstOfMonth)
+        let leadingOffset = (weekday + 5) % 7
+        let totalCount = Int(ceil(Double(leadingOffset + dayRange.count) / 7.0)) * 7
+
+        var cells: [(Date, Bool)] = []
+        cells.reserveCapacity(totalCount)
+        for i in 0..<totalCount {
+            let dayOffset = i - leadingOffset
+            if let d = cal.date(byAdding: .day, value: dayOffset, to: firstOfMonth) {
+                let inMonth = dayOffset >= 0 && dayOffset < dayRange.count
+                cells.append((d, inMonth))
+            }
+        }
+        return cells
+    }
+
+    var body: some View {
+        let selectedKey = ObsidianDateHelper.dateKey(for: selectedDate)
+        let todayKey = ObsidianDateHelper.dateKey(for: Date())
+        let cells = calendarCells()
+
+        VStack(spacing: 10) {
+            HStack {
+                Text(Self.monthFormatter.string(from: displayMonth))
+                    .font(.custom("Nunito-Light", size: 13))
+                    .foregroundStyle(Color.keisakuText)
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Button {
+                        if let prev = Calendar.current.date(byAdding: .month, value: -1, to: displayMonth) {
+                            displayMonth = prev
+                        }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .light))
+                            .foregroundStyle(Color.keisakuSub)
+                            .frame(width: 24, height: 24)
+                            .overlay(Circle().strokeBorder(Color.keisakuSub.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if let next = Calendar.current.date(byAdding: .month, value: 1, to: displayMonth) {
+                            displayMonth = next
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .light))
+                            .foregroundStyle(Color.keisakuSub)
+                            .frame(width: 24, height: 24)
+                            .overlay(Circle().strokeBorder(Color.keisakuSub.opacity(0.45), lineWidth: KeisakuStyle.strokeWidth))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 2)
+
+            LazyVGrid(columns: columns, spacing: 3) {
+                ForEach(Array(weekdays.enumerated()), id: \.offset) { _, day in
+                    Text(day)
+                        .font(.custom("Nunito-Light", size: 10))
+                        .foregroundStyle(Color.keisakuSub)
+                        .frame(height: 16)
+                }
+
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                    let key = ObsidianDateHelper.dateKey(for: cell.date)
+                    let isSelected = (key == selectedKey)
+                    let isToday = (key == todayKey)
+                    let hasNote = existingDailyDateKeys.contains(key)
+                    let dayNum = Calendar.current.component(.day, from: cell.date)
+
+                    Button {
+                        onSelectDate(cell.date)
+                    } label: {
+                        ZStack {
+                            if isSelected {
+                                Circle().fill(Color.keisakuAccent)
+                            } else if isToday {
+                                Circle().strokeBorder(Color.keisakuAccent.opacity(0.55), lineWidth: KeisakuStyle.strokeWidth)
+                            }
+
+                            Text("\(dayNum)")
+                                .font(.custom(isSelected ? "Nunito-Regular" : "Nunito-Light", size: 12))
+                                .monospacedDigit()
+                                .foregroundStyle(
+                                    isSelected
+                                        ? Color.keisakuCard
+                                        : (isToday ? Color.keisakuAccent : (cell.isCurrentMonth ? Color.keisakuText : Color.keisakuSub.opacity(0.35)))
+                                )
+
+                            if hasNote {
+                                Circle()
+                                    .fill(isSelected ? Color.keisakuCard : Color.keisakuAccent)
+                                    .frame(width: 3, height: 3)
+                                    .offset(y: 10)
+                            }
+                        }
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 268)
+        .background(Color(red: 20/255, green: 20/255, blue: 23/255), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: KeisakuStyle.strokeWidth)
+        )
+        .shadow(color: Color.black.opacity(0.72), radius: 22, y: 12)
     }
 }
 

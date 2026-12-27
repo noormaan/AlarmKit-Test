@@ -153,7 +153,7 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
         }
 
         // Only push external changes (note switch, undo/redo, planner drag) — NEVER clobber active typing while first responder
-        let isExternalChange = noteChanged || (!uiView.isFirstResponder && uiView.text != text)
+        let isExternalChange = (noteChanged && !(uiView.isFirstResponder && uiView.text == text)) || (!uiView.isFirstResponder && uiView.text != text)
         if isExternalChange {
             let savedSel = uiView.selectedRange
             uiView.text = text
@@ -196,7 +196,12 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             parent.onEditingChanged(true)
-            (textView as? LivePreviewTextView)?.restyleLivePreview()
+            if let liveTV = textView as? LivePreviewTextView {
+                liveTV.restyleLivePreview()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    liveTV.scrollCaretToCenterIfNeeded(animated: true)
+                }
+            }
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
@@ -212,7 +217,14 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
-            (textView as? LivePreviewTextView)?.restyleLivePreview()
+            if let liveTV = textView as? LivePreviewTextView {
+                liveTV.restyleLivePreview()
+                if liveTV.isFirstResponder {
+                    DispatchQueue.main.async {
+                        liveTV.scrollCaretToCenterIfNeeded(animated: true)
+                    }
+                }
+            }
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -222,6 +234,9 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
                 liveTV.restyleLivePreview()
             }
             liveTV.invalidateIntrinsicContentSize()
+            DispatchQueue.main.async {
+                liveTV.scrollCaretToCenterIfNeeded(animated: true)
+            }
 
             let snapshot = liveTV.text ?? ""
             debounceTask?.cancel()
@@ -967,6 +982,32 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
         return visualRect(for: lastRange)
     }
 
+    /// Keeps the active typing caret centered vertically inside the enclosing SwiftUI ScrollView (typewriter-style scrolling).
+    func scrollCaretToCenterIfNeeded(animated: Bool) {
+        guard isFirstResponder, let selRange = selectedTextRange else { return }
+        var ancestor = superview
+        while let v = ancestor {
+            if let sv = v as? UIScrollView {
+                layoutManager.ensureLayout(for: textContainer)
+                let caret = caretRect(for: selRange.end)
+                guard !caret.isEmpty, caret.origin.y.isFinite else { return }
+                let caretInScroll = convert(caret, to: sv)
+                let visibleH = sv.bounds.height
+                guard visibleH > 40 else { return }
+                let targetMidY = visibleH * 0.5
+                let desiredOffsetY = caretInScroll.midY - targetMidY
+                let minY = -sv.adjustedContentInset.top
+                let maxY = max(minY, sv.contentSize.height + sv.adjustedContentInset.bottom - visibleH)
+                let clampedY = max(minY, min(maxY, desiredOffsetY))
+                if abs(sv.contentOffset.y - clampedY) > 6 {
+                    sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: clampedY), animated: animated)
+                }
+                return
+            }
+            ancestor = v.superview
+        }
+    }
+
     override func caretRect(for position: UITextPosition) -> CGRect {
         var rect = super.caretRect(for: position)
         let idx = offset(from: beginningOfDocument, to: position)
@@ -1013,7 +1054,16 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
 
             let r = visualRect(for: glyph.tokenRange)
             guard !r.isEmpty else { continue }
-            let centerY = r.midY
+            // Anchor vertical center to the line fragment top + baseFont half-lineHeight so checkboxes & bullet dots
+            // never shift vertically between an empty line (`- ` / `- [ ] `) and a line with text (`- Hello`).
+            let centerY: CGFloat = {
+                let nsLen = (text as NSString).length
+                guard glyph.tokenRange.location < nsLen else { return r.midY }
+                let gIdx = layoutManager.glyphIndexForCharacter(at: glyph.tokenRange.location)
+                guard gIdx < layoutManager.numberOfGlyphs else { return r.midY }
+                let frag = layoutManager.lineFragmentRect(forGlyphAt: gIdx, effectiveRange: nil)
+                return textContainerInset.top + frag.minY + (Self.baseFont.lineHeight * 0.5)
+            }()
 
             switch glyph.kind {
             case .checkbox(let isDone):

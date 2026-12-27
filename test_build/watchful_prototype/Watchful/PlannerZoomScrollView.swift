@@ -17,8 +17,12 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
     let edgeInset: CGFloat
     let snapTrigger: Int
     let isInteractionBlocked: Bool
+    let isLongPressEnabled: Bool
     let onUserInteractionEnded: () -> Void
     let onUserInteractionBegan: () -> Void
+    let onLongPressBegan: (CGPoint, CGFloat) -> Void
+    let onLongPressChanged: (CGPoint, CGFloat) -> Void
+    let onLongPressEnded: (CGPoint, CGFloat) -> Void
     @ViewBuilder let content: () -> Content
 
     func makeCoordinator() -> Coordinator {
@@ -49,8 +53,17 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         pinch.delegate = context.coordinator
         scrollView.addGestureRecognizer(pinch)
 
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.26
+        longPress.allowableMovement = 8
+        longPress.cancelsTouchesInView = true
+        longPress.delegate = context.coordinator
+        scrollView.addGestureRecognizer(longPress)
+
         context.coordinator.scrollView = scrollView
         context.coordinator.hostingController = host
+        context.coordinator.pinchRecognizer = pinch
+        context.coordinator.longPressRecognizer = longPress
         context.coordinator.lastSnapTrigger = snapTrigger
 
         // Layout initial content and snap current hour to top
@@ -64,7 +77,8 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIScrollView, context: Context) {
         context.coordinator.parent = self
-        uiView.isScrollEnabled = !isInteractionBlocked && !context.coordinator.isPinching
+        uiView.isScrollEnabled = !isInteractionBlocked && !context.coordinator.isPinching && !context.coordinator.isLongPressing
+        context.coordinator.longPressRecognizer?.isEnabled = isLongPressEnabled
         context.coordinator.hostingController?.rootView = content()
         context.coordinator.layoutHostedContent()
 
@@ -81,8 +95,12 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         var parent: PlannerZoomScrollView
         weak var scrollView: UIScrollView?
         var hostingController: UIHostingController<Content>?
+        weak var pinchRecognizer: UIPinchGestureRecognizer?
+        weak var longPressRecognizer: UILongPressGestureRecognizer?
         var lastSnapTrigger: Int = 0
         var isPinching: Bool = false
+        var isLongPressing: Bool = false
+        private var longPressStartPoint: CGPoint = .zero
 
         // Pinch anchor state
         private var pinchStartHourH: CGFloat = 54
@@ -166,6 +184,38 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
             }
         }
 
+        // MARK: - Native Long-Press (Single Drag, Group Drag, Multi-Select & 30-min Block Creation)
+        // Lives natively on UIScrollView so normal swipes on empty space OR over blocks scroll at 120fps with zero conflict.
+
+        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard let sv = scrollView, !isPinching else { return }
+            let pt = gesture.location(in: sv)
+
+            switch gesture.state {
+            case .began:
+                isLongPressing = true
+                sv.isScrollEnabled = false
+                longPressStartPoint = pt
+                parent.onUserInteractionBegan()
+                parent.onLongPressBegan(pt, sv.bounds.width)
+
+            case .changed:
+                guard isLongPressing else { return }
+                parent.onLongPressChanged(pt, pt.y - longPressStartPoint.y)
+
+            case .ended, .cancelled, .failed:
+                guard isLongPressing else { return }
+                let dy = pt.y - longPressStartPoint.y
+                isLongPressing = false
+                sv.isScrollEnabled = !parent.isInteractionBlocked && !isPinching
+                parent.onLongPressEnded(pt, dy)
+                parent.onUserInteractionEnded()
+
+            default:
+                break
+            }
+        }
+
         // MARK: - UIScrollViewDelegate (Reliable 5s Auto-Snap Detection)
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -183,8 +233,11 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            if otherGestureRecognizer === scrollView?.panGestureRecognizer {
+            if gestureRecognizer === pinchRecognizer && otherGestureRecognizer === scrollView?.panGestureRecognizer {
                 return false
+            }
+            if gestureRecognizer === longPressRecognizer && otherGestureRecognizer === scrollView?.panGestureRecognizer {
+                return true
             }
             return true
         }
