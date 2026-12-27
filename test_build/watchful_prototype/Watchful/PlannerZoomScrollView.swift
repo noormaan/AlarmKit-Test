@@ -7,17 +7,25 @@ final class PlannerUIScrollView: UIScrollView {
     }
 }
 
+/// Lightweight non-reactive scroll position mirror so Today-pill drag-to-drop reads live contentOffset.y with zero SwiftUI re-renders.
+final class PlannerScrollMetrics {
+    var contentOffsetY: CGFloat = 0
+    var globalTopY: CGFloat = 0
+}
+
 /// Native UIScrollView + UIPinchGestureRecognizer host for the 24-hour Day Planner.
 /// Provides photo-style pinch-to-zoom anchored to the exact 2-finger midpoint,
-/// symmetric 28pt top/bottom content insets, and reliable UIScrollViewDelegate hooks for 5s auto-snap.
+/// configurable top/bottom content insets, and reliable UIScrollViewDelegate hooks for 5s auto-snap.
 struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
     @Binding var hourHeight: CGFloat
     let minHourHeight: CGFloat
     let maxHourHeight: CGFloat
-    let edgeInset: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
     let snapTrigger: Int
     let isInteractionBlocked: Bool
     let isLongPressEnabled: Bool
+    let scrollMetrics: PlannerScrollMetrics?
     let onUserInteractionEnded: () -> Void
     let onUserInteractionBegan: () -> Void
     let onLongPressBegan: (CGPoint, CGFloat) -> Void
@@ -38,7 +46,7 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         scrollView.delaysContentTouches = false
         scrollView.canCancelContentTouches = true
         scrollView.contentInsetAdjustmentBehavior = .never
-        scrollView.contentInset = UIEdgeInsets(top: edgeInset, left: 0, bottom: edgeInset, right: 0)
+        scrollView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
         scrollView.delegate = context.coordinator
 
         let host = UIHostingController(rootView: content())
@@ -79,6 +87,10 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         context.coordinator.parent = self
         uiView.isScrollEnabled = !isInteractionBlocked && !context.coordinator.isPinching && !context.coordinator.isLongPressing
         context.coordinator.longPressRecognizer?.isEnabled = isLongPressEnabled
+        let desiredInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
+        if uiView.contentInset != desiredInset {
+            uiView.contentInset = desiredInset
+        }
         context.coordinator.hostingController?.rootView = content()
         context.coordinator.layoutHostedContent()
 
@@ -132,11 +144,13 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         func snapCurrentHourToTop(animated: Bool) {
             guard let sv = scrollView, sv.bounds.height > 20, !parent.isInteractionBlocked else { return }
             let curHour = Calendar.current.component(.hour, from: Date())
-            // With contentInset.top == edgeInset (28pt), contentOffset.y == hourY - edgeInset aligns hourY exactly 28pt from the top edge
-            let desiredY = CGFloat(curHour) * parent.hourHeight - parent.edgeInset
+            // With contentInset.top == topInset (42pt when Today toggle shown, 28pt otherwise),
+            // contentOffset.y == hourY - topInset aligns hourY cleanly below the Today toggle
+            let desiredY = CGFloat(curHour) * parent.hourHeight - parent.topInset
             let targetY = clampedOffsetY(desiredY)
             if abs(sv.contentOffset.y - targetY) < 1.0 { return }
             sv.setContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
+            parent.scrollMetrics?.contentOffsetY = targetY
         }
 
         // MARK: - Native Photo-Style Anchored Pinch-to-Zoom
@@ -217,6 +231,10 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
         }
 
         // MARK: - UIScrollViewDelegate (Reliable 5s Auto-Snap Detection)
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            parent.scrollMetrics?.contentOffsetY = scrollView.contentOffset.y
+        }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             parent.onUserInteractionBegan()

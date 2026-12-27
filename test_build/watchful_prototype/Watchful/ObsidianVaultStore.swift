@@ -351,23 +351,29 @@ struct DayPlannerBlock: Identifiable, Hashable {
     private static let scheduleLineRegex: NSRegularExpression? = try? NSRegularExpression(
         pattern: #"^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?(?:\s+.*)?$"#
     )
-    private static let datedLineRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}-\d{1,2}-\d{4})\s+(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
+    private static let linePrefixRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(.*)$"#
     )
-    private static let undatedLineRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"^\s*(?:[-*]\s+)?(?:\[([ xX])\]\s+)?(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?:\s+(.*?))?\s*$"#
+    private static let datedTokenRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(\d{1,2}-\d{1,2}-\d{4})\s+(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?=\s|$)"#
+    )
+    private static let undatedTokenRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?:^|\s)(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?(?=\s|$)"#
     )
     static let blockTimeReplaceRegex: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"^(\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,2}-\d{1,2}-\d{4}\s+)?)(\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)(\s*.*)$"#
+        pattern: #"^(.*?(?:^|\s))(\d{1,2}:\d{2}(?:\s*[-–]\s*\d{1,2}:\d{2})?)((?:\s|$).*)$"#
     )
 
     static func isScheduleTimestampLine(_ line: String) -> Bool {
-        guard let regex = scheduleLineRegex else { return false }
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return false }
         let range = NSRange(line.startIndex..<line.endIndex, in: line)
-        return regex.firstMatch(in: line, range: range) != nil
+        if let dr = datedTokenRegex, dr.firstMatch(in: line, range: range) != nil { return true }
+        if let ur = undatedTokenRegex, ur.firstMatch(in: line, range: range) != nil { return true }
+        return false
     }
 
-    /// Parses both date-prefixed (`DD-MM-YYYY HH:MM-HH:MM ...`) and undated (`HH:MM-HH:MM ...`) lines.
+    /// Parses both date-prefixed (`DD-MM-YYYY HH:MM-HH:MM`) and undated (`HH:MM-HH:MM`) timestamps whether placed before OR after the task text.
     static func parseBlocks(
         from body: String,
         sourceRelativePath: String,
@@ -379,39 +385,55 @@ struct DayPlannerBlock: Identifiable, Hashable {
         let lines = body.components(separatedBy: "\n")
         var blocks: [DayPlannerBlock] = []
 
-        guard let datedRegex = datedLineRegex,
-              let undatedRegex = undatedLineRegex else {
+        guard let prefixRegex = linePrefixRegex,
+              let datedRegex = datedTokenRegex,
+              let undatedRegex = undatedTokenRegex else {
             return []
         }
 
-        func group(_ match: NSTextCheckingResult, _ n: Int, in line: String) -> String? {
+        func group(_ match: NSTextCheckingResult, _ n: Int, in str: String) -> String? {
             let r = match.range(at: n)
-            guard r.location != NSNotFound, let swiftRange = Range(r, in: line) else { return nil }
-            return String(line[swiftRange])
+            guard r.location != NSNotFound, let swiftRange = Range(r, in: str) else { return nil }
+            return String(str[swiftRange])
+        }
+
+        func stripRange(_ nsRange: NSRange, from str: String) -> String {
+            guard let r = Range(nsRange, in: str) else { return str.trimmingCharacters(in: .whitespaces) }
+            var copy = str
+            copy.replaceSubrange(r, with: " ")
+            return copy
+                .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
         }
 
         for (idx, line) in lines.enumerated() {
-            let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
+            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmedLine.isEmpty, !trimmedLine.hasPrefix("#") else { continue }
 
-            // 1. Date-prefixed timestamp -> applies ONLY to that exact date
-            if let dm = datedRegex.firstMatch(in: line, range: nsRange) {
-                guard let dateStr = group(dm, 2, in: line),
+            let fullLineRange = NSRange(line.startIndex..<line.endIndex, in: line)
+            guard let pm = prefixRegex.firstMatch(in: line, range: fullLineRange),
+                  let rest = group(pm, 2, in: line) else { continue }
+            let checkMark = group(pm, 1, in: line)
+            let restRange = NSRange(rest.startIndex..<rest.endIndex, in: rest)
+
+            // 1. Date-prefixed timestamp (before OR after text) -> applies ONLY to that exact date
+            if let dm = datedRegex.firstMatch(in: rest, range: restRange) {
+                guard let dateStr = group(dm, 1, in: rest),
                       ObsidianDateHelper.parseDateKey(dateStr) == targetDateKey,
-                      let shStr = group(dm, 3, in: line), let smStr = group(dm, 4, in: line),
+                      let shStr = group(dm, 2, in: rest), let smStr = group(dm, 3, in: rest),
                       let sh = Int(shStr), let sm = Int(smStr),
                       (0...23).contains(sh), (0...59).contains(sm) else {
                     continue
                 }
                 let startMins = sh * 60 + sm
                 var endMins = min(1440, startMins + 30)
-                if let ehStr = group(dm, 5, in: line), let emStr = group(dm, 6, in: line),
+                if let ehStr = group(dm, 4, in: rest), let emStr = group(dm, 5, in: rest),
                    let eh = Int(ehStr), let em = Int(emStr),
                    (0...24).contains(eh), (0...59).contains(em) {
                     let parsedEnd = min(1440, eh * 60 + em)
                     if parsedEnd > startMins { endMins = parsedEnd }
                 }
-                let rawTitle = (group(dm, 7, in: line) ?? "").trimmingCharacters(in: .whitespaces)
-                let checkMark = group(dm, 1, in: line)
+                let rawTitle = stripRange(dm.range, from: rest)
                 blocks.append(
                     DayPlannerBlock(
                         id: "\(sourceRelativePath):\(idx)",
@@ -429,23 +451,22 @@ struct DayPlannerBlock: Identifiable, Hashable {
                 continue
             }
 
-            // 2. Undated timestamp -> included for daily note OR active project range
-            guard allowUndated, let um = undatedRegex.firstMatch(in: line, range: nsRange) else { continue }
-            guard let shStr = group(um, 2, in: line), let smStr = group(um, 3, in: line),
+            // 2. Undated timestamp (before OR after text) -> included for daily note OR active project range
+            guard allowUndated, let um = undatedRegex.firstMatch(in: rest, range: restRange) else { continue }
+            guard let shStr = group(um, 1, in: rest), let smStr = group(um, 2, in: rest),
                   let sh = Int(shStr), let sm = Int(smStr),
                   (0...23).contains(sh), (0...59).contains(sm) else {
                 continue
             }
             let startMins = sh * 60 + sm
             var endMins = min(1440, startMins + 30)
-            if let ehStr = group(um, 4, in: line), let emStr = group(um, 5, in: line),
+            if let ehStr = group(um, 3, in: rest), let emStr = group(um, 4, in: rest),
                let eh = Int(ehStr), let em = Int(emStr),
                (0...24).contains(eh), (0...59).contains(em) {
                 let parsedEnd = min(1440, eh * 60 + em)
                 if parsedEnd > startMins { endMins = parsedEnd }
             }
-            let rawTitle = (group(um, 6, in: line) ?? "").trimmingCharacters(in: .whitespaces)
-            let checkMark = group(um, 1, in: line)
+            let rawTitle = stripRange(um.range, from: rest)
             blocks.append(
                 DayPlannerBlock(
                     id: "\(sourceRelativePath):\(idx)",
@@ -1367,8 +1388,10 @@ final class ObsidianVaultStore: ObservableObject {
     }
 
     /// Inserts a newly dropped 30-min timeline block right above the `## Schedule` heading in the active planner daily note.
-    func insertTimeBlockAboveSchedule(startMinutes: Int, endMinutes: Int) {
-        let newLine = "\(DayPlannerBlock.formatMinutes(startMinutes))-\(DayPlannerBlock.formatMinutes(endMinutes)) "
+    func insertTimeBlockAboveSchedule(startMinutes: Int, endMinutes: Int, titleSuffix: String = "") {
+        let cleanSuffix = titleSuffix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let timePart = "\(DayPlannerBlock.formatMinutes(startMinutes))-\(DayPlannerBlock.formatMinutes(endMinutes))"
+        let newLine = cleanSuffix.isEmpty ? "\(timePart) " : "\(timePart) \(cleanSuffix)"
 
         func insertLine(in body: String) -> String {
             var lines = body.components(separatedBy: "\n")

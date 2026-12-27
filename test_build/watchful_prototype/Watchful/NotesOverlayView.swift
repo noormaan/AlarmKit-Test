@@ -121,6 +121,7 @@ struct ManageMeAppView: View {
                     VStack(spacing: effectiveGap) {
                         ManageMePlannerCardView(
                             blocks: vault.cachedScheduledBlocks,
+                            todayItems: vault.cachedBaseRecordsByKind[.today] ?? [],
                             dateKey: ObsidianDateHelper.dateKey(for: vault.currentDate),
                             isPlannerFocused: focusedBlock == .planner,
                             isCollapsed: collapsePlanner,
@@ -145,6 +146,10 @@ struct ManageMeAppView: View {
                             onCreateBlockAboveSchedule: { startMins, endMins in
                                 vault.recordUndoSnapshot()
                                 vault.insertTimeBlockAboveSchedule(startMinutes: startMins, endMinutes: endMins)
+                            },
+                            onDropTodayItemAboveSchedule: { title, startMins, endMins in
+                                vault.recordUndoSnapshot()
+                                vault.insertTimeBlockAboveSchedule(startMinutes: startMins, endMinutes: endMins, titleSuffix: "[[\(title)]]")
                             }
                         )
                         .frame(height: plannerH)
@@ -194,12 +199,17 @@ struct ManageMeAppView: View {
                             snapTrigger += 1
                         }
                     )
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .topLeading)).combined(with: .modifier(active: VerticalSlideModifier(y: -8), identity: VerticalSlideModifier(y: 0))),
+                            removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .topLeading)).combined(with: .modifier(active: VerticalSlideModifier(y: -8), identity: VerticalSlideModifier(y: 0)))
+                        )
+                    )
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.leading, 16)
                 .padding(.top, 48)
-                .transition(.opacity.combined(with: .move(edge: .top)))
                 .zIndex(80)
             }
         }
@@ -259,29 +269,42 @@ struct ManageMeAppView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            Button {
-                if !showDatePickerPopover {
-                    calendarDisplayMonth = vault.currentDate
-                }
-                withAnimation(.easeOut(duration: 0.16)) {
-                    showDatePickerPopover.toggle()
-                }
-            } label: {
-                HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    if showDatePickerPopover {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showDatePickerPopover = false
+                        }
+                    }
+                    exitNavMode()
+                    vault.jumpToCurrentPlannerDailyNote()
+                    focusBlock(.note)
+                } label: {
                     Text(ObsidianDateHelper.formatDMY(vault.currentDate))
                         .font(.custom("Nunito-Light", size: 18))
                         .monospacedDigit()
                         .foregroundStyle(Color.keisakuText)
+                }
+                .buttonStyle(.plain)
 
+                Button {
+                    if !showDatePickerPopover {
+                        calendarDisplayMonth = vault.currentDate
+                    }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        showDatePickerPopover.toggle()
+                    }
+                } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11, weight: .light))
                         .foregroundStyle(showDatePickerPopover ? Color.keisakuAccent : Color.keisakuSub)
                         .rotationEffect(.degrees(showDatePickerPopover ? 180 : 0))
                         .animation(.easeOut(duration: 0.18), value: showDatePickerPopover)
+                        .frame(width: 24, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
             Spacer()
 
@@ -508,8 +531,7 @@ struct ManageMeAppView: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 11)
-        .padding(.bottom, 7)
+        .padding(.vertical, 10)
     }
 
     // MARK: Collapsible YAML Properties Drawer + Inline Vault-Indexed Property Picker
@@ -1487,6 +1509,7 @@ struct ManageMeAppView: View {
 
 private struct ManageMePlannerCardView: View {
     let blocks: [DayPlannerBlock]
+    let todayItems: [ObsidianBaseRecord]
     let dateKey: Int
     let isPlannerFocused: Bool
     let isCollapsed: Bool
@@ -1499,6 +1522,7 @@ private struct ManageMePlannerCardView: View {
     let onCommitTimeChange: (DayPlannerBlock, Int, Int) -> Void
     let onCommitBatchTimeChanges: ([(DayPlannerBlock, Int, Int)]) -> Void
     let onCreateBlockAboveSchedule: (Int, Int) -> Void
+    let onDropTodayItemAboveSchedule: (String, Int, Int) -> Void
 
     @State private var hourHeight: CGFloat = 54
     @State private var pinchBaseHourHeight: CGFloat = 54
@@ -1513,6 +1537,11 @@ private struct ManageMePlannerCardView: View {
     @State private var singleDragDidMove: Bool = false
     @State private var draftBlockStart: Int? = nil
     @State private var draftBlockVisualY: CGFloat? = nil
+    @State private var allDayDrawerOpen: Bool = false
+    @State private var draggingTodayTitle: String? = nil
+    @State private var draggingTodayStartMins: Int = 540
+    @State private var draggingTodayOverlayY: CGFloat = 0
+    @State private var scrollMetrics = PlannerScrollMetrics()
     @State private var activeBlockInteraction: Bool = false
     @State private var plannerIdleTask: Task<Void, Never>? = nil
     @State private var resizeSnapTask: Task<Void, Never>? = nil
@@ -1556,7 +1585,7 @@ private struct ManageMePlannerCardView: View {
         let pxPerMin = hourHeight / 60.0
         let outerPad: CGFloat = 14
         let trackLeft: CGFloat = 46
-        let trackWidth = max(40, (scrollWidth - outerPad * 2) - trackLeft - 2)
+        let trackWidth = max(40, (scrollWidth - outerPad * 2) - trackLeft)
         let localX = contentPoint.x - outerPad
 
         for block in blocks.reversed() {
@@ -1675,31 +1704,38 @@ private struct ManageMePlannerCardView: View {
     }
 
     var body: some View {
-        ZStack {
-            PlannerZoomScrollView(
-                hourHeight: $hourHeight,
-                minHourHeight: 28,
-                maxHourHeight: 130,
-                edgeInset: 28,
-                snapTrigger: snapTrigger + localSnapTrigger,
-                isInteractionBlocked: activeBlockInteraction || isCollapsed,
-                isLongPressEnabled: isPlannerFocused && !isCollapsed,
-                onUserInteractionEnded: {
-                    scheduleAutoSnap()
-                },
-                onUserInteractionBegan: {
-                    plannerIdleTask?.cancel()
-                },
-                onLongPressBegan: { pt, width in
-                    handleNativeLongPressBegan(at: pt, scrollWidth: width)
-                },
-                onLongPressChanged: { pt, dy in
-                    handleNativeLongPressChanged(at: pt, dy: dy)
-                },
-                onLongPressEnded: { _, _ in
-                    handleNativeLongPressEnded()
-                }
-            ) {
+        let hasTodayItems = !todayItems.isEmpty
+        let plannerTopInset: CGFloat = hasTodayItems ? 42 : 28
+
+        return GeometryReader { cardGeo in
+            let _ = { scrollMetrics.globalTopY = cardGeo.frame(in: .global).minY }()
+            ZStack(alignment: .top) {
+                PlannerZoomScrollView(
+                    hourHeight: $hourHeight,
+                    minHourHeight: 28,
+                    maxHourHeight: 130,
+                    topInset: plannerTopInset,
+                    bottomInset: 28,
+                    snapTrigger: snapTrigger + localSnapTrigger,
+                    isInteractionBlocked: activeBlockInteraction || isCollapsed,
+                    isLongPressEnabled: isPlannerFocused && !isCollapsed,
+                    scrollMetrics: scrollMetrics,
+                    onUserInteractionEnded: {
+                        scheduleAutoSnap()
+                    },
+                    onUserInteractionBegan: {
+                        plannerIdleTask?.cancel()
+                    },
+                    onLongPressBegan: { pt, width in
+                        handleNativeLongPressBegan(at: pt, scrollWidth: width)
+                    },
+                    onLongPressChanged: { pt, dy in
+                        handleNativeLongPressChanged(at: pt, dy: dy)
+                    },
+                    onLongPressEnded: { _, _ in
+                        handleNativeLongPressEnded()
+                    }
+                ) {
                 ZStack(alignment: .topLeading) {
                     // Hour grid: 00:00 .. 23:00 + closing 00:00 (symmetric 28pt top & bottom inset)
                     VStack(spacing: 0) {
@@ -1715,7 +1751,6 @@ private struct ManageMePlannerCardView: View {
                                 Rectangle()
                                     .fill(Color.keisakuDivider)
                                     .frame(height: 1)
-                                    .padding(.trailing, 2)
                             }
                             .frame(height: hourHeight, alignment: .top)
                         }
@@ -1731,12 +1766,11 @@ private struct ManageMePlannerCardView: View {
                             Rectangle()
                                 .fill(Color.keisakuDivider)
                                 .frame(height: 1)
-                                .padding(.trailing, 2)
                         }
                         .frame(height: 1, alignment: .top)
                     }
 
-                    // Current-time yellow indicator bar (dot at 36pt, connected directly to bar, right-aligned to block)
+                    // Current-time yellow indicator bar (dot at 36pt, connected directly to bar, right-aligned flush to Today toggle & blocks)
                     let nowMinutes = currentMinutesOfDay(nowDate)
                     let nowY = (CGFloat(nowMinutes) / 60.0) * hourHeight
                     HStack(spacing: 0) {
@@ -1748,16 +1782,16 @@ private struct ManageMePlannerCardView: View {
                             .frame(height: 1)
                     }
                     .padding(.leading, 36)
-                    .padding(.trailing, 2)
                     .offset(y: nowY - 3)
                     .allowsHitTesting(false)
 
                     // Interactive Schedule Blocks (with side-by-side overlap layout)
                     GeometryReader { trackGeo in
                         let trackLeft: CGFloat = 46
-                        let trackWidth = max(40, trackGeo.size.width - trackLeft - 2)
+                        let trackWidth = max(40, trackGeo.size.width - trackLeft)
                         let pxPerMin = hourHeight / 60.0
 
+                        let todayKey = ObsidianDateHelper.dateKey(for: nowDate)
                         ForEach(blocks) { block in
                             let colCount = max(1, block.colCount)
                             let colGap: CGFloat = 4
@@ -1769,6 +1803,8 @@ private struct ManageMePlannerCardView: View {
                             let isGroupDraggingThis = (isGroupDragging && isMultiSelected)
                             let activeExternalDelta = isGroupDraggingThis ? groupDragDeltaMins : (isSingleDraggingThis ? singleDragDeltaMins : 0)
                             let activeExternalDY = isGroupDraggingThis ? groupVisualDY : (isSingleDraggingThis ? singleDragVisualDY : 0)
+                            let blockEnd = max(block.startMinutes + 10, block.endMinutes)
+                            let isPastBlock = !block.isCompleted && (dateKey < todayKey || (dateKey == todayKey && blockEnd <= nowMinutes))
 
                             PlannerBlockCardView(
                                 block: block,
@@ -1777,6 +1813,7 @@ private struct ManageMePlannerCardView: View {
                                 xOffset: colX,
                                 isSelected: !isMultiSelected && multiSelectedIDs.isEmpty && selectedBlockID == block.id,
                                 isMultiSelected: isMultiSelected,
+                                isPast: isPastBlock,
                                 isExternallyDragging: isGroupDraggingThis || isSingleDraggingThis,
                                 externalDeltaMins: activeExternalDelta,
                                 externalVisualDY: activeExternalDY,
@@ -1894,14 +1931,14 @@ private struct ManageMePlannerCardView: View {
                 resizeSnapTask?.cancel()
             }
 
-            // Symmetric 28pt top & bottom fade to card background
+            // Top & bottom fades (36pt top fade when Today toggle present so hour label stays crisp & content fades behind toggle)
             VStack {
                 LinearGradient(
                     colors: [Color.keisakuCard, Color.keisakuCard.opacity(0)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 28)
+                .frame(height: hasTodayItems ? 36 : 28)
                 .allowsHitTesting(false)
 
                 Spacer()
@@ -1914,6 +1951,162 @@ private struct ManageMePlannerCardView: View {
                 .frame(height: 28)
                 .allowsHitTesting(false)
             }
+
+            // Pinned Top-Right "Today N ⌄" Toggle (matches Properties toggle) + Floating Horizontal Items Strip
+            if hasTodayItems {
+                VStack(alignment: .trailing, spacing: 0) {
+                    HStack {
+                        Spacer()
+                        Button {
+                            if !isPlannerFocused {
+                                onFocusPlanner()
+                                return
+                            }
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                allDayDrawerOpen.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("Today")
+                                    .font(.custom("Nunito-Light", size: 10.5))
+                                    .foregroundStyle(Color.white)
+                                Text("\(todayItems.count)")
+                                    .font(.custom("Nunito-Light", size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.white)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .light))
+                                    .foregroundStyle(Color.keisakuAccent)
+                                    .rotationEffect(.degrees(allDayDrawerOpen ? 180 : 0))
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.keisakuCardOff, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        allDayDrawerOpen ? Color.keisakuAccent : Color.keisakuAccent.opacity(0.78),
+                                        lineWidth: KeisakuStyle.strokeWidth
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 10)
+                    .padding(.trailing, 14)
+
+                    if allDayDrawerOpen {
+                        let trackWidth = max(120, cardGeo.size.width - 60 - 14)
+                        let pillWidth = max(56, (trackWidth - 8) / 3.0)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                ForEach(todayItems) { item in
+                                    let isBeingDragged = draggingTodayTitle == item.title
+                                    Text(item.title)
+                                        .font(.custom("Nunito-Light", size: 12))
+                                        .foregroundStyle(Color.keisakuText)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                        .padding(.horizontal, 10)
+                                        .frame(width: pillWidth, height: 28, alignment: .leading)
+                                        .background(
+                                            Color(red: 26/255, green: 22/255, blue: 16/255).opacity(0.92),
+                                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        )
+                                        .overlay {
+                                            if isBeingDragged {
+                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                    .stroke(Color.keisakuAccent, style: StrokeStyle(lineWidth: 1.2, dash: [2, 3]))
+                                            } else {
+                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                    .strokeBorder(Color.keisakuAccent.opacity(0.78), lineWidth: KeisakuStyle.strokeWidth)
+                                            }
+                                        }
+                                        .opacity(isBeingDragged ? 0.4 : 1.0)
+                                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        .simultaneousGesture(
+                                            LongPressGesture(minimumDuration: 0.20, maximumDistance: 8)
+                                                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                                                .onChanged { value in
+                                                    guard isPlannerFocused else { return }
+                                                    if case .second(true, let drag) = value {
+                                                        let globalY = drag?.location.y ?? (cardGeo.frame(in: .global).minY + 60)
+                                                        let localCardY = globalY - cardGeo.frame(in: .global).minY
+                                                        let contentY = localCardY + scrollMetrics.contentOffsetY
+                                                        let pxPerMin = hourHeight / 60.0
+                                                        let snapped = max(0, min(1410, snap5(contentY / max(0.1, pxPerMin))))
+                                                        if draggingTodayTitle == nil {
+                                                            activeBlockInteraction = true
+                                                            plannerIdleTask?.cancel()
+                                                        }
+                                                        draggingTodayTitle = item.title
+                                                        draggingTodayStartMins = snapped
+                                                        draggingTodayOverlayY = max(28, min(cardGeo.size.height - 32, localCardY))
+                                                    }
+                                                }
+                                                .onEnded { value in
+                                                    guard let title = draggingTodayTitle else { return }
+                                                    let finalStart = draggingTodayStartMins
+                                                    let finalLocalY = draggingTodayOverlayY
+                                                    draggingTodayTitle = nil
+                                                    activeBlockInteraction = false
+                                                    if finalLocalY >= 24 && finalLocalY <= cardGeo.size.height + 16 {
+                                                        onDropTodayItemAboveSchedule(title, finalStart, finalStart + 30)
+                                                    }
+                                                    scheduleAutoSnap()
+                                                }
+                                        )
+                                }
+                            }
+                        }
+                        .padding(.leading, 60)
+                        .padding(.trailing, 14)
+                        .padding(.top, 8)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .zIndex(30)
+            }
+
+            // Live 30-min floating preview block while dragging a Today item onto the timeline
+            if let dragTitle = draggingTodayTitle {
+                let pxPerMin = hourHeight / 60.0
+                let blockH = max(28, 30 * pxPerMin - 2)
+                let trackWidth = max(40, cardGeo.size.width - 60 - 14)
+                let timeLabel = "\(DayPlannerBlock.formatMinutes(draggingTodayStartMins))-\(DayPlannerBlock.formatMinutes(draggingTodayStartMins + 30))"
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(dragTitle)
+                        .font(.custom("Nunito-Light", size: 12.5))
+                        .foregroundStyle(Color.keisakuText)
+                        .lineLimit(1)
+                    if blockH >= 42 {
+                        Text(timeLabel)
+                            .font(.custom("Nunito-Light", size: 10))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.keisakuAccent)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, 7)
+                .padding(.top, 6)
+                .frame(width: trackWidth, height: blockH, alignment: .topLeading)
+                .background(
+                    Color(red: 24/255, green: 24/255, blue: 28/255).opacity(0.92),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
+                )
+                .scaleEffect(1.02)
+                .shadow(color: Color.black.opacity(0.6), radius: 14, y: 8)
+                .position(x: 60 + trackWidth / 2, y: draggingTodayOverlayY + blockH / 2)
+                .zIndex(40)
+                .allowsHitTesting(false)
+            }
+        }
         }
         .background(
             Color.keisakuCard,
@@ -2010,6 +2203,7 @@ private struct PlannerBlockCardView: View {
     let xOffset: CGFloat
     let isSelected: Bool
     let isMultiSelected: Bool
+    let isPast: Bool
     let isExternallyDragging: Bool
     let externalDeltaMins: Int
     let externalVisualDY: CGFloat
@@ -2155,13 +2349,15 @@ private struct PlannerBlockCardView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(
                             block.isCompleted
-                                ? Color.keisakuDivider
-                                : ((isSelected || isVisuallyLifted || isResizing) ? Color.keisakuAccent : Color.keisakuAccent.opacity(0.78)),
+                                ? Color.keisakuSub.opacity(0.45)
+                                : ((isSelected || isVisuallyLifted || isResizing)
+                                    ? Color.keisakuAccent
+                                    : Color.keisakuAccent.opacity(isPast ? 0.42 : 0.78)),
                             lineWidth: KeisakuStyle.strokeWidth
                         )
                 }
             }
-            .opacity(block.isCompleted ? 0.58 : 1.0)
+            .opacity(block.isCompleted ? 0.58 : (isPast && !isSelected && !isVisuallyLifted && !isMultiSelected ? 0.62 : 1.0))
             .scaleEffect(isVisuallyLifted ? 1.02 : 1.0)
             .shadow(color: isVisuallyLifted ? Color.black.opacity(0.55) : .clear, radius: 14, y: 8)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -2572,6 +2768,15 @@ private struct InlinePropertyListEditor: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Subtle Vertical Slide Modifier for Popover Transitions
+
+private struct VerticalSlideModifier: ViewModifier {
+    let y: CGFloat
+    func body(content: Content) -> some View {
+        content.offset(y: y)
     }
 }
 
