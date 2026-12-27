@@ -27,7 +27,7 @@ enum KeisakuStyle {
     static let chartHeight: CGFloat = 156
     static let chartPadding: CGFloat = 12
     static let chartRadius: CGFloat = 14
-    static let dockHeight: CGFloat = 56
+    static let dockHeight: CGFloat = 50
     static let dockGap: CGFloat = 10
     static let toggleWidth: CGFloat = 48
     static let toggleHeight: CGFloat = 26

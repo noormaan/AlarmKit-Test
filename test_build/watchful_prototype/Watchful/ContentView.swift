@@ -155,8 +155,8 @@ struct ContentView: View {
     // MARK: - Custom Bottom Dock Navigation (Circular Zazen | Wiper + Start/Stop Pill | Circular Zen)
 
     private var dockClearanceMargin: CGFloat {
-        // Dock (56) + bottom pad (8) + wiper & gap (26) + resting gap above wiper (14)
-        KeisakuStyle.dockHeight + 8 + 26 + KeisakuStyle.cardGap
+        // Dock (50) + bottom pad (30) + wiper & gap (26) + resting gap above wiper (14)
+        KeisakuStyle.dockHeight + 30 + 26 + KeisakuStyle.cardGap
     }
 
     private func switchTab(to tab: AppTab) {
@@ -270,6 +270,7 @@ struct ContentView: View {
                 bottomNavigationGradient(bottomInset: rootProxy.safeAreaInsets.bottom)
 
                 customBottomDock
+                    .ignoresSafeArea(.container, edges: .bottom)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             .background(Color.keisakuBackground.ignoresSafeArea())
@@ -289,7 +290,7 @@ struct ContentView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: bottomInset + 8 + dockButtonSize + 27)
+            .frame(height: 30 + dockButtonSize + 27)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea(edges: .bottom)
@@ -325,7 +326,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, KeisakuStyle.sideMargin)
         .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(.bottom, 30)
     }
 
     private var menuDockWiper: some View {

@@ -1290,10 +1290,20 @@ final class ObsidianVaultStore: ObservableObject {
     }
 
     func updateBlockTime(_ block: DayPlannerBlock, newStartMinutes: Int, newEndMinutes: Int) {
-        guard let regex = DayPlannerBlock.blockTimeReplaceRegex else { return }
-        let formatted = "\(DayPlannerBlock.formatMinutes(newStartMinutes))-\(DayPlannerBlock.formatMinutes(newEndMinutes))"
+        updateBlocksTimeBatch([(block, newStartMinutes, newEndMinutes)])
+    }
 
-        mutateLine(in: block.sourceRelativePath, at: block.lineIndex) { line in
+    /// Batched time-block update (used by multi-block group drag): mutates all affected lines per file and saves/re-indexes once.
+    func updateBlocksTimeBatch(_ updates: [(DayPlannerBlock, Int, Int)]) {
+        guard !updates.isEmpty, let regex = DayPlannerBlock.blockTimeReplaceRegex else { return }
+
+        var byPath: [String: [(Int, Int, Int)]] = [:]
+        for (block, ns, ne) in updates {
+            byPath[block.sourceRelativePath, default: []].append((block.lineIndex, ns, ne))
+        }
+
+        func applyLineTime(_ line: String, start: Int, end: Int) -> String {
+            let formatted = "\(DayPlannerBlock.formatMinutes(start))-\(DayPlannerBlock.formatMinutes(end))"
             let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
             guard let match = regex.firstMatch(in: line, range: nsRange),
                   let r1 = Range(match.range(at: 1), in: line),
@@ -1301,6 +1311,41 @@ final class ObsidianVaultStore: ObservableObject {
                 return line
             }
             return "\(line[r1])\(formatted)\(line[r3])"
+        }
+
+        var needsIndexRefresh = false
+
+        for (relativePath, entries) in byPath {
+            if relativePath == document.relativePath {
+                var lines = document.body.components(separatedBy: "\n")
+                for (idx, ns, ne) in entries where lines.indices.contains(idx) {
+                    lines[idx] = applyLineTime(lines[idx], start: ns, end: ne)
+                }
+                document.body = lines.joined(separator: "\n")
+                saveCurrentNoteImmediately()
+            } else if relativePath == plannerDailyDocument.relativePath {
+                var lines = plannerDailyDocument.body.components(separatedBy: "\n")
+                for (idx, ns, ne) in entries where lines.indices.contains(idx) {
+                    lines[idx] = applyLineTime(lines[idx], start: ns, end: ne)
+                }
+                plannerDailyDocument.body = lines.joined(separator: "\n")
+                _ = writeFile(relativePath: relativePath, content: plannerDailyDocument.serialize())
+                needsIndexRefresh = true
+            } else if let raw = readFile(relativePath: relativePath) {
+                let fileName = (relativePath as NSString).lastPathComponent
+                var doc = ObsidianNoteDocument.parse(fileName: fileName, relativePath: relativePath, raw: raw)
+                var lines = doc.body.components(separatedBy: "\n")
+                for (idx, ns, ne) in entries where lines.indices.contains(idx) {
+                    lines[idx] = applyLineTime(lines[idx], start: ns, end: ne)
+                }
+                doc.body = lines.joined(separator: "\n")
+                _ = writeFile(relativePath: relativePath, content: doc.serialize())
+                needsIndexRefresh = true
+            }
+        }
+
+        if needsIndexRefresh {
+            refreshVaultIndex()
         }
     }
 
