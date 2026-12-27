@@ -68,8 +68,17 @@ struct ManageMeAppView: View {
         ObsidianDateHelper.dateKey(for: vault.currentDate) == ObsidianDateHelper.dateKey(for: Date())
     }
 
+    /// True whenever the user is typing inside the note card itself (body, title, or properties — excluding nav bar Search/Command)
+    private var isWritingInNoteArea: Bool {
+        isBodyEditing || isTitleFocused || isAddingProperty || isDraftPropKeyFocused || !focusedPropertyIDs.isEmpty
+    }
+
     private var isActivelyEditingNote: Bool {
-        isBodyEditing || isTitleFocused || isAddingProperty || isDraftPropKeyFocused || !focusedPropertyIDs.isEmpty || navMode != .normal
+        isWritingInNoteArea || navMode != .normal
+    }
+
+    private var hideBottomNavForWriting: Bool {
+        focusedBlock == .note && isWritingInNoteArea && navMode == .normal
     }
 
     var body: some View {
@@ -89,6 +98,7 @@ struct ManageMeAppView: View {
                     VStack(spacing: effectiveGap) {
                         ManageMePlannerCardView(
                             blocks: vault.cachedScheduledBlocks,
+                            dateKey: ObsidianDateHelper.dateKey(for: vault.currentDate),
                             isPlannerFocused: focusedBlock == .planner,
                             isCollapsed: collapsePlanner,
                             snapTrigger: snapTrigger,
@@ -108,6 +118,10 @@ struct ManageMeAppView: View {
                             },
                             onCommitBatchTimeChanges: { updates in
                                 vault.updateBlocksTimeBatch(updates)
+                            },
+                            onCreateBlockAboveSchedule: { startMins, endMins in
+                                vault.recordUndoSnapshot()
+                                vault.insertTimeBlockAboveSchedule(startMinutes: startMins, endMinutes: endMins)
                             }
                         )
                         .frame(height: plannerH)
@@ -121,14 +135,22 @@ struct ManageMeAppView: View {
                     .animation(.easeInOut(duration: 0.28), value: collapsePlanner)
                 }
 
-                bottomNavBar
+                if !hideBottomNavForWriting {
+                    bottomNavBar
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
-            .padding(.bottom, 30)
+            .padding(.bottom, hideBottomNavForWriting ? 8 : 30)
             .ignoresSafeArea(.container, edges: .bottom)
+            .animation(.easeInOut(duration: 0.24), value: hideBottomNavForWriting)
         }
         .preferredColorScheme(.dark)
+        .onDisappear {
+            alarmSyncTask?.cancel()
+            alarmSyncTask = nil
+        }
         .sheet(isPresented: $showMenuSheet) {
             ManageMeMenuSheet(
                 vault: vault,
@@ -317,19 +339,16 @@ struct ManageMeAppView: View {
                         .padding(.top, 16)
                         .padding(.bottom, 24)
                     }
-
-                    // Matching 20pt top & bottom fade on Note scroll edges
-                    VStack {
+                    .overlay(alignment: .top) {
                         LinearGradient(
                             colors: [Color.keisakuCard, Color.keisakuCard.opacity(0)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(height: 20)
+                        .frame(height: 16)
                         .allowsHitTesting(false)
-
-                        Spacer()
-
+                    }
+                    .overlay(alignment: .bottom) {
                         LinearGradient(
                             colors: [Color.keisakuCard.opacity(0), Color.keisakuCard],
                             startPoint: .top,
@@ -772,7 +791,7 @@ struct ManageMeAppView: View {
                         let h1 = String(format: "%02d:00", hr)
                         let h2 = String(format: "%02d:00", (hr + 1) % 24)
                         vault.recordUndoSnapshot()
-                        editorController.prefixCurrentLine("- [ ] \(h1)-\(h2) ")
+                        editorController.insertWrapped(open: "\(h1)-\(h2) ", close: "")
                     }
                     toolbarVectorButton(.wikilink) {
                         vault.recordUndoSnapshot()
@@ -911,7 +930,7 @@ struct ManageMeAppView: View {
             ManageMeCommand(id: "insert-time", title: "Insert time block", category: "Editor") {
                 let hr = Calendar.current.component(.hour, from: Date())
                 vault.recordUndoSnapshot()
-                editorController.appendLineAndFocus(String(format: "- [ ] %02d:00-%02d:00 ", hr, (hr + 1) % 24))
+                editorController.appendLineAndFocus(String(format: "%02d:00-%02d:00 ", hr, (hr + 1) % 24))
             },
             ManageMeCommand(id: "insert-task", title: "Insert task checkbox", category: "Editor") {
                 vault.recordUndoSnapshot()
@@ -1402,6 +1421,7 @@ struct ManageMeAppView: View {
 
 private struct ManageMePlannerCardView: View {
     let blocks: [DayPlannerBlock]
+    let dateKey: Int
     let isPlannerFocused: Bool
     let isCollapsed: Bool
     let snapTrigger: Int
@@ -1412,6 +1432,7 @@ private struct ManageMePlannerCardView: View {
     let onToggleComplete: (DayPlannerBlock) -> Void
     let onCommitTimeChange: (DayPlannerBlock, Int, Int) -> Void
     let onCommitBatchTimeChanges: ([(DayPlannerBlock, Int, Int)]) -> Void
+    let onCreateBlockAboveSchedule: (Int, Int) -> Void
 
     @State private var hourHeight: CGFloat = 54
     @State private var pinchBaseHourHeight: CGFloat = 54
@@ -1419,6 +1440,8 @@ private struct ManageMePlannerCardView: View {
     @State private var multiSelectedIDs: Set<String> = []
     @State private var isGroupDragging: Bool = false
     @State private var groupDragDeltaMins: Int = 0
+    @State private var groupVisualDY: CGFloat = 0
+    @State private var draftBlockStart: Int? = nil
     @State private var activeBlockInteraction: Bool = false
     @State private var plannerIdleTask: Task<Void, Never>? = nil
     @State private var resizeSnapTask: Task<Void, Never>? = nil
@@ -1544,6 +1567,7 @@ private struct ManageMePlannerCardView: View {
                                 isMultiSelected: isMultiSelected,
                                 isGroupDraggingThis: isGroupDragging && isMultiSelected,
                                 groupDragDeltaMins: (isGroupDragging && isMultiSelected) ? groupDragDeltaMins : 0,
+                                groupVisualDY: (isGroupDragging && isMultiSelected) ? groupVisualDY : 0,
                                 onTapSelect: {
                                     if !isPlannerFocused {
                                         onFocusPlanner()
@@ -1564,17 +1588,21 @@ private struct ManageMePlannerCardView: View {
                                     multiSelectedIDs = [block.id]
                                     scheduleAutoSnap()
                                 },
-                                onGroupDragChanged: { rawDelta in
+                                onGroupDragChanged: { rawDY, rawDelta in
                                     let selectedBlocks = blocks.filter { multiSelectedIDs.contains($0.id) }
                                     guard !selectedBlocks.isEmpty else { return }
                                     let minStart = selectedBlocks.map(\.startMinutes).min() ?? 0
                                     let maxEnd = selectedBlocks.map { max($0.startMinutes + 10, $0.endMinutes) }.max() ?? 1440
                                     let clamped = max(-minStart, min(1440 - maxEnd, rawDelta))
+                                    let minDY = -CGFloat(minStart) * pxPerMin
+                                    let maxDY = CGFloat(1440 - maxEnd) * pxPerMin
+                                    let clampedDY = max(minDY, min(maxDY, rawDY))
                                     if !isGroupDragging {
                                         isGroupDragging = true
                                         activeBlockInteraction = true
                                         plannerIdleTask?.cancel()
                                     }
+                                    groupVisualDY = clampedDY
                                     if groupDragDeltaMins != clamped {
                                         groupDragDeltaMins = clamped
                                     }
@@ -1583,6 +1611,7 @@ private struct ManageMePlannerCardView: View {
                                     let delta = groupDragDeltaMins
                                     isGroupDragging = false
                                     groupDragDeltaMins = 0
+                                    groupVisualDY = 0
                                     activeBlockInteraction = false
                                     if delta != 0 {
                                         let updates: [(DayPlannerBlock, Int, Int)] = blocks
@@ -1621,6 +1650,36 @@ private struct ManageMePlannerCardView: View {
                                 }
                             )
                         }
+
+                        // Live 30-min draft block while long-pressing & dragging on empty timeline space
+                        if let draftStart = draftBlockStart {
+                            let draftEnd = draftStart + 30
+                            let draftH = max(28, 30 * pxPerMin - 2)
+                            let draftTop = CGFloat(draftStart) * pxPerMin + 1
+                            let draftLabel = "\(DayPlannerBlock.formatMinutes(draftStart))-\(DayPlannerBlock.formatMinutes(draftEnd))"
+                            Text(draftLabel)
+                                .font(.custom("Nunito-Light", size: 10))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.keisakuAccent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.leading, 10)
+                                .padding(.trailing, 7)
+                                .padding(.top, 6)
+                                .frame(width: trackWidth, height: draftH, alignment: .topLeading)
+                                .background(
+                                    Color(red: 24/255, green: 24/255, blue: 28/255).opacity(0.86),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
+                                )
+                                .scaleEffect(1.02)
+                                .shadow(color: Color.black.opacity(0.55), radius: 14, y: 8)
+                                .offset(x: trackLeft, y: draftTop)
+                                .zIndex(25)
+                                .allowsHitTesting(false)
+                        }
                     }
                     .allowsHitTesting(isPlannerFocused)
                 }
@@ -1636,6 +1695,35 @@ private struct ManageMePlannerCardView: View {
                     }
                     scheduleAutoSnap()
                 }
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.26, maximumDistance: 8)
+                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                        .onChanged { value in
+                            guard isPlannerFocused else { return }
+                            if case .second(true, let drag) = value, let y = drag?.location.y {
+                                let rawMins = (y / max(1, hourHeight)) * 60.0
+                                let snapped = Int((rawMins / 5.0).rounded()) * 5
+                                let clamped = max(0, min(1410, snapped))
+                                if draftBlockStart == nil {
+                                    selectedBlockID = nil
+                                    multiSelectedIDs.removeAll()
+                                    activeBlockInteraction = true
+                                    plannerIdleTask?.cancel()
+                                }
+                                if draftBlockStart != clamped {
+                                    draftBlockStart = clamped
+                                }
+                            }
+                        }
+                        .onEnded { _ in
+                            if let finalStart = draftBlockStart {
+                                draftBlockStart = nil
+                                activeBlockInteraction = false
+                                onCreateBlockAboveSchedule(finalStart, finalStart + 30)
+                                scheduleAutoSnap()
+                            }
+                        }
+                )
             }
             .onChange(of: isPlannerFocused) { _, _ in
                 if !isCollapsed {
@@ -1650,6 +1738,18 @@ private struct ManageMePlannerCardView: View {
             .onChange(of: zoomCommandTrigger) { _, _ in
                 hourHeight = min(130, max(28, hourHeight * zoomCommandFactor))
                 scheduleAutoSnap()
+            }
+            .onChange(of: dateKey) { _, _ in
+                selectedBlockID = nil
+                multiSelectedIDs.removeAll()
+                isGroupDragging = false
+                groupDragDeltaMins = 0
+                groupVisualDY = 0
+                draftBlockStart = nil
+            }
+            .onDisappear {
+                plannerIdleTask?.cancel()
+                resizeSnapTask?.cancel()
             }
 
             // Symmetric 28pt top & bottom fade to card background
@@ -1774,9 +1874,10 @@ private struct PlannerBlockCardView: View {
     let isMultiSelected: Bool
     let isGroupDraggingThis: Bool
     let groupDragDeltaMins: Int
+    let groupVisualDY: CGFloat
     let onTapSelect: () -> Void
     let onEnterMultiSelect: () -> Void
-    let onGroupDragChanged: (Int) -> Void
+    let onGroupDragChanged: (CGFloat, Int) -> Void
     let onGroupDragEnded: () -> Void
     let onDoubleTapOpenSource: () -> Void
     let onToggleComplete: () -> Void
@@ -1785,6 +1886,7 @@ private struct PlannerBlockCardView: View {
 
     @State private var liveStart: Int? = nil
     @State private var liveEnd: Int? = nil
+    @State private var liveVisualDY: CGFloat = 0
     @State private var isMoving: Bool = false
     @State private var isResizing: Bool = false
     @State private var didMoveDuringDrag: Bool = false
@@ -1808,39 +1910,52 @@ private struct PlannerBlockCardView: View {
     }
 
     var body: some View {
-        let topY = CGFloat(effectiveStart) * pxPerMin + 1
-        let blockH = max(24, CGFloat(effectiveEnd - effectiveStart) * pxPerMin - 2)
+        let baseTopY = CGFloat(effectiveStart) * pxPerMin + 1
+        let topY: CGFloat = {
+            if isMoving {
+                return max(1, min(1440 * pxPerMin - 28, CGFloat(block.startMinutes) * pxPerMin + 1 + liveVisualDY))
+            }
+            if isGroupDraggingThis {
+                return max(1, min(1440 * pxPerMin - 28, CGFloat(block.startMinutes) * pxPerMin + 1 + groupVisualDY))
+            }
+            return baseTopY
+        }()
+        let blockH = max(28, CGFloat(effectiveEnd - effectiveStart) * pxPerMin - 2)
         let isCompactRow = blockH < 42
-        let effectiveCornerR = min(14.0, blockH / 2.0)
-        let concentricInset = max(4.5, effectiveCornerR - 7.0)
+        let hideCompactTime = isCompactRow && block.colCount > 1 && !block.title.trimmingCharacters(in: .whitespaces).isEmpty
         let timeLabel = "\(DayPlannerBlock.formatMinutes(effectiveStart))-\(DayPlannerBlock.formatMinutes(effectiveEnd))"
         let showSourceSuffix = block.isExternal && !block.sourceTitle.isEmpty && block.title != block.sourceTitle
         let isVisuallyLifted = isMoving || isGroupDraggingThis
 
         return ZStack {
-            // Card body (concentric 14pt checkbox circle aligned to top-right / pill corner radius)
-            HStack(alignment: isCompactRow ? .center : .top, spacing: 6) {
-                if isCompactRow {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if !block.title.isEmpty {
-                            Text(block.title)
-                                .font(.custom("Nunito-Light", size: 12.5))
-                                .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuText)
-                                .strikethrough(block.isCompleted, color: Color.keisakuSub)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+            // Card body: Row 1 = [Title (+ inline time if compact single-col) | Concentric 14pt Checkbox];
+            // Row 2 (tall blocks) = full-width time label so narrow 3-column blocks never clip time behind checkbox!
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .top, spacing: 6) {
+                    if isCompactRow {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if !block.title.isEmpty {
+                                Text(block.title)
+                                    .font(.custom("Nunito-Light", size: 12.5))
+                                    .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuText)
+                                    .strikethrough(block.isCompleted, color: Color.keisakuSub)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            if !hideCompactTime {
+                                Text(timeLabel)
+                                    .font(.custom("Nunito-Light", size: 10))
+                                    .monospacedDigit()
+                                    .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuAccent)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
                         }
-                        Text(timeLabel)
-                            .font(.custom("Nunito-Light", size: 10))
-                            .monospacedDigit()
-                            .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuAccent)
-                            .fixedSize()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if !block.title.isEmpty {
-                            HStack(spacing: 4) {
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipped()
+                    } else {
+                        HStack(spacing: 4) {
+                            if !block.title.isEmpty {
                                 Text(block.title)
                                     .font(.custom("Nunito-Light", size: 12.5))
                                     .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuText)
@@ -1854,38 +1969,49 @@ private struct PlannerBlockCardView: View {
                                 }
                             }
                         }
-                        Text(timeLabel)
-                            .font(.custom("Nunito-Light", size: 10))
-                            .monospacedDigit()
-                            .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuAccent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipped()
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // Concentric 14pt checkbox circle — only shown when source markdown line has a checkbox (- [ ] / - [x])
+                    if block.isCheckbox {
+                        Button(action: onToggleComplete) {
+                            ZStack {
+                                if block.isCompleted {
+                                    Circle()
+                                        .fill(Color.keisakuAccent)
+                                        .frame(width: 14, height: 14)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(Color.keisakuCard)
+                                } else {
+                                    Circle()
+                                        .strokeBorder(Color.keisakuSub.opacity(0.6), lineWidth: 1.2)
+                                        .frame(width: 14, height: 14)
+                                }
+                            }
+                            .padding(.top, 1)
+                            .contentShape(Rectangle().inset(by: -6))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
 
-                // Concentric 14pt checkbox circle (filled accent circle + dark checkmark when checked)
-                Button(action: onToggleComplete) {
-                    ZStack {
-                        if block.isCompleted {
-                            Circle()
-                                .fill(Color.keisakuAccent)
-                                .frame(width: 14, height: 14)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(Color.keisakuCard)
-                        } else {
-                            Circle()
-                                .strokeBorder(Color.keisakuSub.opacity(0.6), lineWidth: 1.2)
-                                .frame(width: 14, height: 14)
-                        }
-                    }
-                    .contentShape(Rectangle().inset(by: -6))
+                if !isCompactRow {
+                    Text(timeLabel)
+                        .font(.custom("Nunito-Light", size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(block.isCompleted ? Color.keisakuSub : Color.keisakuAccent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.leading, block.colCount > 1 ? 7 : 10)
-            .padding(.trailing, concentricInset)
-            .padding(.vertical, isCompactRow ? 0 : concentricInset)
-            .frame(width: width, height: blockH, alignment: isCompactRow ? .center : .top)
+            .padding(.trailing, 7)
+            .padding(.top, 6)
+            .padding(.bottom, 6)
+            .frame(width: width, height: blockH, alignment: .top)
             .background(
                 isVisuallyLifted
                     ? Color(red: 24/255, green: 24/255, blue: 28/255).opacity(0.86)
@@ -1919,28 +2045,34 @@ private struct PlannerBlockCardView: View {
             .onTapGesture(count: 1) {
                 onTapSelect()
             }
-            .gesture(
-                LongPressGesture(minimumDuration: 0.26)
-                    .sequenced(before: DragGesture(minimumDistance: 0))
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.26, maximumDistance: 8)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                     .onChanged { value in
                         switch value {
                         case .second(true, let drag):
                             if isMultiSelected {
                                 let dy = drag?.translation.height ?? 0
-                                onGroupDragChanged(snap5(dy / pxPerMin))
+                                onGroupDragChanged(dy, snap5(dy / pxPerMin))
                             } else {
                                 if !isMoving {
                                     isMoving = true
                                     didMoveDuringDrag = false
+                                    liveVisualDY = 0
                                     onInteractionChanged(true)
                                 }
                                 if let dy = drag?.translation.height {
                                     if abs(dy) >= 4 { didMoveDuringDrag = true }
                                     let dur = max(10, block.endMinutes - block.startMinutes)
+                                    let minDY = -CGFloat(block.startMinutes) * pxPerMin
+                                    let maxDY = CGFloat(1440 - dur - block.startMinutes) * pxPerMin
+                                    liveVisualDY = max(minDY, min(maxDY, dy))
                                     let delta = snap5(dy / pxPerMin)
                                     let ns = max(0, min(1440 - dur, block.startMinutes + delta))
-                                    liveStart = ns
-                                    liveEnd = ns + dur
+                                    if liveStart != ns {
+                                        liveStart = ns
+                                        liveEnd = ns + dur
+                                    }
                                 }
                             }
                         default:
@@ -1956,6 +2088,7 @@ private struct PlannerBlockCardView: View {
                             let moved = didMoveDuringDrag
                             isMoving = false
                             didMoveDuringDrag = false
+                            liveVisualDY = 0
                             liveStart = nil
                             liveEnd = nil
                             onInteractionChanged(false)
@@ -1991,7 +2124,7 @@ private struct PlannerBlockCardView: View {
         }
         .contentShape(Rectangle())
         .gesture(
-            DragGesture(minimumDistance: 1)
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
                     if !isResizing {
                         isResizing = true
@@ -2315,8 +2448,10 @@ private struct InlinePropertyListEditor: View {
                                 .foregroundStyle(Color.keisakuText)
                         }
                         Button {
-                            items.remove(at: idx)
-                            onChange()
+                            if items.indices.contains(idx) {
+                                items.remove(at: idx)
+                                onChange()
+                            }
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8, weight: .light))

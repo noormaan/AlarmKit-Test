@@ -127,6 +127,8 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
 
         tv.foldedLines = foldedLines
         tv.text = text
+        context.coordinator.lastNoteKey = noteKey
+        context.coordinator.lastPushedText = text
         tv.restyleLivePreview()
         controller.textView = tv
         return tv
@@ -143,12 +145,21 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
             needsRestyle = true
         }
 
-        // Only push external changes (note switch, undo/redo, planner drag) — never clobber live typing
-        if uiView.text != text && !context.coordinator.isLocallyUpdating {
+        let noteChanged = context.coordinator.lastNoteKey != noteKey
+        if noteChanged {
+            context.coordinator.lastNoteKey = noteKey
+            context.coordinator.cancelPendingDebounce()
+            uiView.resetRestyleCache()
+        }
+
+        // Only push external changes (note switch, undo/redo, planner drag) — NEVER clobber active typing while first responder
+        let isExternalChange = noteChanged || (!uiView.isFirstResponder && uiView.text != text)
+        if isExternalChange {
             let savedSel = uiView.selectedRange
             uiView.text = text
+            context.coordinator.lastPushedText = text
             let maxLoc = (text as NSString).length
-            uiView.selectedRange = NSRange(location: min(savedSel.location, maxLoc), length: 0)
+            uiView.selectedRange = NSRange(location: noteChanged ? 0 : min(savedSel.location, maxLoc), length: 0)
             needsRestyle = true
         }
 
@@ -159,7 +170,8 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: LivePreviewTextView, context: Context) -> CGSize? {
-        let targetWidth = proposal.width ?? UIScreen.main.bounds.width - 64
+        let fallbackWidth = uiView.bounds.width > 10 ? uiView.bounds.width : 330
+        let targetWidth = proposal.width ?? fallbackWidth
         uiView.layoutManager.ensureLayout(for: uiView.textContainer)
         let fitted = uiView.sizeThatFits(CGSize(width: max(40, targetWidth), height: .greatestFiniteMagnitude))
         return CGSize(width: targetWidth, height: max(120, fitted.height))
@@ -169,11 +181,17 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ObsidianLivePreviewEditor
-        var isLocallyUpdating = false
+        var lastNoteKey: String = ""
+        var lastPushedText: String = ""
         private var debounceTask: Task<Void, Never>?
 
         init(parent: ObsidianLivePreviewEditor) {
             self.parent = parent
+        }
+
+        func cancelPendingDebounce() {
+            debounceTask?.cancel()
+            debounceTask = nil
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -183,32 +201,35 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
 
         func textViewDidEndEditing(_ textView: UITextView) {
             debounceTask?.cancel()
+            debounceTask = nil
             let final = textView.text ?? ""
-            isLocallyUpdating = true
+            lastPushedText = final
             parent.text = final
-            isLocallyUpdating = false
             parent.onContentCommitted(final, true)
             parent.onEditingChanged(false)
             (textView as? LivePreviewTextView)?.restyleLivePreview(forceUnfocused: true)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
+            guard textView.markedTextRange == nil else { return }
             (textView as? LivePreviewTextView)?.restyleLivePreview()
         }
 
         func textViewDidChange(_ textView: UITextView) {
             guard let liveTV = textView as? LivePreviewTextView else { return }
-            liveTV.restyleLivePreview()
+            // Never mutate textStorage attributes while iOS keyboard IME / autocorrect has active marked text
+            if liveTV.markedTextRange == nil {
+                liveTV.restyleLivePreview()
+            }
             liveTV.invalidateIntrinsicContentSize()
 
             let snapshot = liveTV.text ?? ""
             debounceTask?.cancel()
             debounceTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                try? await Task.sleep(nanoseconds: 400_000_000)
                 guard !Task.isCancelled, let self else { return }
-                self.isLocallyUpdating = true
+                self.lastPushedText = snapshot
                 self.parent.text = snapshot
-                self.isLocallyUpdating = false
                 self.parent.onContentCommitted(snapshot, false)
             }
         }
@@ -262,9 +283,9 @@ struct ObsidianLivePreviewEditor: UIViewRepresentable {
 
         func handleProgrammaticChange(_ newText: String, immediateSave: Bool) {
             debounceTask?.cancel()
-            isLocallyUpdating = true
+            debounceTask = nil
+            lastPushedText = newText
             parent.text = newText
-            isLocallyUpdating = false
             parent.onContentCommitted(newText, immediateSave)
         }
     }
@@ -621,8 +642,15 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
         return lastChild > idx ? lastChild : nil
     }
 
+    func resetRestyleCache() {
+        lastStyledText = ""
+        lastStyledSelection = NSRange(location: NSNotFound, length: 0)
+    }
+
     func restyleLivePreview(forceUnfocused: Bool = false) {
         guard !isStyling else { return }
+        // Never mutate textStorage attributes while iOS keyboard composition / autocorrect has active marked text
+        guard forceUnfocused || markedTextRange == nil else { return }
 
         let fullString = text ?? ""
         let effectivelyFocused = forceUnfocused ? false : isFirstResponder
@@ -649,6 +677,7 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
         var newFoldables: [FoldableLineRegion] = []
 
         let defaultPara = NSMutableParagraphStyle()
+        defaultPara.minimumLineHeight = Self.baseFont.lineHeight
         defaultPara.lineSpacing = 4.5
         defaultPara.paragraphSpacing = 5
 
@@ -797,10 +826,11 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
                 if cursorTouches(tokenRange, isFocused: effectivelyFocused) {
                     textStorage.addAttribute(.foregroundColor, value: Self.subColor, range: tokenRange)
                 } else {
-                    // Match exact 26pt leading column width of checkbox so bullet text & checkbox text align dead-on
+                    // Match exact ~26pt leading column width of checkbox using kern instead of an oversized font
                     textStorage.addAttributes([
                         .foregroundColor: UIColor.clear,
-                        .font: UIFont.monospacedSystemFont(ofSize: 21.5, weight: .regular)
+                        .font: UIFont.monospacedSystemFont(ofSize: 7.2, weight: .regular),
+                        .kern: 8.7
                     ], range: tokenRange)
                     newGlyphs.append(DrawnGlyph(tokenRange: tokenRange, kind: .bullet))
                 }
@@ -893,6 +923,14 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
         }
 
         textStorage.endEditing()
+        if effectivelyFocused && selectedRange != currentSel && NSMaxRange(currentSel) <= (text as NSString).length {
+            selectedRange = currentSel
+        }
+        typingAttributes = [
+            .font: Self.baseFont,
+            .foregroundColor: Self.textColor,
+            .paragraphStyle: defaultPara
+        ]
         drawnGlyphs = newGlyphs
         wikilinkRegions = newLinks
         foldableRegions = newFoldables
@@ -927,6 +965,27 @@ final class LivePreviewTextView: UITextView, UIGestureRecognizerDelegate {
         guard range.length > 0, NSMaxRange(range) <= (text as NSString).length else { return .zero }
         let lastRange = NSRange(location: NSMaxRange(range) - 1, length: 1)
         return visualRect(for: lastRange)
+    }
+
+    override func caretRect(for position: UITextPosition) -> CGRect {
+        var rect = super.caretRect(for: position)
+        let idx = offset(from: beginningOfDocument, to: position)
+        let nsLen = (text as NSString).length
+        var targetFont = Self.baseFont
+        if nsLen > 0 {
+            let probeIdx = min(max(0, idx > 0 ? idx - 1 : 0), nsLen - 1)
+            if let attrFont = textStorage.attribute(.font, at: probeIdx, effectiveRange: nil) as? UIFont,
+               attrFont.pointSize >= 12.0 {
+                targetFont = attrFont
+            }
+        }
+        let idealH = ceil(targetFont.lineHeight)
+        if rect.height > idealH + 1 {
+            let delta = rect.height - idealH
+            rect.origin.y += delta * 0.25
+            rect.size.height = idealH
+        }
+        return rect
     }
 
     override func draw(_ rect: CGRect) {

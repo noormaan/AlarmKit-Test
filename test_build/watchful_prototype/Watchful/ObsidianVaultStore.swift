@@ -1349,6 +1349,36 @@ final class ObsidianVaultStore: ObservableObject {
         }
     }
 
+    /// Inserts a newly dropped 30-min timeline block right above the `## Schedule` heading in the active planner daily note.
+    func insertTimeBlockAboveSchedule(startMinutes: Int, endMinutes: Int) {
+        let newLine = "\(DayPlannerBlock.formatMinutes(startMinutes))-\(DayPlannerBlock.formatMinutes(endMinutes)) "
+
+        func insertLine(in body: String) -> String {
+            var lines = body.components(separatedBy: "\n")
+            if let schedIdx = lines.firstIndex(where: {
+                $0.trimmingCharacters(in: .whitespaces).range(of: #"^#{1,3}\s+schedule\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+            }) {
+                var insertAt = schedIdx
+                if insertAt > 0 && lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty {
+                    insertAt -= 1
+                }
+                lines.insert(newLine, at: insertAt)
+            } else {
+                lines.insert(newLine, at: 0)
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        if plannerDailyDocument.relativePath == document.relativePath {
+            document.body = insertLine(in: document.body)
+            saveCurrentNoteImmediately()
+        } else {
+            plannerDailyDocument.body = insertLine(in: plannerDailyDocument.body)
+            _ = writeFile(relativePath: plannerDailyDocument.relativePath, content: plannerDailyDocument.serialize())
+            refreshVaultIndex()
+        }
+    }
+
     private func mutateLine(in relativePath: String, at lineIndex: Int, transform: (String) -> String) {
         if relativePath == document.relativePath {
             var lines = document.body.components(separatedBy: "\n")

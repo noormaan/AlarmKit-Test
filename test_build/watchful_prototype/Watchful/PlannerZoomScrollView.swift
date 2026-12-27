@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+final class PlannerUIScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        true
+    }
+}
+
 /// Native UIScrollView + UIPinchGestureRecognizer host for the 24-hour Day Planner.
 /// Provides photo-style pinch-to-zoom anchored to the exact 2-finger midpoint,
 /// symmetric 28pt top/bottom content insets, and reliable UIScrollViewDelegate hooks for 5s auto-snap.
@@ -20,16 +26,21 @@ struct PlannerZoomScrollView<Content: View>: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIScrollView {
-        let scrollView = UIScrollView()
+        let scrollView = PlannerUIScrollView()
         scrollView.backgroundColor = .clear
         scrollView.showsVerticalScrollIndicator = false
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceVertical = true
+        scrollView.delaysContentTouches = false
+        scrollView.canCancelContentTouches = true
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.contentInset = UIEdgeInsets(top: edgeInset, left: 0, bottom: edgeInset, right: 0)
         scrollView.delegate = context.coordinator
 
         let host = UIHostingController(rootView: content())
+        if #available(iOS 16.4, *) {
+            host.safeAreaRegions = []
+        }
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = true
         scrollView.addSubview(host.view)
