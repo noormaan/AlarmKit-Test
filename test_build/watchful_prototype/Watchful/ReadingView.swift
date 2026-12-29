@@ -8,6 +8,21 @@ struct ReadingView: View {
     let topSafeAreaInset: CGFloat
     let bottomScrollMargin: CGFloat
     let onBackToMenu: () -> Void
+    @ObservedObject var learningController: UnifiedLearningController
+
+    init(
+        referenceCombinedHeight: CGFloat,
+        topSafeAreaInset: CGFloat,
+        bottomScrollMargin: CGFloat,
+        onBackToMenu: @escaping () -> Void,
+        learningController: UnifiedLearningController? = nil
+    ) {
+        self.referenceCombinedHeight = referenceCombinedHeight
+        self.topSafeAreaInset = topSafeAreaInset
+        self.bottomScrollMargin = bottomScrollMargin
+        self.onBackToMenu = onBackToMenu
+        self._learningController = ObservedObject(wrappedValue: learningController ?? UnifiedLearningController())
+    }
 
     private enum Screen: Equatable {
         case home
@@ -123,6 +138,93 @@ struct ReadingView: View {
         }
         .onDisappear {
             narrator.stop()
+        }
+        .onChange(of: learningController.commandToken) { _, _ in
+            guard let cmd = learningController.pendingCommand else { return }
+            handleUnifiedLearningCommand(cmd)
+        }
+    }
+
+    private func handleUnifiedLearningCommand(_ command: UnifiedLearningController.Command) {
+        let curatedBooks = ReadingCatalog.curatedBooks
+        let safeIdx = curatedBooks.isEmpty ? 0 : (curatedIndex % curatedBooks.count)
+        let defaultSelection = ReadingSelection(
+            kind: .curated,
+            title: "Books",
+            subtitle: "\(curatedBooks.count) books",
+            books: curatedBooks,
+            initialBookIndex: safeIdx
+        )
+
+        switch command {
+        case .back:
+            navigateBack()
+
+        case .library:
+            isInputFocused = false
+            narrator.stop()
+            wikiHistory = []
+            detailReturnWiki = nil
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                screen = .home
+            }
+
+        case .chapters:
+            switch screen {
+            case .home:
+                openDetail(defaultSelection)
+            case .wiki(let target):
+                let books = target.books.isEmpty ? curatedBooks : target.books
+                let bIdx = books.isEmpty ? 0 : (wikiBookIndex % books.count)
+                openDetail(
+                    ReadingSelection(
+                        kind: target.kind == .path ? .path : .master,
+                        title: target.name,
+                        subtitle: "\(books.count) books",
+                        books: books,
+                        initialBookIndex: bIdx
+                    ),
+                    returnWiki: target
+                )
+            case .detail:
+                break
+            case .summarise(_, let parent), .study(_, let parent):
+                isInputFocused = false
+                narrator.stop()
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+                    screen = .detail(parent)
+                }
+            }
+
+        case .audio:
+            switch screen {
+            case .study:
+                narrator.togglePlayPause()
+            case .detail(let selection):
+                if !selection.books.isEmpty {
+                    let book = selection.books[detailBookIndex % selection.books.count]
+                    openStudy(book: book, parent: selection)
+                }
+            case .summarise(let book, let parent):
+                openStudy(book: book, parent: parent)
+            case .wiki(let target):
+                let books = target.books.isEmpty ? curatedBooks : target.books
+                if !books.isEmpty {
+                    let bIdx = wikiBookIndex % books.count
+                    let sel = ReadingSelection(
+                        kind: target.kind == .path ? .path : .master,
+                        title: target.name,
+                        subtitle: "\(books.count) books",
+                        books: books,
+                        initialBookIndex: bIdx
+                    )
+                    openStudy(book: books[bIdx], parent: sel)
+                }
+            case .home:
+                if !curatedBooks.isEmpty {
+                    openStudy(book: curatedBooks[safeIdx], parent: defaultSelection)
+                }
+            }
         }
     }
 

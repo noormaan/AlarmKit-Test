@@ -17,19 +17,11 @@ struct ContentView: View {
     @State private var minutes = 1
     @State private var seconds = 0
 
-    private enum AppTab {
-        case zazen
-        case zen
-    }
-
-    private enum MenuSection {
-        case reading
-    }
-
-    // Navigation & layout tracking
-    @State private var selectedTab: AppTab = .zazen
-    @State private var isMenuOpen: Bool = false
-    @State private var activeMenuSection: MenuSection? = nil
+    // Unified Navigation & layout tracking (Keisaku × ManageMe as one app)
+    @State private var activeScreen: UnifiedAppScreen = .zazen
+    @State private var activePracticeMode: UnifiedPracticeMode = .zazen
+    @State private var isLearningRadialOpen: Bool = false
+    @StateObject private var learningController = UnifiedLearningController()
     @State private var tabTransitionEdge: Edge = .trailing
     @State private var intervalSectionHeight: CGFloat = 0
     @State private var zazenCombinedHeight: CGFloat = 636
@@ -89,7 +81,86 @@ struct ContentView: View {
 
     /// 10-second OLED blackout is active ONLY on the Zazen screen; all other screens stay awake.
     private var isOnZazenScreen: Bool {
-        selectedTab == .zazen && !isMenuOpen && activeMenuSection == nil && !anySheetPresented
+        activeScreen == .zazen && !anySheetPresented
+    }
+
+    private var isActivePracticeRunning: Bool {
+        switch activePracticeMode {
+        case .zazen:
+            return engine.state != .idle
+        case .zen:
+            return zen.isEnabled
+        }
+    }
+
+    private var activePracticeActionLabel: String {
+        switch activePracticeMode {
+        case .zazen:
+            return engine.state == .idle ? "Start" : "Stop"
+        case .zen:
+            if !zen.isEnabled { return "Start" }
+            let isZenPaused = zen.pausedForZazen || zen.isTemporarilyPaused
+            return isZenPaused ? "Paused" : "Stop"
+        }
+    }
+
+    private var isActivePracticeStartDisabled: Bool {
+        switch activePracticeMode {
+        case .zazen:
+            return engine.state == .idle && !canStartZazen
+        case .zen:
+            return false
+        }
+    }
+
+    private func toggleActivePracticeSession() {
+        let feedback = UIImpactFeedbackGenerator(style: .medium)
+        feedback.impactOccurred()
+
+        switch activePracticeMode {
+        case .zazen:
+            if engine.state == .idle {
+                guard canStartZazen else { return }
+                zen.pauseForZazen()
+                let config = ZazenSessionConfig(
+                    intervalEnabled: intervalEnabled && interval > 0,
+                    intervalSeconds: max(1, interval),
+                    intervalCues: intervalStore.cues,
+                    intervalCueDuration: intervalStore.duration,
+                    intervalCueGap: intervalStore.gap,
+                    intervalSharpness: Cue.defaultSharpness,
+                    intervalOutputMode: intervalStore.outputMode,
+                    intervalSoundIDs: intervalStore.selectedSoundIDs,
+                    objectEnabled: objectEnabled,
+                    objectCues: objectStore.cues,
+                    objectCueDuration: objectStore.duration,
+                    objectCueGap: objectStore.gap,
+                    objectIsSmooth: objectStore.isSmooth,
+                    objectOutputMode: objectStore.outputMode,
+                    objectSoundIDs: objectStore.selectedSoundIDs
+                )
+                engine.start(config: config)
+            } else {
+                engine.stop()
+                Task { await zen.resumeFromZazen() }
+            }
+
+        case .zen:
+            if !zen.isEnabled {
+                Task { await zen.setEnabled(true) }
+            } else {
+                let isZenPaused = zen.pausedForZazen || zen.isTemporarilyPaused
+                Task {
+                    if isZenPaused {
+                        if !zen.pausedForZazen {
+                            await zen.resumeNow()
+                        }
+                    } else {
+                        await zen.setEnabled(false)
+                    }
+                }
+            }
+        }
     }
 
     private var intervalPlayStart: Date? {
@@ -152,126 +223,163 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Custom Bottom Dock Navigation (Circular Zazen | Wiper + Start/Stop Pill | Circular Zen)
+    // MARK: - Unified Keisaku × ManageMe Navigation Shell (Option 1: 50pt Nav Bar, 30pt Bottom Pad)
 
     private var dockClearanceMargin: CGFloat {
-        // Dock (50) + bottom pad (30) + wiper & gap (26) + resting gap above wiper (14)
-        KeisakuStyle.dockHeight + 30 + 26 + KeisakuStyle.cardGap
+        // Dock (50) + bottom pad (30) + resting gap (16)
+        KeisakuStyle.dockHeight + 30 + 16
     }
 
-    private func switchTab(to tab: AppTab) {
-        if isMenuOpen {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                isMenuOpen = false
-                selectedTab = tab
-            }
-            return
+    private func openScreen(_ target: UnifiedAppScreen) {
+        if isLearningRadialOpen {
+            isLearningRadialOpen = false
         }
-        guard tab != selectedTab else { return }
-        tabTransitionEdge = (tab == .zen) ? .trailing : .leading
+        if target == .zazen || target == .zen {
+            if activeScreen == .zazen && target == .zen {
+                tabTransitionEdge = .trailing
+            } else if activeScreen == .zen && target == .zazen {
+                tabTransitionEdge = .leading
+            }
+            activePracticeMode = (target == .zazen ? .zazen : .zen)
+        }
+        guard target != activeScreen else { return }
         let feedback = UISelectionFeedbackGenerator()
         feedback.selectionChanged()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-            selectedTab = tab
+            activeScreen = target
         }
     }
 
-    private func setMenuOpen(_ open: Bool) {
-        guard isMenuOpen != open else { return }
-        let feedback = UIImpactFeedbackGenerator(style: .light)
-        feedback.impactOccurred()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-            if !open { activeMenuSection = nil }
-            isMenuOpen = open
-        }
+    private func selectPracticeMode(_ mode: UnifiedPracticeMode) {
+        activePracticeMode = mode
+        openScreen(mode == .zazen ? .zazen : .zen)
     }
 
     private var tabRoot: some View {
         GeometryReader { rootProxy in
             ZStack(alignment: .bottom) {
                 Group {
-                    if isMenuOpen {
-                        if activeMenuSection == .reading {
-                            ReadingView(
-                                referenceCombinedHeight: zazenCombinedHeight,
-                                topSafeAreaInset: rootProxy.safeAreaInsets.top,
-                                bottomScrollMargin: dockClearanceMargin,
-                                onBackToMenu: {
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                                        activeMenuSection = nil
-                                    }
-                                }
+                    switch activeScreen {
+                    case .zazen:
+                        zazenTab
+                            .transition(
+                                .asymmetric(
+                                    insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
+                                    removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                                )
                             )
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                        } else {
-                            MenuBentoView(
-                                intervalEnabled: $intervalEnabled,
-                                objectEnabled: $objectEnabled,
-                                isSessionRunning: engine.state != .idle,
-                                minutes: minutes,
-                                seconds: seconds,
-                                intervalStore: intervalStore,
-                                objectStore: objectStore,
-                                referenceCombinedHeight: zazenCombinedHeight,
-                                topSafeAreaInset: rootProxy.safeAreaInsets.top,
-                                bottomScrollMargin: dockClearanceMargin,
-                                onOpenIntervalPatterns: { showIntervalPatterns = true },
-                                onOpenObjectPatterns: { showObjectPatterns = true },
-                                onOpenReading: {
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                                        activeMenuSection = .reading
-                                    }
-                                },
-                                onDismissMenu: { setMenuOpen(false) },
-                                onReturnToLauncher: onReturnToLauncher
+
+                    case .zen:
+                        zenTab
+                            .transition(
+                                .asymmetric(
+                                    insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
+                                    removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
+                                )
                             )
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                    } else {
-                        ZStack {
-                            if selectedTab == .zazen {
-                                zazenTab
-                                    .transition(
-                                        .asymmetric(
-                                            insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
-                                            removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
-                                        )
-                                    )
-                            } else {
-                                zenTab
-                                    .transition(
-                                        .asymmetric(
-                                            insertion: .move(edge: tabTransitionEdge).combined(with: .opacity),
-                                            removal: .move(edge: tabTransitionEdge == .trailing ? .leading : .trailing).combined(with: .opacity)
-                                        )
-                                    )
-                            }
-                        }
-                        .transition(.move(edge: .top).combined(with: .opacity))
+
+                    case .menu:
+                        MenuBentoView(
+                            intervalEnabled: $intervalEnabled,
+                            objectEnabled: $objectEnabled,
+                            isSessionRunning: engine.state != .idle,
+                            minutes: minutes,
+                            seconds: seconds,
+                            intervalStore: intervalStore,
+                            objectStore: objectStore,
+                            referenceCombinedHeight: zazenCombinedHeight,
+                            topSafeAreaInset: rootProxy.safeAreaInsets.top,
+                            bottomScrollMargin: dockClearanceMargin,
+                            onOpenIntervalPatterns: { showIntervalPatterns = true },
+                            onOpenObjectPatterns: { showObjectPatterns = true },
+                            onOpenReading: { openScreen(.learning) },
+                            onDismissMenu: { openScreen(activePracticeMode == .zazen ? .zazen : .zen) },
+                            onReturnToLauncher: onReturnToLauncher
+                        )
+                        .transition(.opacity)
+
+                    case .learning:
+                        ReadingView(
+                            referenceCombinedHeight: zazenCombinedHeight,
+                            topSafeAreaInset: rootProxy.safeAreaInsets.top,
+                            bottomScrollMargin: dockClearanceMargin,
+                            onBackToMenu: { openScreen(.menu) },
+                            learningController: learningController
+                        )
+                        .transition(.opacity)
+
+                    case .notes:
+                        ManageMeAppView(
+                            onReturnToLauncher: { openScreen(.menu) },
+                            isUnifiedEmbedded: true,
+                            isPracticeRunning: isActivePracticeRunning,
+                            isPracticeStartDisabled: isActivePracticeStartDisabled,
+                            onTogglePractice: { toggleActivePracticeSession() },
+                            onOpenMenu: { openScreen(.menu) }
+                        )
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 36)
                         .onEnded { value in
-                            guard !isMenuOpen, !KeisakuHorizontalSwipeLock.isLocked else { return }
+                            guard (activeScreen == .zazen || activeScreen == .zen), !KeisakuHorizontalSwipeLock.isLocked else { return }
                             let dx = value.translation.width
                             let dy = value.translation.height
                             guard abs(dx) > 48, abs(dx) > abs(dy) * 1.4 else { return }
-                            if dx < 0 && selectedTab == .zazen {
-                                switchTab(to: .zen)
-                            } else if dx > 0 && selectedTab == .zen {
-                                switchTab(to: .zazen)
+                            if dx < 0 && activeScreen == .zazen {
+                                openScreen(.zen)
+                            } else if dx > 0 && activeScreen == .zen {
+                                openScreen(.zazen)
                             }
                         }
                 )
 
-                // Bottom scroll fade from top of wiper all the way to the physical bottom edge of the canvas
-                bottomNavigationGradient(bottomInset: rootProxy.safeAreaInsets.bottom)
+                // ManageMe Notes hosts its own synchronized Mode B sub-screen nav bar so keyboard writing hides it seamlessly
+                if activeScreen != .notes {
+                    bottomNavigationGradient(bottomInset: rootProxy.safeAreaInsets.bottom)
 
-                customBottomDock
-                    .ignoresSafeArea(.container, edges: .bottom)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                    if activeScreen == .learning && isLearningRadialOpen {
+                        Color.black.opacity(0.001)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    isLearningRadialOpen = false
+                                }
+                            }
+                            .zIndex(50)
+
+                        VStack {
+                            Spacer()
+                            HStack {
+                                UnifiedBackForwardStackPopup { action in
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        isLearningRadialOpen = false
+                                    }
+                                    switch action {
+                                    case .menu:
+                                        openScreen(.menu)
+                                    case .back:
+                                        learningController.send(.back)
+                                    case .forward:
+                                        learningController.send(.chapters)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(.leading, KeisakuStyle.sideMargin + 10)
+                            .padding(.bottom, 30 + KeisakuStyle.dockHeight + 10)
+                        }
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .zIndex(60)
+                    }
+
+                    unifiedBottomNavBar
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                        .zIndex(55)
+                }
             }
             .background(Color.keisakuBackground.ignoresSafeArea())
         }
@@ -283,14 +391,14 @@ struct ContentView: View {
             LinearGradient(
                 stops: [
                     .init(color: Color.keisakuBackground.opacity(0.0), location: 0.0),
-                    .init(color: Color.keisakuBackground.opacity(0.68), location: 0.24),
-                    .init(color: Color.keisakuBackground.opacity(0.96), location: 0.48),
+                    .init(color: Color.keisakuBackground.opacity(0.72), location: 0.28),
+                    .init(color: Color.keisakuBackground.opacity(0.96), location: 0.56),
                     .init(color: Color.keisakuBackground.opacity(1.0), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 30 + dockButtonSize + 27)
+            .frame(height: 30 + KeisakuStyle.dockHeight + 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea(edges: .bottom)
@@ -298,100 +406,41 @@ struct ContentView: View {
         .allowsHitTesting(false)
     }
 
-    private let dockButtonSize: CGFloat = KeisakuStyle.dockHeight
-
-    private var customBottomDock: some View {
-        HStack(alignment: .bottom, spacing: KeisakuStyle.dockGap) {
-            dockTabCircle(tab: .zazen, title: "Zazen") {
-                ZazenDockIcon()
-            }
-
-            VStack(spacing: 6) {
-                menuDockWiper
-
-                Group {
-                    if selectedTab == .zazen {
-                        zazenPrimaryActionButton
-                    } else {
-                        zenPrimaryActionButton
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: dockButtonSize, maxHeight: dockButtonSize)
-            }
-            .frame(maxWidth: .infinity)
-
-            dockTabCircle(tab: .zen, title: "Zen") {
-                ZenDockIcon()
+    @ViewBuilder
+    private var unifiedBottomNavBar: some View {
+        Group {
+            if activeScreen == .learning {
+                UnifiedLearningNavBar(
+                    isRadialOpen: $isLearningRadialOpen,
+                    isSessionRunning: isActivePracticeRunning,
+                    isStartDisabled: isActivePracticeStartDisabled,
+                    onTapLibrary: { learningController.send(.library) },
+                    onTapChapters: { learningController.send(.chapters) },
+                    onTapAudio: { learningController.send(.audio) },
+                    onToggleStartStop: { toggleActivePracticeSession() }
+                )
+            } else {
+                UnifiedDefaultNavBar(
+                    activeScreen: activeScreen,
+                    activePracticeMode: activePracticeMode,
+                    actionLabel: activePracticeActionLabel,
+                    isActionDisabled: isActivePracticeStartDisabled,
+                    onTapMenu: {
+                        if activeScreen == .menu {
+                            openScreen(activePracticeMode == .zazen ? .zazen : .zen)
+                        } else {
+                            openScreen(.menu)
+                        }
+                    },
+                    onTapNotes: { openScreen(.notes) },
+                    onSelectPracticeMode: { mode in selectPracticeMode(mode) },
+                    onToggleStartStop: { toggleActivePracticeSession() }
+                )
             }
         }
         .padding(.horizontal, KeisakuStyle.sideMargin)
         .padding(.top, 4)
         .padding(.bottom, 30)
-    }
-
-    private var menuDockWiper: some View {
-        let label = isMenuOpen
-            ? (selectedTab == .zazen ? "Swipe down for Zazen" : "Swipe down for Zen")
-            : "Swipe up for Menu"
-
-        return HStack(spacing: 5) {
-            Text(label)
-                .keisakuFont(10.5)
-            KeisakuChevron(color: .keisakuSub, rotated: !isMenuOpen)
-        }
-        .foregroundStyle(Color.keisakuSub)
-        .padding(.vertical, 4)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            setMenuOpen(!isMenuOpen)
-        }
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 12)
-                .onEnded { value in
-                    let dy = value.translation.height
-                    if !isMenuOpen && dy < -18 {
-                        setMenuOpen(true)
-                    } else if isMenuOpen && dy > 18 {
-                        setMenuOpen(false)
-                    }
-                }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private func dockTabCircle<Icon: View>(tab: AppTab, title: String, @ViewBuilder icon: () -> Icon) -> some View {
-        let isActive = selectedTab == tab
-        return Button {
-            switchTab(to: tab)
-        } label: {
-            VStack(spacing: 1.5) {
-                icon()
-                Text(title)
-                    .keisakuFont(9.5, weight: .light, fixed: true)
-            }
-            .foregroundStyle(isActive ? Color.keisakuAccent : Color.keisakuSub)
-            .frame(width: dockButtonSize, height: dockButtonSize)
-            .background(
-                isActive
-                    ? Color(red: 30/255, green: 26/255, blue: 20/255).opacity(0.90)
-                    : Color(red: 18/255, green: 18/255, blue: 20/255).opacity(0.88),
-                in: Circle()
-            )
-            .overlay(
-                Circle()
-                    .strokeBorder(
-                        isActive ? Color.keisakuAccent : Color.keisakuStrokeMuted,
-                        lineWidth: KeisakuStyle.strokeWidth
-                    )
-            )
-            .shadow(color: .black.opacity(0.50), radius: 13, y: 6)
-        }
-        .buttonStyle(.plain)
-        .contentShape(Circle())
     }
 
     // MARK: - Tab 1: Zazen (Strikes + Object)
@@ -629,67 +678,6 @@ struct ContentView: View {
             .animation(.easeInOut(duration: 0.2), value: isOff)
     }
 
-    @ViewBuilder
-    private var zazenPrimaryActionButton: some View {
-        if engine.state == .idle {
-            Button {
-                zen.pauseForZazen()
-                let config = ZazenSessionConfig(
-                    intervalEnabled: intervalEnabled && interval > 0,
-                    intervalSeconds: max(1, interval),
-                    intervalCues: intervalStore.cues,
-                    intervalCueDuration: intervalStore.duration,
-                    intervalCueGap: intervalStore.gap,
-                    intervalSharpness: Cue.defaultSharpness,
-                    intervalOutputMode: intervalStore.outputMode,
-                    intervalSoundIDs: intervalStore.selectedSoundIDs,
-                    objectEnabled: objectEnabled,
-                    objectCues: objectStore.cues,
-                    objectCueDuration: objectStore.duration,
-                    objectCueGap: objectStore.gap,
-                    objectIsSmooth: objectStore.isSmooth,
-                    objectOutputMode: objectStore.outputMode,
-                    objectSoundIDs: objectStore.selectedSoundIDs
-                )
-                engine.start(config: config)
-            } label: {
-                Text("Start")
-                    .keisakuFont(17, weight: .medium, fixed: true)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(
-                        Color.keisakuAccent.opacity(canStartZazen ? 1.0 : 0.35),
-                        in: Capsule()
-                    )
-                    .shadow(color: .black.opacity(0.48), radius: 13, y: 6)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Capsule())
-            .disabled(!canStartZazen)
-        } else {
-            Button {
-                engine.stop()
-                Task { await zen.resumeFromZazen() }
-            } label: {
-                Text("Stop")
-                    .keisakuFont(17, weight: .medium, fixed: true)
-                    .foregroundStyle(Color.keisakuAccent)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(
-                        Color(red: 18/255, green: 18/255, blue: 20/255).opacity(0.92),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
-                    )
-                    .shadow(color: .black.opacity(0.48), radius: 13, y: 6)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Capsule())
-        }
-    }
-
     // MARK: - Object Controls (inside Zazen Section)
 
     private var objectControlsView: some View {
@@ -924,54 +912,6 @@ struct ContentView: View {
             .overlay(alignment: .top) {
                 topStatusBarGradient(topInset: proxy.safeAreaInsets.top)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var zenPrimaryActionButton: some View {
-        let isZenPaused = zen.isEnabled && (zen.pausedForZazen || zen.isTemporarilyPaused)
-
-        if !zen.isEnabled {
-            Button {
-                Task { await zen.setEnabled(true) }
-            } label: {
-                Text("Start")
-                    .keisakuFont(17, weight: .medium, fixed: true)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.keisakuAccent, in: Capsule())
-                    .shadow(color: .black.opacity(0.48), radius: 13, y: 6)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Capsule())
-        } else {
-            Button {
-                Task {
-                    if isZenPaused {
-                        if !zen.pausedForZazen {
-                            await zen.resumeNow()
-                        }
-                    } else {
-                        await zen.setEnabled(false)
-                    }
-                }
-            } label: {
-                Text(isZenPaused ? "Paused" : "Stop")
-                    .keisakuFont(17, weight: .medium, fixed: true)
-                    .foregroundStyle(Color.keisakuAccent)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(
-                        Color(red: 18/255, green: 18/255, blue: 20/255).opacity(0.92),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.keisakuAccent, lineWidth: KeisakuStyle.strokeWidth)
-                    )
-                    .shadow(color: .black.opacity(0.48), radius: 13, y: 6)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Capsule())
         }
     }
 

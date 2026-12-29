@@ -24,6 +24,11 @@ private enum MarkdownLineRegex {
 
 struct ManageMeAppView: View {
     let onReturnToLauncher: () -> Void
+    var isUnifiedEmbedded: Bool = false
+    var isPracticeRunning: Bool = false
+    var isPracticeStartDisabled: Bool = false
+    var onTogglePractice: (() -> Void)? = nil
+    var onOpenMenu: (() -> Void)? = nil
 
     @StateObject private var vault = ObsidianVaultStore.shared
     @StateObject private var plannerAlarms = DayPlannerAlarmManager.shared
@@ -68,6 +73,7 @@ struct ManageMeAppView: View {
     @State private var navMode: NavPaletteMode = .normal
     @State private var navQuery: String = ""
     @FocusState private var isNavInputFocused: Bool
+    @State private var showBackForwardStack: Bool = false
 
     // Top-right ManageMe Menu Sheet & iCloud Folder Picker
     @State private var showMenuSheet: Bool = false
@@ -181,6 +187,50 @@ struct ManageMeAppView: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .animation(.easeInOut(duration: 0.24), value: hideBottomNavForWriting)
 
+            // Floating 3-Button Vertical Stacked Nav Popup above Slot 1 (Menu Top / Forward Mid / Back Bottom)
+            if isUnifiedEmbedded && showBackForwardStack && !hideBottomNavForWriting && navMode == .normal {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showBackForwardStack = false
+                        }
+                    }
+                    .zIndex(70)
+
+                VStack {
+                    Spacer()
+                    HStack {
+                        UnifiedBackForwardStackPopup { action in
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showBackForwardStack = false
+                            }
+                            switch action {
+                            case .menu:
+                                editorController.dismissKeyboard()
+                                exitNavMode()
+                                (onOpenMenu ?? onReturnToLauncher)()
+                            case .forward:
+                                vault.goForward()
+                            case .back:
+                                if vault.canGoBack {
+                                    vault.goBack()
+                                } else {
+                                    editorController.dismissKeyboard()
+                                    exitNavMode()
+                                    (onOpenMenu ?? onReturnToLauncher)()
+                                }
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.leading, 26)
+                    .padding(.bottom, 30 + KeisakuStyle.dockHeight + 10)
+                }
+                .ignoresSafeArea(.container, edges: .bottom)
+                .zIndex(75)
+            }
+
             // Floating Keisaku Calendar Date Picker Popup (left-aligned flush with containers)
             if showDatePickerPopover {
                 Color.black.opacity(0.001)
@@ -234,6 +284,7 @@ struct ManageMeAppView: View {
             ManageMeMenuSheet(
                 vault: vault,
                 plannerAlarms: plannerAlarms,
+                isUnifiedEmbedded: isUnifiedEmbedded,
                 onPickVaultFolder: {
                     showMenuSheet = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
@@ -243,7 +294,7 @@ struct ManageMeAppView: View {
                 onReturnToLauncher: {
                     showMenuSheet = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        onReturnToLauncher()
+                        (onOpenMenu ?? onReturnToLauncher)()
                     }
                 }
             )
@@ -2026,67 +2077,136 @@ struct ManageMeAppView: View {
         }
     }
 
-    // MARK: - Obsidian-Style Bottom Navigation Bar (5 Equally Spaced Icons / Morphs into Search or Command Bar)
+    // MARK: - Unified Mode B Sub-Screen Nav Bar (4/5 Left Capsule + 1/5 Yellow Start/Stop Circle) / Standalone Fallback
 
+    @ViewBuilder
     private var bottomNavBar: some View {
-        HStack(spacing: 0) {
-            if navMode == .normal {
-                navIconButton(.back) { vault.goBack() }
-                navIconButton(.forward) { vault.goForward() }
-                navIconButton(.newNote) { createPlainNoteAndFocusTitle() }
-                navIconButton(.search) { enterNavMode(.search) }
-                navIconButton(.command) { enterNavMode(.command) }
-            } else {
-                HStack(spacing: 9) {
-                    if navMode == .command {
-                        ManageMeNavVectorIcon(kind: .command)
-                            .frame(width: 16, height: 16)
-                            .foregroundStyle(Color.keisakuAccent)
-                    } else {
-                        Image(systemName: navMode == .search ? "magnifyingglass" : "trash")
-                            .font(.system(size: 15, weight: .light))
-                            .foregroundStyle(Color.keisakuAccent)
-                    }
-
-                    TextField(
-                        navMode == .search
-                            ? "Search notes…"
-                            : (navMode == .deleteProperty ? "Select property to delete…" : "Type a command…"),
-                        text: $navQuery
-                    )
-                        .font(.custom("Nunito-Light", size: 14))
-                        .foregroundStyle(Color.keisakuText)
-                        .focused($isNavInputFocused)
-                        .submitLabel(.go)
-                        .onSubmit {
-                            runTopPaletteMatch()
+        if isUnifiedEmbedded {
+            HStack(spacing: KeisakuStyle.dockGap) {
+                HStack(spacing: 0) {
+                    if navMode == .normal {
+                        unifiedSubIconButton(.backForward, isActive: showBackForwardStack) {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                showBackForwardStack.toggle()
+                            }
                         }
-
-                    Button {
-                        exitNavMode()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .light))
-                            .foregroundStyle(Color.keisakuSub)
-                            .frame(width: 28, height: 28)
+                        unifiedSubIconButton(.plus) {
+                            showBackForwardStack = false
+                            createPlainNoteAndFocusTitle()
+                        }
+                        unifiedSubIconButton(.search) {
+                            showBackForwardStack = false
+                            enterNavMode(.search)
+                        }
+                        unifiedSubIconButton(.command) {
+                            showBackForwardStack = false
+                            enterNavMode(.command)
+                        }
+                    } else {
+                        navPaletteInputRow
                     }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
-            }
-        }
-        .frame(height: 50)
-        .background(
-            Color.keisakuCard,
-            in: Capsule(style: .continuous)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    navMode == .normal ? Color.keisakuDivider : Color.keisakuAccent.opacity(0.45),
-                    lineWidth: KeisakuStyle.strokeWidth
+                .frame(maxWidth: .infinity)
+                .frame(height: KeisakuStyle.dockHeight)
+                .background(
+                    Color.keisakuCard,
+                    in: Capsule(style: .continuous)
                 )
-        )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            navMode == .normal ? Color.keisakuDivider : Color.keisakuAccent.opacity(0.45),
+                            lineWidth: KeisakuStyle.strokeWidth
+                        )
+                )
+
+                UnifiedMiniStartButton(
+                    isRunning: isPracticeRunning,
+                    isDisabled: isPracticeStartDisabled,
+                    action: {
+                        showBackForwardStack = false
+                        onTogglePractice?()
+                    }
+                )
+            }
+        } else {
+            HStack(spacing: 0) {
+                if navMode == .normal {
+                    navIconButton(.back) { vault.goBack() }
+                    navIconButton(.forward) { vault.goForward() }
+                    navIconButton(.newNote) { createPlainNoteAndFocusTitle() }
+                    navIconButton(.search) { enterNavMode(.search) }
+                    navIconButton(.command) { enterNavMode(.command) }
+                } else {
+                    navPaletteInputRow
+                }
+            }
+            .frame(height: 50)
+            .background(
+                Color.keisakuCard,
+                in: Capsule(style: .continuous)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        navMode == .normal ? Color.keisakuDivider : Color.keisakuAccent.opacity(0.45),
+                        lineWidth: KeisakuStyle.strokeWidth
+                    )
+            )
+        }
+    }
+
+    private var navPaletteInputRow: some View {
+        HStack(spacing: 9) {
+            if navMode == .command {
+                ManageMeNavVectorIcon(kind: .command)
+                    .frame(width: 16, height: 16)
+                    .foregroundStyle(Color.keisakuAccent)
+            } else {
+                Image(systemName: navMode == .search ? "magnifyingglass" : "trash")
+                    .font(.system(size: 15, weight: .light))
+                    .foregroundStyle(Color.keisakuAccent)
+            }
+
+            TextField(
+                navMode == .search
+                    ? "Search notes…"
+                    : (navMode == .deleteProperty ? "Select property to delete…" : "Type a command…"),
+                text: $navQuery
+            )
+            .font(.custom("Nunito-Light", size: 14))
+            .foregroundStyle(Color.keisakuText)
+            .focused($isNavInputFocused)
+            .submitLabel(.go)
+            .onSubmit {
+                runTopPaletteMatch()
+            }
+
+            Button {
+                exitNavMode()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .light))
+                    .foregroundStyle(Color.keisakuSub)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func unifiedSubIconButton(
+        _ kind: UnifiedNavIconKind,
+        isActive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            UnifiedNavVectorIcon(kind: kind, strokeWidth: 1.5)
+                .frame(width: 21, height: 21)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(UnifiedNavIconButtonStyle(active: isActive))
     }
 
     private func navIconButton(_ kind: ManageMeNavIconKind, action: @escaping () -> Void) -> some View {
@@ -2137,6 +2257,7 @@ struct ManageMeAppView: View {
     }
 
     private func enterNavMode(_ mode: NavPaletteMode) {
+        showBackForwardStack = false
         editorController.dismissKeyboard()
         isBodyEditing = false
         isTitleFocused = false
@@ -3745,6 +3866,7 @@ private struct ManageMeDatePickerPopover: View {
 private struct ManageMeMenuSheet: View {
     @ObservedObject var vault: ObsidianVaultStore
     @ObservedObject var plannerAlarms: DayPlannerAlarmManager
+    var isUnifiedEmbedded: Bool = false
     let onPickVaultFolder: () -> Void
     let onReturnToLauncher: () -> Void
 
@@ -3997,15 +4119,15 @@ private struct ManageMeMenuSheet: View {
                 .buttonStyle(.plain)
             }
 
-            // Section 4: Switch App (Test App Launcher)
+            // Section 4: Navigation back to Keisaku Menu (or Launcher in standalone mode)
             KeisakuSheetCard {
                 Button(action: onReturnToLauncher) {
                     HStack {
-                        Text("← Test App Launcher")
+                        Text(isUnifiedEmbedded ? "← Keisaku Menu" : "← Test App Launcher")
                             .font(.custom("Nunito-Light", size: 14.5))
                             .foregroundStyle(Color.keisakuSub)
                         Spacer()
-                        Text("Switch to Keisaku")
+                        Text(isUnifiedEmbedded ? "Zazen · Zen · Learning" : "Switch to Keisaku")
                             .font(.custom("Nunito-Light", size: 11.5))
                             .foregroundStyle(Color.keisakuSub.opacity(0.75))
                     }

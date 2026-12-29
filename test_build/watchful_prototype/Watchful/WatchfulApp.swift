@@ -4,7 +4,7 @@ import SwiftUI
 struct WatchfulApp: App {
     var body: some Scene {
         WindowGroup {
-            TestAppLauncherView()
+            ContentView()
                 .keisakuFont(14.5)
                 .preferredColorScheme(.dark)
                 .tint(.keisakuAccent)
