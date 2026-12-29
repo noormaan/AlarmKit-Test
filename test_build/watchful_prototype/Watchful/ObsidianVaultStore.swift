@@ -637,6 +637,20 @@ enum ManageMeHistoryEntry: Equatable {
 
 // MARK: - Obsidian Vault Store (iCloud Drive Security-Scoped Bookmark + Local Fallback)
 
+struct LogseqReferenceLine: Identifiable, Hashable {
+    let id: String
+    let lineIndex: Int
+    let text: String
+    let matchedTerm: String
+}
+
+struct LogseqReferenceGroup: Identifiable, Hashable {
+    var id: String { sourceRelativePath }
+    let sourceRelativePath: String
+    let sourceTitle: String
+    let lines: [LogseqReferenceLine]
+}
+
 @MainActor
 final class ObsidianVaultStore: ObservableObject {
     static let shared = ObsidianVaultStore()
@@ -675,6 +689,9 @@ final class ObsidianVaultStore: ObservableObject {
     @Published var indexedProperties: [IndexedVaultProperty] = []
     @Published private(set) var cachedScheduledBlocks: [DayPlannerBlock] = []
     @Published private(set) var cachedBaseRecordsByKind: [ManageMeBaseKind: [ObsidianBaseRecord]] = [:]
+    @Published private(set) var cachedLinkedReferences: [LogseqReferenceGroup] = []
+    @Published private(set) var cachedUnlinkedReferences: [LogseqReferenceGroup] = []
+    @Published private(set) var cachedAllTags: [String] = []
     @Published var statusMessage: String? = nil
     @Published var lastSavedAt: Date? = nil
 
@@ -938,6 +955,214 @@ final class ObsidianVaultStore: ObservableObject {
         indexedProperties = propOrder.compactMap { propMap[$0] }
         recomputeBaseCaches()
         recomputeScheduledBlocks()
+        recomputeAllTags()
+        recomputeReferencesForActiveNote()
+    }
+
+    private static let inlineTagExtractRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?:^|\s)#([A-Za-z][A-Za-z0-9_/-]*)"#
+    )
+
+    func recomputeAllTags() {
+        var seen: [String: String] = [:]
+        for rec in baseRecords {
+            for t in rec.tags {
+                let clean = t.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                if !clean.isEmpty {
+                    seen[clean.lowercased()] = seen[clean.lowercased()] ?? clean
+                }
+            }
+            if let regex = Self.inlineTagExtractRegex {
+                let ns = rec.body as NSString
+                let matches = regex.matches(in: rec.body, range: NSRange(location: 0, length: ns.length))
+                for m in matches {
+                    let r = m.range(at: 1)
+                    if r.location != NSNotFound {
+                        let tag = ns.substring(with: r)
+                        seen[tag.lowercased()] = seen[tag.lowercased()] ?? tag
+                    }
+                }
+            }
+        }
+        cachedAllTags = seen.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// Fast O(current note) tag merge during auto-save so typing in large vaults never scans every file on disk.
+    private func mergeTagsFromCurrentDocument() {
+        var seen: [String: String] = [:]
+        for t in cachedAllTags {
+            seen[t.lowercased()] = t
+        }
+        var changed = false
+        for prop in document.properties {
+            let k = prop.key.trimmingCharacters(in: .whitespaces).lowercased()
+            guard k == "tags" || k == "tag" else { continue }
+            let items = prop.isList ? prop.listItems : prop.value.split(separator: ",").map(String.init)
+            for item in items {
+                let clean = item.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                if !clean.isEmpty, seen[clean.lowercased()] == nil {
+                    seen[clean.lowercased()] = clean
+                    changed = true
+                }
+            }
+        }
+        if let regex = Self.inlineTagExtractRegex {
+            let ns = document.body as NSString
+            for m in regex.matches(in: document.body, range: NSRange(location: 0, length: ns.length)) {
+                let r = m.range(at: 1)
+                if r.location != NSNotFound {
+                    let tag = ns.substring(with: r)
+                    if seen[tag.lowercased()] == nil {
+                        seen[tag.lowercased()] = tag
+                        changed = true
+                    }
+                }
+            }
+        }
+        if changed {
+            cachedAllTags = seen.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        }
+    }
+
+    /// Logseq-style Linked References & Unlinked References scanner for the currently open note (supports [[Page]], [[Page|Alias]], and YAML aliases).
+    func recomputeReferencesForActiveNote() {
+        let activePath = document.relativePath
+        let activeTitle = document.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !activePath.isEmpty, !activeTitle.isEmpty else {
+            cachedLinkedReferences = []
+            cachedUnlinkedReferences = []
+            return
+        }
+
+        // Gather canonical title + YAML aliases
+        var targets: [String] = [activeTitle]
+        for prop in document.properties where prop.key.trimmingCharacters(in: .whitespaces).lowercased() == "aliases" {
+            let items = prop.isList ? prop.listItems : prop.value.split(separator: ",").map { String($0) }
+            for a in items {
+                let clean = a.trimmingCharacters(in: .whitespacesAndNewlines)
+                if clean.count >= 2 && !targets.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+                    targets.append(clean)
+                }
+            }
+        }
+
+        let escapedLinkAlts = targets.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+        let linkedRegex = try? NSRegularExpression(
+            pattern: #"\[\[("# + escapedLinkAlts + #")(?:\|[^\]]+)?\]\]"#,
+            options: [.caseInsensitive]
+        )
+
+        let unlinkedTargets = targets.filter { $0.count >= 3 }
+        let unlinkedRegex: NSRegularExpression? = unlinkedTargets.isEmpty ? nil : (try? NSRegularExpression(
+            pattern: #"(?<![A-Za-z0-9_\[])("# + unlinkedTargets.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + #")(?![A-Za-z0-9_\]])"#,
+            options: [.caseInsensitive]
+        ))
+
+        var linkedGroups: [LogseqReferenceGroup] = []
+        var unlinkedGroups: [LogseqReferenceGroup] = []
+
+        for rec in baseRecords {
+            guard rec.relativePath != activePath else { continue }
+            var linkedLines: [LogseqReferenceLine] = []
+            var unlinkedLines: [LogseqReferenceLine] = []
+
+            // Check YAML property values for [[wikilink]] references
+            for (k, v) in rec.properties {
+                if let lr = linkedRegex,
+                   let m = lr.firstMatch(in: v, range: NSRange(location: 0, length: (v as NSString).length)) {
+                    let matched = (v as NSString).substring(with: m.range(at: 1))
+                    linkedLines.append(LogseqReferenceLine(
+                        id: "\(rec.relativePath):prop:\(k)",
+                        lineIndex: -1,
+                        text: "\(k): \(v)",
+                        matchedTerm: matched
+                    ))
+                }
+            }
+
+            let bodyLines = rec.body.components(separatedBy: "\n")
+            for (idx, line) in bodyLines.enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { continue }
+                let nsLine = line as NSString
+                let fullRange = NSRange(location: 0, length: nsLine.length)
+
+                if let lr = linkedRegex, let m = lr.firstMatch(in: line, range: fullRange) {
+                    let matched = nsLine.substring(with: m.range(at: 1))
+                    linkedLines.append(LogseqReferenceLine(
+                        id: "\(rec.relativePath):\(idx)",
+                        lineIndex: idx,
+                        text: trimmed,
+                        matchedTerm: matched
+                    ))
+                } else if let ur = unlinkedRegex, let m = ur.firstMatch(in: line, range: fullRange) {
+                    // Ensure match isn't inside an existing [[...]] wikilink
+                    let before = nsLine.substring(to: m.range.location)
+                    let openCount = before.components(separatedBy: "[[").count - 1
+                    let closeCount = before.components(separatedBy: "]]").count - 1
+                    if openCount <= closeCount {
+                        let matched = nsLine.substring(with: m.range(at: 1))
+                        unlinkedLines.append(LogseqReferenceLine(
+                            id: "\(rec.relativePath):u:\(idx)",
+                            lineIndex: idx,
+                            text: trimmed,
+                            matchedTerm: matched
+                        ))
+                    }
+                }
+            }
+
+            if !linkedLines.isEmpty {
+                linkedGroups.append(LogseqReferenceGroup(
+                    sourceRelativePath: rec.relativePath,
+                    sourceTitle: rec.title,
+                    lines: linkedLines
+                ))
+            }
+            if !unlinkedLines.isEmpty {
+                unlinkedGroups.append(LogseqReferenceGroup(
+                    sourceRelativePath: rec.relativePath,
+                    sourceTitle: rec.title,
+                    lines: unlinkedLines
+                ))
+            }
+        }
+
+        cachedLinkedReferences = linkedGroups
+        cachedUnlinkedReferences = unlinkedGroups
+    }
+
+    /// Logseq 1-tap "Link" action: turns an unlinked mention into `[[Current Title]]` (or `[[Current Title|term]]`) in the source file.
+    func linkUnlinkedMention(in sourceRelativePath: String, lineIndex: Int, matchedTerm: String) {
+        let canonicalTitle = document.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !canonicalTitle.isEmpty, lineIndex >= 0 else { return }
+        let replacement = matchedTerm.caseInsensitiveCompare(canonicalTitle) == .orderedSame
+            ? "[[\(canonicalTitle)]]"
+            : "[[\(canonicalTitle)|\(matchedTerm)]]"
+
+        let escaped = NSRegularExpression.escapedPattern(for: matchedTerm)
+        guard let regex = try? NSRegularExpression(
+            pattern: #"(?<![A-Za-z0-9_\[])("# + escaped + #")(?![A-Za-z0-9_\]])"#,
+            options: [.caseInsensitive]
+        ) else { return }
+
+        mutateLine(in: sourceRelativePath, at: lineIndex) { line in
+            let ns = line as NSString
+            guard let m = regex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+                  let swiftR = Range(m.range, in: line) else {
+                return line
+            }
+            var updated = line
+            updated.replaceSubrange(swiftR, with: replacement)
+            return updated
+        }
+    }
+
+    /// Returns the body portion of the active Daily Note template (used by `/template` slash command).
+    func activeDailyTemplateBody(for date: Date = Date()) -> String {
+        let raw = buildDailyNoteFromTemplate(for: date, title: ObsidianDateHelper.formatDMY(date))
+        let parsed = ObsidianNoteDocument.parse(fileName: "template.md", relativePath: "template.md", raw: raw)
+        return parsed.body
     }
 
     func knownProperties(excluding currentProps: [ObsidianYAMLProperty]) -> [IndexedVaultProperty] {
@@ -1006,12 +1231,14 @@ final class ObsidianVaultStore: ObservableObject {
             }
         }
         recomputeScheduledBlocks()
+        recomputeReferencesForActiveNote()
     }
 
     func jumpToCurrentPlannerDailyNote() {
         document = plannerDailyDocument
         isViewingDailyNote = true
         pushHistory(.daily(currentDate))
+        recomputeReferencesForActiveNote()
     }
 
     func jumpToToday() {
@@ -1027,6 +1254,7 @@ final class ObsidianVaultStore: ObservableObject {
         if recordHistory {
             pushHistory(isViewingDailyNote ? .daily(currentDate) : .note(relativePath: relativePath))
         }
+        recomputeReferencesForActiveNote()
     }
 
     /// Creates a completely plain standalone note (`properties: []`, `body: ""`) and opens it.
@@ -1223,7 +1451,11 @@ final class ObsidianVaultStore: ObservableObject {
         }
         syncCurrentDocumentIntoBaseCache()
         recomputeBaseCaches()
+        mergeTagsFromCurrentDocument()
         recomputeScheduledBlocks()
+        if document.properties.contains(where: { $0.key.trimmingCharacters(in: .whitespaces).lowercased() == "aliases" }) {
+            recomputeReferencesForActiveNote()
+        }
         let serialized = document.serialize()
         if writeFile(relativePath: document.relativePath, content: serialized) {
             lastSavedAt = Date()
@@ -1463,6 +1695,7 @@ final class ObsidianVaultStore: ObservableObject {
             )
         }
         recomputeScheduledBlocks()
+        recomputeReferencesForActiveNote()
     }
 
     // MARK: - Coordinated File I/O

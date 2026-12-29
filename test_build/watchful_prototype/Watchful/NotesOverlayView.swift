@@ -50,6 +50,13 @@ struct ManageMeAppView: View {
     @State private var draftNoteTitle: String = ""
     @FocusState private var isTitleFocused: Bool
 
+    // Logseq Outliner UI state (Inline Slash/Wikilink/Tag Triggers, Block Zoom & Backlinks)
+    @State private var activeInlineTrigger: LogseqInlineTrigger? = nil
+    @State private var zoomedBlock: LogseqBlockZoomTarget? = nil
+    @State private var zoomedBodyDraft: String = ""
+    @State private var linkedRefsExpanded: Bool = true
+    @State private var unlinkedRefsExpanded: Bool = false
+
     // Inline "+ Property" draft state
     @State private var isAddingProperty: Bool = false
     @State private var draftPropertyKey: String = ""
@@ -256,6 +263,9 @@ struct ManageMeAppView: View {
             isBodyEditing = false
             focusedPropertyIDs.removeAll()
             isAddingProperty = false
+            activeInlineTrigger = nil
+            zoomedBlock = nil
+            zoomedBodyDraft = ""
         }
         .onChange(of: vault.cachedScheduledBlocks) { _, _ in
             scheduleDebouncedAlarmSync()
@@ -368,33 +378,75 @@ struct ManageMeAppView: View {
                     .frame(height: 1)
                     .padding(.horizontal, 14)
 
+                if let activeZoom = zoomedBlock {
+                    blockZoomBreadcrumbBar(target: activeZoom)
+                        .allowsHitTesting(focusedBlock == .note)
+                }
+
                 ZStack(alignment: .top) {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 14) {
                             let activeNoteKey = vault.document.relativePath
+                            let editorNoteKey = zoomedBlock.map { "\(activeNoteKey)#zoom:\($0.rootLineIndex)" } ?? activeNoteKey
+                            let editorBinding: Binding<String> = zoomedBlock != nil
+                                ? Binding(
+                                    get: { zoomedBodyDraft },
+                                    set: { newVal in
+                                        zoomedBodyDraft = newVal
+                                    }
+                                )
+                                : $vault.document.body
+
                             ObsidianLivePreviewEditor(
-                                text: $vault.document.body,
-                                noteKey: activeNoteKey,
-                                foldedLines: foldedLinesByNote[activeNoteKey] ?? [],
+                                text: editorBinding,
+                                noteKey: editorNoteKey,
+                                foldedLines: zoomedBlock == nil ? (foldedLinesByNote[activeNoteKey] ?? []) : [],
                                 controller: editorController,
                                 onEditingChanged: { editing in
                                     isBodyEditing = editing
                                     if editing {
                                         focusBlock(.note)
+                                    } else {
+                                        activeInlineTrigger = nil
                                     }
                                 },
                                 onTapWikilink: { target in
                                     exitNavMode()
+                                    exitBlockZoom()
                                     editorController.dismissKeyboard()
                                     vault.openWikilink(target)
                                     focusBlock(.note)
                                 },
+                                onTapTag: { tag in
+                                    editorController.dismissKeyboard()
+                                    isBodyEditing = false
+                                    isTitleFocused = false
+                                    navMode = .search
+                                    navQuery = "#\(tag)"
+                                    focusBlock(.note)
+                                },
+                                onTapExternalURL: { url in
+                                    UIApplication.shared.open(url)
+                                },
+                                onTriggerChanged: { trigger in
+                                    if activeInlineTrigger != trigger {
+                                        withAnimation(.easeOut(duration: 0.14)) {
+                                            activeInlineTrigger = trigger
+                                        }
+                                    }
+                                },
+                                onZoomIntoBlock: { lineIdx in
+                                    enterBlockZoom(atLine: lineIdx)
+                                },
                                 onFoldedLinesChanged: { updatedSet in
+                                    guard zoomedBlock == nil else { return }
                                     foldedLinesByNote[activeNoteKey] = updatedSet
                                     ManageMeFoldPersistence.saveFoldedLines(foldedLinesByNote)
                                 },
-                                onContentCommitted: { _, immediate in
-                                    if immediate {
+                                onContentCommitted: { committedText, immediate in
+                                    if zoomedBlock != nil {
+                                        commitZoomedSubtree(committedText, immediate: immediate)
+                                    } else if immediate {
                                         vault.saveCurrentNoteImmediately()
                                     } else {
                                         vault.scheduleSave()
@@ -403,8 +455,13 @@ struct ManageMeAppView: View {
                             )
                             .allowsHitTesting(focusedBlock == .note)
 
-                            if vault.isViewingDailyNote {
-                                basesSection
+                            if zoomedBlock == nil {
+                                if vault.isViewingDailyNote {
+                                    basesSection
+                                        .allowsHitTesting(focusedBlock == .note)
+                                }
+
+                                referencesSection
                                     .allowsHitTesting(focusedBlock == .note)
                             }
                         }
@@ -438,6 +495,16 @@ struct ManageMeAppView: View {
                             .padding(.top, 4)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                             .zIndex(30)
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if focusedBlock == .note && isWritingLayoutActive && navMode == .normal,
+                       let trigger = activeInlineTrigger {
+                        inlineTriggerPopup(for: trigger)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            .zIndex(40)
                     }
                 }
 
@@ -862,12 +929,662 @@ struct ManageMeAppView: View {
         .padding(.top, 2)
     }
 
-    // MARK: Bottom Obsidian Formatting Toolbar (Uniform 17pt Vector Icons Matching HTML + Right Divider + Keyboard Collapse)
+    // MARK: Logseq Block Zoom Breadcrumb Bar & Subtree Splice Helpers
+
+    private func blockZoomBreadcrumbBar(target: LogseqBlockZoomTarget) -> some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    Button {
+                        exitBlockZoom()
+                    } label: {
+                        Text(vault.document.displayTitle)
+                            .font(.custom("Nunito-Light", size: 11.5))
+                            .foregroundStyle(Color.keisakuSub)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(Array(target.breadcrumbs.enumerated()), id: \.element.id) { idx, crumb in
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .light))
+                            .foregroundStyle(Color.keisakuSub.opacity(0.55))
+
+                        let isLast = (idx == target.breadcrumbs.count - 1)
+                        Button {
+                            if !isLast {
+                                enterBlockZoom(atLine: crumb.lineIndex)
+                            }
+                        } label: {
+                            Text(crumb.title)
+                                .font(.custom(isLast ? "Nunito-Regular" : "Nunito-Light", size: 11.5))
+                                .foregroundStyle(isLast ? Color.keisakuAccent : Color.keisakuSub)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Button {
+                exitBlockZoom()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .light))
+                    .foregroundStyle(Color.keisakuSub)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color.keisakuCardOff.opacity(0.75))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.keisakuDivider)
+                .frame(height: 1)
+                .padding(.horizontal, 14)
+        }
+    }
+
+    private func enterBlockZoom(atLine lineIndex: Int) {
+        if let existing = zoomedBlock {
+            commitZoomedSubtree(zoomedBodyDraft, immediate: true)
+            // When clicking an ancestor breadcrumb, lineIndex is already absolute; when zooming deeper from inside zoom, map relative -> absolute
+            let isAncestorCrumb = existing.breadcrumbs.contains(where: { $0.lineIndex == lineIndex })
+            let targetLine = isAncestorCrumb ? lineIndex : (existing.rootLineIndex + lineIndex)
+            if let computed = LogseqOutliner.computeBlockZoom(in: vault.document.body, atLine: targetLine) {
+                activeInlineTrigger = nil
+                zoomedBlock = computed
+                zoomedBodyDraft = computed.subtreeText
+                focusBlock(.note)
+            }
+            return
+        }
+
+        if let computed = LogseqOutliner.computeBlockZoom(in: vault.document.body, atLine: lineIndex) {
+            activeInlineTrigger = nil
+            zoomedBlock = computed
+            zoomedBodyDraft = computed.subtreeText
+            focusBlock(.note)
+        }
+    }
+
+    private func commitZoomedSubtree(_ editedSubtree: String, immediate: Bool) {
+        guard let currentTarget = zoomedBlock else { return }
+        let spliced = LogseqOutliner.spliceZoomedSubtree(
+            originalBody: vault.document.body,
+            target: currentTarget,
+            editedSubtree: editedSubtree
+        )
+        vault.document.body = spliced.body
+        zoomedBlock = spliced.updatedTarget
+        if immediate {
+            vault.saveCurrentNoteImmediately()
+        } else {
+            vault.scheduleSave()
+        }
+    }
+
+    private func exitBlockZoom() {
+        guard zoomedBlock != nil else { return }
+        commitZoomedSubtree(zoomedBodyDraft, immediate: true)
+        activeInlineTrigger = nil
+        zoomedBlock = nil
+        zoomedBodyDraft = ""
+    }
+
+    // MARK: Logseq Linked & Unlinked References (Backlinks with 1-Tap Link)
+
+    private var referencesSection: some View {
+        let linked = vault.cachedLinkedReferences
+        let unlinked = vault.cachedUnlinkedReferences
+        let linkedCount = linked.reduce(0) { $0 + $1.lines.count }
+        let unlinkedCount = unlinked.reduce(0) { $0 + $1.lines.count }
+        let showLinked = linkedCount > 0 || !vault.isViewingDailyNote
+        let showUnlinked = unlinkedCount > 0
+
+        return Group {
+            if showLinked || showUnlinked {
+                VStack(alignment: .leading, spacing: 12) {
+                    if showLinked {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Button {
+                                focusBlock(.note)
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    linkedRefsExpanded.toggle()
+                                }
+                            } label: {
+                                HStack {
+                                    HStack(spacing: 6) {
+                                        Text("Linked References")
+                                            .font(.custom("Nunito-Light", size: 12.5))
+                                            .foregroundStyle(Color.keisakuText)
+                                        Text("\(linkedCount)")
+                                            .font(.custom("Nunito-Light", size: 10))
+                                            .monospacedDigit()
+                                            .foregroundStyle(linkedCount > 0 ? Color.keisakuAccent : Color.keisakuSub)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9.5, weight: .light))
+                                        .foregroundStyle(linkedRefsExpanded ? Color.keisakuAccent : Color.keisakuSub)
+                                        .rotationEffect(.degrees(linkedRefsExpanded ? 180 : 0))
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if linkedRefsExpanded {
+                                VStack(spacing: 0) {
+                                    if linked.isEmpty {
+                                        Text("No linked references yet")
+                                            .font(.custom("Nunito-Light", size: 11.5))
+                                            .foregroundStyle(Color.keisakuSub.opacity(0.55))
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 8)
+                                    } else {
+                                        ForEach(Array(linked.enumerated()), id: \.element.id) { gIdx, group in
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                Button {
+                                                    exitNavMode()
+                                                    vault.openNote(relativePath: group.sourceRelativePath)
+                                                    focusBlock(.note)
+                                                } label: {
+                                                    HStack(spacing: 6) {
+                                                        Text(group.sourceTitle)
+                                                            .font(.custom("Nunito-Regular", size: 12.5))
+                                                            .foregroundStyle(Color.keisakuAccent)
+                                                            .lineLimit(1)
+                                                        Spacer(minLength: 4)
+                                                        Text("\(group.lines.count)")
+                                                            .font(.custom("Nunito-Light", size: 10))
+                                                            .monospacedDigit()
+                                                            .foregroundStyle(Color.keisakuSub)
+                                                    }
+                                                    .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+
+                                                ForEach(group.lines) { refLine in
+                                                    Button {
+                                                        exitNavMode()
+                                                        vault.openNote(relativePath: group.sourceRelativePath)
+                                                        focusBlock(.note)
+                                                    } label: {
+                                                        HStack(alignment: .top, spacing: 6) {
+                                                            Circle()
+                                                                .fill(Color.keisakuSub.opacity(0.6))
+                                                                .frame(width: 3.5, height: 3.5)
+                                                                .padding(.top, 6.5)
+                                                            Text(refLine.text)
+                                                                .font(.custom("Nunito-Light", size: 12))
+                                                                .foregroundStyle(Color.keisakuText.opacity(0.9))
+                                                                .multilineTextAlignment(.leading)
+                                                                .lineLimit(3)
+                                                            Spacer(minLength: 0)
+                                                        }
+                                                        .contentShape(Rectangle())
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 9)
+
+                                            if gIdx < linked.count - 1 {
+                                                Rectangle()
+                                                    .fill(Color.keisakuDivider)
+                                                    .frame(height: 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                .background(Color.keisakuCardOff, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                )
+                            }
+                        }
+                    }
+
+                    if showUnlinked {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Button {
+                                focusBlock(.note)
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    unlinkedRefsExpanded.toggle()
+                                }
+                            } label: {
+                                HStack {
+                                    HStack(spacing: 6) {
+                                        Text("Unlinked References")
+                                            .font(.custom("Nunito-Light", size: 12.5))
+                                            .foregroundStyle(Color.keisakuSub)
+                                        Text("\(unlinkedCount)")
+                                            .font(.custom("Nunito-Light", size: 10))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color.keisakuSub)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9.5, weight: .light))
+                                        .foregroundStyle(unlinkedRefsExpanded ? Color.keisakuAccent : Color.keisakuSub)
+                                        .rotationEffect(.degrees(unlinkedRefsExpanded ? 180 : 0))
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 3)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if unlinkedRefsExpanded {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(unlinked.enumerated()), id: \.element.id) { gIdx, group in
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Button {
+                                                exitNavMode()
+                                                vault.openNote(relativePath: group.sourceRelativePath)
+                                                focusBlock(.note)
+                                            } label: {
+                                                Text(group.sourceTitle)
+                                                    .font(.custom("Nunito-Regular", size: 12))
+                                                    .foregroundStyle(Color.keisakuText)
+                                                    .lineLimit(1)
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            ForEach(group.lines) { refLine in
+                                                HStack(alignment: .center, spacing: 8) {
+                                                    Text(refLine.text)
+                                                        .font(.custom("Nunito-Light", size: 11.8))
+                                                        .foregroundStyle(Color.keisakuSub)
+                                                        .lineLimit(2)
+                                                    Spacer(minLength: 4)
+                                                    Button {
+                                                        vault.linkUnlinkedMention(
+                                                            in: group.sourceRelativePath,
+                                                            lineIndex: refLine.lineIndex,
+                                                            matchedTerm: refLine.matchedTerm
+                                                        )
+                                                    } label: {
+                                                        Text("Link")
+                                                            .font(.custom("Nunito-Light", size: 10.5))
+                                                            .foregroundStyle(Color.keisakuAccent)
+                                                            .padding(.horizontal, 9)
+                                                            .padding(.vertical, 3)
+                                                            .overlay(
+                                                                Capsule()
+                                                                    .strokeBorder(Color.keisakuAccent.opacity(0.5), lineWidth: KeisakuStyle.strokeWidth)
+                                                            )
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
+                                        }
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 9)
+
+                                        if gIdx < unlinked.count - 1 {
+                                            Rectangle()
+                                                .fill(Color.keisakuDivider)
+                                                .frame(height: 1)
+                                        }
+                                    }
+                                }
+                                .background(Color.keisakuCardOff, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    // MARK: Logseq Inline Floating Autocomplete Overlay (`/`, `[[`, `#`)
+
+    private struct LogseqSlashItem: Identifiable {
+        let id: String
+        let title: String
+        let category: String
+        let keywords: String
+        let apply: (NSRange) -> Void
+    }
+
+    private func slashItems() -> [LogseqSlashItem] {
+        let cal = Calendar.current
+        let todayStr = ObsidianDateHelper.formatDMY(Date())
+        let tomorrowStr = ObsidianDateHelper.formatDMY(cal.date(byAdding: .day, value: 1, to: Date()) ?? Date())
+        let yesterdayStr = ObsidianDateHelper.formatDMY(cal.date(byAdding: .day, value: -1, to: Date()) ?? Date())
+        let hr = cal.component(.hour, from: Date())
+        let nowBlock = String(format: "%02d:00-%02d:00 ", hr, (hr + 1) % 24)
+        let nowClock = ObsidianDateHelper.timeFormatter.string(from: Date())
+
+        return [
+            LogseqSlashItem(id: "todo", title: "TODO task", category: "Task", keywords: "todo workflow") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "TODO ")
+            },
+            LogseqSlashItem(id: "doing", title: "DOING in progress", category: "Task", keywords: "doing active") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "DOING ")
+            },
+            LogseqSlashItem(id: "later", title: "LATER workflow", category: "Task", keywords: "later defer") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "LATER ")
+            },
+            LogseqSlashItem(id: "now", title: "NOW current task", category: "Task", keywords: "now active") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "NOW ")
+            },
+            LogseqSlashItem(id: "waiting", title: "WAITING blocked", category: "Task", keywords: "waiting hold") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "WAITING ")
+            },
+            LogseqSlashItem(id: "task", title: "Checkbox (- [ ])", category: "Task", keywords: "checkbox check") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "- [ ] ")
+            },
+            LogseqSlashItem(id: "time", title: "Time block (\(nowBlock.trimmingCharacters(in: .whitespaces)))", category: "Planner", keywords: "schedule block") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: nowBlock)
+            },
+            LogseqSlashItem(id: "currenttime", title: "Current time (\(nowClock))", category: "Date", keywords: "clock now") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "\(nowClock) ")
+            },
+            LogseqSlashItem(id: "today", title: "Today ([[\(todayStr)]])", category: "Date", keywords: "date daily") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "[[\(todayStr)]] ")
+            },
+            LogseqSlashItem(id: "tomorrow", title: "Tomorrow ([[\(tomorrowStr)]])", category: "Date", keywords: "date daily") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "[[\(tomorrowStr)]] ")
+            },
+            LogseqSlashItem(id: "yesterday", title: "Yesterday ([[\(yesterdayStr)]])", category: "Date", keywords: "date daily") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "[[\(yesterdayStr)]] ")
+            },
+            LogseqSlashItem(id: "priority", title: "Priority A ([#A])", category: "Task", keywords: "urgent abc") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "[#A] ")
+            },
+            LogseqSlashItem(id: "h1", title: "Heading 1", category: "Format", keywords: "heading title") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "# ")
+            },
+            LogseqSlashItem(id: "h2", title: "Heading 2", category: "Format", keywords: "heading section") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "## ")
+            },
+            LogseqSlashItem(id: "h3", title: "Heading 3", category: "Format", keywords: "heading sub") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "### ")
+            },
+            LogseqSlashItem(id: "quote", title: "Quote block", category: "Block", keywords: "blockquote") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "> ")
+            },
+            LogseqSlashItem(id: "callout", title: "Callout note", category: "Block", keywords: "note info") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "> **Note:** ")
+            },
+            LogseqSlashItem(id: "code", title: "Inline code", category: "Format", keywords: "monospace") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "``", cursorOffsetFromEnd: -1)
+            },
+            LogseqSlashItem(id: "highlight", title: "Highlight (==)", category: "Format", keywords: "mark yellow") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "====", cursorOffsetFromEnd: -2)
+            },
+            LogseqSlashItem(id: "divider", title: "Horizontal divider (---)", category: "Block", keywords: "line hr rule") { r in
+                vault.recordUndoSnapshot()
+                editorController.replaceTriggerRange(r, with: "---\n")
+            },
+            LogseqSlashItem(id: "template", title: "Insert daily template", category: "Template", keywords: "daily") { r in
+                vault.recordUndoSnapshot()
+                let tpl = vault.activeDailyTemplateBody(for: vault.currentDate)
+                editorController.replaceTriggerRange(r, with: tpl)
+            },
+            LogseqSlashItem(id: "zoom", title: "Zoom into current block", category: "Outliner", keywords: "focus subtree") { r in
+                editorController.replaceTriggerRange(r, with: "")
+                if let idx = editorController.currentLineIndex() {
+                    enterBlockZoom(atLine: idx)
+                }
+            }
+        ]
+    }
+
+    @ViewBuilder
+    private func inlineTriggerPopup(for trigger: LogseqInlineTrigger) -> some View {
+        VStack(spacing: 0) {
+            switch trigger {
+            case .slash(let query, let range):
+                let q = query.lowercased()
+                let matches = slashItems().filter {
+                    q.isEmpty || $0.id.contains(q) || $0.title.lowercased().contains(q) || $0.keywords.contains(q)
+                }
+                if !matches.isEmpty {
+                    triggerPopupShell(header: "SLASH COMMANDS") {
+                        ForEach(Array(matches.prefix(10).enumerated()), id: \.element.id) { idx, item in
+                            Button {
+                                item.apply(range)
+                                activeInlineTrigger = nil
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text("/\(item.id)")
+                                        .font(.custom("Nunito-Regular", size: 12.5))
+                                        .foregroundStyle(Color.keisakuAccent)
+                                    Text(item.title)
+                                        .font(.custom("Nunito-Light", size: 12.5))
+                                        .foregroundStyle(Color.keisakuText)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(item.category)
+                                        .font(.custom("Nunito-Light", size: 9.5))
+                                        .foregroundStyle(Color.keisakuSub)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7.5)
+                                .background(
+                                    idx == 0 ? Color.keisakuAccent.opacity(0.09) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+            case .wikilink(let query, let range):
+                let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+                let matches = vault.baseRecords.filter { rec in
+                    q.isEmpty || rec.title.lowercased().contains(q)
+                }
+                let hasExact = matches.contains(where: { $0.title.lowercased() == q })
+                triggerPopupShell(header: "LINK PAGE") {
+                    ForEach(Array(matches.prefix(10).enumerated()), id: \.element.id) { idx, rec in
+                        Button {
+                            vault.recordUndoSnapshot()
+                            editorController.replaceTriggerRange(range, with: "[[\(rec.title)]]")
+                            activeInlineTrigger = nil
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(rec.title)
+                                    .font(.custom("Nunito-Light", size: 12.5))
+                                    .foregroundStyle(idx == 0 ? Color.keisakuAccent : Color.keisakuText)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(ObsidianDateHelper.isDailyNoteTitle(rec.title) ? "Daily" : "Page")
+                                    .font(.custom("Nunito-Light", size: 9.5))
+                                    .foregroundStyle(Color.keisakuSub)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7.5)
+                            .background(
+                                idx == 0 ? Color.keisakuAccent.opacity(0.09) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 8)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if !q.isEmpty && !hasExact {
+                        let cleanNew = query.trimmingCharacters(in: .whitespaces)
+                        Button {
+                            vault.recordUndoSnapshot()
+                            editorController.replaceTriggerRange(range, with: "[[\(cleanNew)]]")
+                            activeInlineTrigger = nil
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("+ Create [[\(cleanNew)]]")
+                                    .font(.custom("Nunito-Light", size: 12.5))
+                                    .foregroundStyle(Color.keisakuAccent)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7.5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+            case .tag(let query, let range):
+                let q = query.lowercased()
+                let matches = vault.cachedAllTags.filter { q.isEmpty || $0.lowercased().contains(q) }
+                let hasExact = matches.contains(where: { $0.lowercased() == q })
+                if !matches.isEmpty || !q.isEmpty {
+                    triggerPopupShell(header: "TAGS") {
+                        ForEach(Array(matches.prefix(10).enumerated()), id: \.element) { idx, tag in
+                            Button {
+                                vault.recordUndoSnapshot()
+                                editorController.replaceTriggerRange(range, with: "#\(tag) ")
+                                activeInlineTrigger = nil
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text("#\(tag)")
+                                        .font(.custom("Nunito-Light", size: 12.5))
+                                        .foregroundStyle(idx == 0 ? Color.keisakuAccent : Color.keisakuText)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7.5)
+                                .background(
+                                    idx == 0 ? Color.keisakuAccent.opacity(0.09) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if !q.isEmpty && !hasExact {
+                            Button {
+                                vault.recordUndoSnapshot()
+                                editorController.replaceTriggerRange(range, with: "#\(query) ")
+                                activeInlineTrigger = nil
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text("+ Add #\(query)")
+                                        .font(.custom("Nunito-Light", size: 12.5))
+                                        .foregroundStyle(Color.keisakuAccent)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7.5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func triggerPopupShell<Content: View>(header: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(header)
+                    .font(.custom("Nunito-Light", size: 9.5))
+                    .tracking(0.9)
+                    .foregroundStyle(Color.keisakuSub)
+                Spacer()
+                Button {
+                    activeInlineTrigger = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .light))
+                        .foregroundStyle(Color.keisakuSub)
+                        .frame(width: 20, height: 18)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.keisakuDivider).frame(height: 1)
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    content()
+                }
+                .padding(5)
+            }
+            .frame(maxHeight: 168)
+        }
+        .background(Color(red: 22/255, green: 22/255, blue: 25/255), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.keisakuDivider, lineWidth: KeisakuStyle.strokeWidth)
+        )
+        .shadow(color: Color.black.opacity(0.60), radius: 14, y: -4)
+    }
+
+    // MARK: Bottom Obsidian + Logseq Outliner Formatting Toolbar (Uniform 17pt Vector Icons + Keyboard Collapse)
 
     private var obsidianFormattingToolbar: some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    toolbarVectorButton(.slash) {
+                        vault.recordUndoSnapshot()
+                        editorController.insertWrapped(open: "/", close: "")
+                    }
+                    toolbarVectorButton(.indent) {
+                        vault.recordUndoSnapshot()
+                        editorController.indentCurrentBlock()
+                    }
+                    toolbarVectorButton(.outdent) {
+                        vault.recordUndoSnapshot()
+                        editorController.outdentCurrentBlock()
+                    }
+                    toolbarVectorButton(.moveUp) {
+                        vault.recordUndoSnapshot()
+                        editorController.moveCurrentBlockUp()
+                    }
+                    toolbarVectorButton(.moveDown) {
+                        vault.recordUndoSnapshot()
+                        editorController.moveCurrentBlockDown()
+                    }
+                    toolbarVectorButton(.cycleTask) {
+                        vault.recordUndoSnapshot()
+                        editorController.cycleTaskStateOnCurrentLine()
+                    }
                     toolbarVectorButton(.clock) {
                         let hr = Calendar.current.component(.hour, from: Date())
                         let h1 = String(format: "%02d:00", hr)
@@ -903,6 +1620,13 @@ struct ManageMeAppView: View {
                         vault.recordUndoSnapshot()
                         editorController.prefixCurrentLine("> ")
                     }
+                    toolbarVectorButton(.zoomBlock) {
+                        if zoomedBlock != nil {
+                            exitBlockZoom()
+                        } else if let idx = editorController.currentLineIndex() {
+                            enterBlockZoom(atLine: idx)
+                        }
+                    }
                 }
                 .padding(.leading, 12)
                 .padding(.trailing, 6)
@@ -915,9 +1639,10 @@ struct ManageMeAppView: View {
                 .padding(.trailing, 4)
 
             Button {
+                activeInlineTrigger = nil
                 editorController.dismissKeyboard()
                 isBodyEditing = false
-            focusedPropertyIDs.removeAll()
+                focusedPropertyIDs.removeAll()
                 isTitleFocused = false
                 isAddingProperty = false
                 isDraftPropKeyFocused = false
@@ -1026,6 +1751,44 @@ struct ManageMeAppView: View {
                 vault.recordUndoSnapshot()
                 editorController.insertWrapped(open: "[[", close: "]]")
             },
+            ManageMeCommand(id: "zoom-block", title: "Zoom into current block", category: "Outliner") {
+                if let idx = editorController.currentLineIndex() {
+                    enterBlockZoom(atLine: idx)
+                }
+            },
+            ManageMeCommand(id: "zoom-out", title: "Zoom out to full note", category: "Outliner") {
+                exitBlockZoom()
+            },
+            ManageMeCommand(id: "indent-block", title: "Indent block (subtree)", category: "Outliner") {
+                vault.recordUndoSnapshot()
+                editorController.indentCurrentBlock()
+            },
+            ManageMeCommand(id: "outdent-block", title: "Outdent block (subtree)", category: "Outliner") {
+                vault.recordUndoSnapshot()
+                editorController.outdentCurrentBlock()
+            },
+            ManageMeCommand(id: "move-block-up", title: "Move block up", category: "Outliner") {
+                vault.recordUndoSnapshot()
+                editorController.moveCurrentBlockUp()
+            },
+            ManageMeCommand(id: "move-block-down", title: "Move block down", category: "Outliner") {
+                vault.recordUndoSnapshot()
+                editorController.moveCurrentBlockDown()
+            },
+            ManageMeCommand(id: "cycle-task", title: "Cycle task state (TODO/DOING/DONE)", category: "Outliner") {
+                vault.recordUndoSnapshot()
+                editorController.cycleTaskStateOnCurrentLine()
+            },
+            ManageMeCommand(id: "cycle-priority", title: "Cycle priority ([#A]/[#B]/[#C])", category: "Outliner") {
+                vault.recordUndoSnapshot()
+                editorController.cyclePriorityOnCurrentLine()
+            },
+            ManageMeCommand(id: "collapse-blocks", title: "Collapse all blocks", category: "Outliner") {
+                editorController.collapseAllBlocks()
+            },
+            ManageMeCommand(id: "expand-blocks", title: "Expand all blocks", category: "Outliner") {
+                editorController.expandAllBlocks()
+            },
             ManageMeCommand(id: "toggle-props", title: "Toggle YAML properties", category: "Note") {
                 withAnimation(.easeInOut(duration: 0.22)) { propertiesOpen.toggle() }
             },
@@ -1069,11 +1832,12 @@ struct ManageMeAppView: View {
 
         return VStack(spacing: 0) {
             if navMode == .search {
+                let tagStripped = q.hasPrefix("#") ? String(q.dropFirst()) : q
                 let matches = vault.baseRecords.filter { rec in
                     if q.isEmpty { return true }
                     if rec.title.lowercased().contains(q) { return true }
                     if rec.body.lowercased().contains(q) { return true }
-                    if rec.tags.contains(where: { $0.lowercased().contains(q) }) { return true }
+                    if !tagStripped.isEmpty && rec.tags.contains(where: { $0.lowercased().contains(tagStripped) }) { return true }
                     if rec.properties.values.contains(where: { $0.lowercased().contains(q) }) { return true }
                     return false
                 }
@@ -2464,6 +3228,13 @@ private enum ManageMeFoldPersistence {
 // MARK: - Uniform 17pt Vector Formatting Toolbar Icons (1:1 Match with HTML SVGs)
 
 private enum ManageMeToolbarIconKind {
+    case slash
+    case indent
+    case outdent
+    case moveUp
+    case moveDown
+    case cycleTask
+    case zoomBlock
     case clock
     case wikilink
     case bullet
@@ -2488,6 +3259,52 @@ private struct ManageMeToolbarVectorIcon: View {
 
             var p = Path()
             switch kind {
+            case .slash:
+                p.addRoundedRect(in: CGRect(x: 4 * sx, y: 4 * sy, width: 16 * sx, height: 16 * sy), cornerSize: CGSize(width: 4 * sx, height: 4 * sy))
+                p.move(to: pt(14.5, 7.5))
+                p.addLine(to: pt(9.5, 16.5))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .indent:
+                p.move(to: pt(4, 6.5)); p.addLine(to: pt(20, 6.5))
+                p.move(to: pt(10.5, 12)); p.addLine(to: pt(20, 12))
+                p.move(to: pt(10.5, 17.5)); p.addLine(to: pt(20, 17.5))
+                p.move(to: pt(4.5, 10.5)); p.addLine(to: pt(7.5, 13.5)); p.addLine(to: pt(4.5, 16.5))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .outdent:
+                p.move(to: pt(4, 6.5)); p.addLine(to: pt(20, 6.5))
+                p.move(to: pt(10.5, 12)); p.addLine(to: pt(20, 12))
+                p.move(to: pt(10.5, 17.5)); p.addLine(to: pt(20, 17.5))
+                p.move(to: pt(7.5, 10.5)); p.addLine(to: pt(4.5, 13.5)); p.addLine(to: pt(7.5, 16.5))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .moveUp:
+                p.move(to: pt(12, 18.5)); p.addLine(to: pt(12, 5.5))
+                p.move(to: pt(6.5, 10.8)); p.addLine(to: pt(12, 5.5)); p.addLine(to: pt(17.5, 10.8))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .moveDown:
+                p.move(to: pt(12, 5.5)); p.addLine(to: pt(12, 18.5))
+                p.move(to: pt(6.5, 13.2)); p.addLine(to: pt(12, 18.5)); p.addLine(to: pt(17.5, 13.2))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .cycleTask:
+                p.addArc(center: pt(12, 12), radius: 7.5 * sx, startAngle: .degrees(-65), endAngle: .degrees(245), clockwise: false)
+                p.move(to: pt(15.5, 4.5)); p.addLine(to: pt(18, 6.8)); p.addLine(to: pt(14.8, 8.2))
+                p.move(to: pt(9.2, 12.2)); p.addLine(to: pt(11.3, 14.3)); p.addLine(to: pt(15.2, 10.2))
+                ctx.stroke(p, with: .foreground, style: style)
+
+            case .zoomBlock:
+                p.addEllipse(in: CGRect(x: 6 * sx, y: 6 * sy, width: 12 * sx, height: 12 * sy))
+                p.move(to: pt(12, 3)); p.addLine(to: pt(12, 6))
+                p.move(to: pt(12, 18)); p.addLine(to: pt(12, 21))
+                p.move(to: pt(3, 12)); p.addLine(to: pt(6, 12))
+                p.move(to: pt(18, 12)); p.addLine(to: pt(21, 12))
+                ctx.stroke(p, with: .foreground, style: style)
+                let centerDot = Path(ellipseIn: CGRect(x: 10.5 * sx, y: 10.5 * sy, width: 3 * sx, height: 3 * sy))
+                ctx.fill(centerDot, with: .foreground)
+
             case .clock:
                 p.addEllipse(in: CGRect(x: 3.5 * sx, y: 3.5 * sy, width: 17 * sx, height: 17 * sy))
                 p.move(to: pt(12, 7.5))
